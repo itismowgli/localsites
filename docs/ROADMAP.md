@@ -33,7 +33,8 @@ Status: plan, 2026-10-27. Tracking of built items stays in [PLAN.md](PLAN.md).
 | GroupStart | start a set together | ✅ everything switched on starts together | per-project "needs Redis + Mailpit" (A1) |
 
 Things MAMP PRO doesn't do that we already do: real HTTPS on `.test`, Laravel/Next.js detection, git panel,
-safe data editing, Postgres/SQLite, MCP for AI agents, CLI with JSON, health checks.
+safe data editing, Postgres/SQLite, MCP for AI agents, CLI with JSON, health checks, a site per git worktree, and
+PHP in the terminal that follows the project.
 
 ## Phase A: services and runtimes (next)
 
@@ -126,5 +127,6 @@ Homebrew cask, then Windows and Linux builds (Phase 3 in PLAN.md).
 | 6 | A3 Xdebug, Nginx, extensions; A4 MySQL options | M | ✅ v0.9.0 (MySQL LAN access deliberately left out) |
 | 7 | A1 Postgres/Meilisearch/MinIO, C3 git hosting, D2/D4 | L | ✅ v0.10.0 (GitHub; GitLab later) |
 | 8 | E1 menu bar, E2 release | M | 🟡 v0.11.0: menu bar, notifications, update check ✅; signing, notarization and auto-install need an Apple Developer ID |
+| 9 | Worktree sites, Git writes, New project wizard, terminal PHP (see ROADMAP-2 5.1, 5.5) | L | ✅ v1.8.0 |
 
 Every step ships with unit + e2e + UI tests, a changelog entry and a PLAN.md row, like v0.4.0.

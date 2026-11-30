@@ -295,6 +295,17 @@ func (e *Engine) CheckSite(folder string) []Check {
 		dbName = "MAMP PRO MySQL"
 	}
 	dbc := socketCheck(area, dbName+" (localhost)", e.mysqlSocketFor(*s))
+	// LocalSites MySQL may be asleep (it sleeps when unused) or still starting (right after LocalSites starts it
+	// takes a few seconds): wake it and give it time before calling it broken. Checking too early reported a
+	// problem that was gone on the next check.
+	if m, ok := e.mysqlSvc(); dbc.Status == "fail" && s.DBServer == config.DBLocalSites && ok && m.Initialized() && e.Sup != nil {
+		if e.touchMySQL() == nil {
+			for deadline := time.Now().Add(15 * time.Second); dbc.Status == "fail" && time.Now().Before(deadline); {
+				time.Sleep(250 * time.Millisecond)
+				dbc = socketCheck(area, dbName+" (localhost)", e.mysqlSocketFor(*s))
+			}
+		}
+	}
 	if s.DBServer == config.DBMAMP {
 		dbc = mampFix(dbc)
 	}

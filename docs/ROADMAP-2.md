@@ -52,7 +52,7 @@ Status: plan, 2026-11-01. Builds on [ROADMAP.md](ROADMAP.md) (steps 1 to 8 done 
 | 4.2 | GitLab (glab) | merge requests and pipelines in the git panel, same as GitHub |
 | 4.3 | Bitbucket | read-only status through its REST API with a token in the keychain |
 | 4.4 | AI apps | already: one-click MCP for Claude, Cursor, VS Code, Windsurf. Add: **local AI for the Agent box through Ollama** (free, offline, nothing leaves the Mac), with the same approval rules |
-| 4.5 | Issue trackers | Jira / GitHub Issues: "start work on issue" → branch + worktree + site in one step |
+| 4.5 | Issue trackers | Jira / GitHub Issues: "start work on issue" → branch + worktree + site in one step (branch + worktree + site now exist in 1.8.0; the issue tracker link is not built) |
 | 4.6 | Chat | Slack / Discord webhooks for team notices (opt-in, per project) |
 | 4.7 | Editors | open at the failing line from a PHP error or stack trace (vscode://, phpstorm://) |
 
@@ -60,11 +60,11 @@ Status: plan, 2026-11-01. Builds on [ROADMAP.md](ROADMAP.md) (steps 1 to 8 done 
 
 | # | Feature | Why it matters |
 |---|---|---|
-| 5.1 | **Branch previews on your Mac**: every git worktree/branch gets its own address (`feature-x.shop.test`) and, if wanted, its **own copy of the database**. Review two branches side by side, or let an AI agent work in a branch without touching your main copy | Valet, MAMP and Herd give one address per folder; we haven't seen a local tool that also branches the database (to verify before announcing) |
+| 5.1 | **Branch previews on your Mac**: every git worktree/branch gets its own address (`feature-x.shop.test`) and, if wanted, its **own copy of the database**. Review two branches side by side, or let an AI agent work in a branch without touching your main copy | Valet, MAMP and Herd give one address per folder; we haven't seen a local tool that also branches the database (to verify before announcing). **Shipped in 1.8.0:** a site per worktree (`localsites worktree add`), settings inherited with per-field override, `.env` copy with its own `APP_URL`, and a MySQL database copy (`--copy-db`, backed up before delete). Left: PostgreSQL and WordPress copies, and checking out a pull request into a worktree (4.1). |
 | 5.2 | **Database time machine**: automatic snapshots before risky moments (migrations, data edits, imports, agent actions), browsable, one-click restore; small (only changed tables) | "I ran the wrong migration" becomes a 5-second fix |
 | 5.3 | **Production data, made safe**: pull a copy of a remote database over SSH with masking rules (emails, names, phones, tokens replaced consistently), so you debug real shapes without real people's data | GDPR-friendly; often done by hand with ad-hoc scripts |
 | 5.4 | **Request & webhook inspector**: the front door records each request to a project (method, path, status, timing, headers) with replay; a webhook inbox with a stable share URL; one timeline per project of requests, mail, logs and agent actions | similar to Laravel Telescope, but for any stack and with no code changes |
-| 5.5 | **Clone & run**: paste a git URL → clone, detect, install dependencies, create the database, run migrations/seeders, open the site. `localsites.yaml` makes it repeatable for a team | onboarding in minutes, not a README |
+| 5.5 | **Clone & run**: paste a git URL → clone, detect, install dependencies, create the database, run migrations/seeders, open the site. `localsites.yaml` makes it repeatable for a team | onboarding in minutes, not a README **Mostly shipped in 1.8.0:** the New project wizard and `localsites new` clone a repository (or start from a type or a folder), detect, install dependencies, create the database and open the site, with live steps and retry. It runs Laravel migrations. Left: seeders, the repeatable `localsites.yaml` recipe, and masked data (5.3). |
 | 5.6 | **Agent workspace with undo**: agents get per-project, time-limited permissions; every change they make is recorded with a diff and can be undone in one click (config, `.env` via backups, data via 5.2) | safe to let AI work on real projects |
 | 5.7 | **PHP & stack health watch**: warns when an installed PHP/MySQL/Node version is end-of-life or has a known security fix, and offers the upgrade | keeps old client projects safe |
 
@@ -91,8 +91,8 @@ Local list of crashes (Go panics via `debug.SetCrashOutput`, macOS `.ips` report
 |---|---|---|---|
 | A (done in v0.12.0) | 1.1, 1.2, 1.5, 1.6, 6.4, 6.5 | M | nothing (measured: MySQL 486 → 172 MB RAM, 187 → 118 MB disk; 0 MB while asleep) |
 | B | 3.1, 3.2 (next); 1.3, 1.4 done in v0.14.0 | M | nothing |
-| C | 5.1 branch previews, 5.2 time machine | L | nothing |
-| D | 4.2 GitLab, 4.4 Ollama, 4.7 editors, 5.5 clone & run | M | nothing |
+| C | 5.1 branch previews (worktree sites done in v1.8.0), 5.2 time machine | L | nothing |
+| D | 4.2 GitLab, 4.4 Ollama, 4.7 editors, 5.5 clone & run (done in v1.8.0 except seeders and the `localsites.yaml` recipe) | M | nothing |
 | E | 5.4 inspector, 5.6 agent undo, 6.2, 6.3, 6.7 | L | nothing |
 | F | 2.x updates (2.1 to 2.4 and channels done in v0.13.0), 6.1, 6.8, Homebrew cask | M | Apple Developer ID (name decided: LocalSites) |
 | G | 3.3 ntfy, 4.3, 4.5, 4.6, 5.3, 5.7 | M | which issue tracker and chat the team uses |

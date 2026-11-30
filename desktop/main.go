@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 
+	"github.com/localsites/localsites/internal/cli"
 	"github.com/localsites/localsites/internal/daemon"
 	"github.com/localsites/localsites/internal/mcp"
 	"github.com/localsites/localsites/internal/paths"
@@ -28,6 +30,14 @@ import (
 var assets embed.FS
 
 func main() {
+	// The command line tool is this same binary: Contents/Resources/bin/localsites is a symlink to it, so it
+	// runs as "localsites" (exact case: the app itself is "LocalSites"). Nothing of the app is set up for it.
+	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == "localsites" {
+		os.Exit(cli.Main(os.Args[1:]))
+	}
+	if len(os.Args) > 1 && cli.Known(os.Args[1]) && !strings.HasPrefix(os.Args[1], "-psn_") {
+		os.Exit(cli.Main(os.Args[1:]))
+	}
 	useNativeNotifications()
 	// notify: the service (when started from the command line) sends notifications through the app
 	if len(os.Args) > 3 && os.Args[1] == "notify" {

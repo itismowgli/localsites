@@ -90,7 +90,15 @@ func (e *Engine) appSpec(s SiteView) (proc.Spec, error) {
 	path := e.devPath(s)
 	env := []string{"PATH=" + path, "PORT=" + port, "HOST=127.0.0.1", "HOSTNAME=127.0.0.1", "BROWSER=none", "FORCE_COLOR=0"}
 	for _, k := range sortedKeys(s.EnvVars) { // the project's own variables (validated when saved)
+		if s.Type == KindNext && k == "NODE_OPTIONS" {
+			continue // merged below
+		}
 		env = append(env, k+"="+s.EnvVars[k])
+	}
+	if s.Type == KindNext {
+		// Next runs with --hostname localhost (see below); make Node bind that to 127.0.0.1, where the front
+		// door connects, instead of ::1
+		env = append(env, "NODE_OPTIONS="+strings.TrimSpace(s.EnvVars["NODE_OPTIONS"]+" --dns-result-order=ipv4first"))
 	}
 	if s.Type == KindDocker { // Docker CLI needs its config and socket from the user's environment
 		env = append(env, "HOME="+e.P.Home)
@@ -125,7 +133,10 @@ func (e *Engine) appSpec(s SiteView) (proc.Spec, error) {
 		}
 		args := []string{"run", script}
 		if s.Type == KindNext { // listen on this computer only, on our port
-			extra := []string{"--port", port, "--hostname", "127.0.0.1"}
+			// "localhost", not "127.0.0.1": middleware sees its URL as localhost, and Next only turns a
+			// middleware redirect (next-intl, auth) into a relative one when that matches its own address;
+			// otherwise the browser is sent to http://localhost:<port>, which it can't reach over https
+			extra := []string{"--port", port, "--hostname", "localhost"}
 			if pm == "npm" {
 				args = append(args, "--")
 			}

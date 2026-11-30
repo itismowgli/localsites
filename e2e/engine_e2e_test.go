@@ -925,7 +925,7 @@ func TestMultiFolderProjects(t *testing.T) {
 	write(t, filepath.Join(next, "node_modules", ".keep"), "")
 	write(t, filepath.Join(next, "server.js"), `const http=require('http');const i=process.argv.indexOf('--port');const port=i>0?process.argv[i+1]:process.env.PORT;
 const h=process.argv[process.argv.indexOf('--hostname')+1];
-http.createServer((q,r)=>r.end('next-ok host='+h+' path='+q.url)).listen(port,'127.0.0.1');`)
+http.createServer((q,r)=>r.end('next-ok host='+h+' path='+q.url+' node='+process.env.NODE_OPTIONS)).listen(port,'127.0.0.1');`)
 	write(t, filepath.Join(next, ".git", "HEAD"), "ref: refs/heads/main\n")
 	write(t, filepath.Join(next, ".git", "config"), "[remote \"origin\"]\n\turl = https://user:SECRET-TOKEN@gitlab.example.com/team-b/dash.git\n")
 	// Any language: a custom command (Python's built-in web server)
@@ -995,7 +995,7 @@ socketserver.TCPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 		}
 		ev.set("work/acct-b/dash", engine.SitePatch{Enabled: on()})
 		code, body := ev.get("https://dash.test/some/page")
-		if code != 200 || body != "next-ok host=127.0.0.1 path=/some/page" {
+		if code != 200 || body != "next-ok host=localhost path=/some/page node=--dns-result-order=ipv4first" {
 			t.Fatalf("got %d %q", code, body)
 		}
 		s, _ := siteByFolder(ev.e, "work/acct-b/dash")
@@ -1590,6 +1590,17 @@ func TestMySQLSleepsWhenIdle(t *testing.T) {
 	ev.set("hello", engine.SitePatch{Enabled: on(), DBServer: &db})
 	if ev.e.StopIdleMySQL() {
 		t.Fatal("stopped MySQL that a running project uses")
+	}
+	// Right after LocalSites starts, MySQL takes a few seconds to come up: the health check waits for it
+	// (and starts it if needed) instead of reporting a problem that is gone a moment later
+	ev.e.Sup.Stop("mysql", 30*time.Second)
+	for _, c := range ev.e.CheckSite("hello") {
+		if strings.HasPrefix(c.Name, "MySQL 8.4") && c.Status != "ok" {
+			t.Fatalf("health check called a starting MySQL broken: %+v", c)
+		}
+	}
+	if !ev.e.Sup.Status("mysql").Running {
+		t.Fatal("health check didn't start MySQL")
 	}
 	if _, err := ev.e.DatabaseCredentials("nap"); err != nil {
 		t.Fatal(err)

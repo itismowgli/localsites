@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Git, live logs, Doctor and sharing · LocalSites</title>
-<meta name="description" content="A Git panel with pull request and CI status, live logs with filters, a Doctor that finds what is broken, 24-hour uptime, and password-protected shares.">
+<title>Git, worktrees, logs, Doctor and sharing · LocalSites</title>
+<meta name="description" content="Git with worktrees served as sites, commits, stash and pull requests, live logs, a Doctor that finds what is broken, uptime and password-protected shares.">
 <link rel="canonical" href="https://itismowgli.github.io/localsites/tools.html">
 <meta name="author" content="itismowgli">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
@@ -16,19 +16,19 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LocalSites">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Git, live logs, Doctor and sharing · LocalSites">
-<meta property="og:description" content="A Git panel with pull request and CI status, live logs with filters, a Doctor that finds what is broken, 24-hour uptime, and password-protected shares.">
+<meta property="og:title" content="Git, worktrees, logs, Doctor and sharing · LocalSites">
+<meta property="og:description" content="Git with worktrees served as sites, commits, stash and pull requests, live logs, a Doctor that finds what is broken, uptime and password-protected shares.">
 <meta property="og:url" content="https://itismowgli.github.io/localsites/tools.html">
 <meta property="og:image" content="https://itismowgli.github.io/localsites/brand/social-preview.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="LocalSites app showing a list of local projects with HTTPS addresses">
+<meta property="og:image:alt" content="LocalSites showing projects with HTTPS addresses and a project's page with Git and worktrees">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Git, live logs, Doctor and sharing · LocalSites">
-<meta name="twitter:description" content="A Git panel with pull request and CI status, live logs with filters, a Doctor that finds what is broken, 24-hour uptime, and password-protected shares.">
+<meta name="twitter:title" content="Git, worktrees, logs, Doctor and sharing · LocalSites">
+<meta name="twitter:description" content="Git with worktrees served as sites, commits, stash and pull requests, live logs, a Doctor that finds what is broken, uptime and password-protected shares.">
 <meta name="twitter:image" content="https://itismowgli.github.io/localsites/brand/social-preview.png">
-<meta name="twitter:image:alt" content="LocalSites app showing a list of local projects with HTTPS addresses">
+<meta name="twitter:image:alt" content="LocalSites showing projects with HTTPS addresses and a project's page with Git and worktrees">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -37,8 +37,8 @@
    "@type": "WebPage",
    "@id": "https://itismowgli.github.io/localsites/tools.html#webpage",
    "url": "https://itismowgli.github.io/localsites/tools.html",
-   "name": "Git, live logs, Doctor and sharing",
-   "description": "A Git panel with pull request and CI status, live logs with filters, a Doctor that finds what is broken, 24-hour uptime, and password-protected shares.",
+   "name": "Git, worktrees, logs, Doctor and sharing",
+   "description": "Git with worktrees served as sites, commits, stash and pull requests, live logs, a Doctor that finds what is broken, uptime and password-protected shares.",
    "isPartOf": {
     "@id": "https://itismowgli.github.io/localsites/#website"
    },
@@ -86,7 +86,23 @@
      "name": "Does the Git panel change my repository?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Only when you ask: Fetch downloads commits without touching your files, Pull is fast-forward only, and switching branch is refused while you have uncommitted work."
+      "text": "Only when you ask. Fetch downloads commits without touching your files, and LocalSites fetches every project’s remote every 10 minutes without ever pulling (turn that off in Settings → General). Pull is fast-forward only, and with uncommitted changes it offers to stash first."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What happens to a worktree’s database?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "By default it shares the project’s database. With --copy-db, or the option in the New worktree dialog, it gets a copy named after the branch with its own login, and the worktree’s .env points at it. Removing the worktree can delete that copy, after a backup."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can an AI agent commit or push?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Only with your approval. Agents can use the git tools, but a commit or push waits for you to approve it in the app, like other actions that can’t be taken back."
      }
     }
    ]
@@ -114,9 +130,9 @@
                 <a href="projects.html" data-nav="projects"><span class="dd-ic"><svg><use href="icons.svg#i-folder-pen"/></svg></span><span><b>Projects</b><span>Folders, addresses, PHP and dev servers</span></span></a>
                 <a href="databases.html" data-nav="databases"><span class="dd-ic"><svg><use href="icons.svg#i-table-2"/></svg></span><span><b>Databases</b><span>MySQL, backups and a safe data browser</span></span></a>
                 <a href="agents.html" data-nav="agents"><span class="dd-ic"><svg><use href="icons.svg#i-blocks"/></svg></span><span><b>AI agents <i class="bdg">MCP</i></b><span>An MCP server that asks before risky steps</span></span></a>
-                <a href="tools.html" data-nav="tools"><span class="dd-ic"><svg><use href="icons.svg#i-git-branch"/></svg></span><span><b>Everyday tools</b><span>Git, logs, Doctor, uptime and sharing</span></span></a>
+                <a href="tools.html" data-nav="tools"><span class="dd-ic"><svg><use href="icons.svg#i-git-branch"/></svg></span><span><b>Everyday tools</b><span>Git, worktrees, logs, Doctor and sharing</span></span></a>
                 <a href="security.html" data-nav="security"><span class="dd-ic"><svg><use href="icons.svg#i-shield-check"/></svg></span><span><b>Security</b><span>What it does with your computer</span></span></a>
-                <a href="features.html" data-nav="features-all"><span class="dd-ic"><svg><use href="icons.svg#i-combine"/></svg></span><span><b>All features <i class="bdg">206</i></b><span>Every feature, one by one, with search</span></span></a>
+                <a href="features.html" data-nav="features-all"><span class="dd-ic"><svg><use href="icons.svg#i-combine"/></svg></span><span><b>All features <i class="bdg">244</i></b><span>Every feature, one by one, with search</span></span></a>
               </div>
             </div>
             <a class="mm-feat" href="agents.html#approvals">
@@ -159,7 +175,7 @@
         <a href="agents.html" data-nav="agents"><span class="ms-ic"><svg><use href="icons.svg#i-blocks"/></svg></span><b>AI agents</b><span>An MCP server that asks first</span></a>
         <a href="tools.html" data-nav="tools"><span class="ms-ic"><svg><use href="icons.svg#i-git-branch"/></svg></span><b>Everyday tools</b><span>Git, logs, Doctor, sharing</span></a>
         <a href="security.html" data-nav="security"><span class="ms-ic"><svg><use href="icons.svg#i-shield-check"/></svg></span><b>Security</b><span>What it does and won’t</span></a>
-        <a href="features.html" data-nav="features-all"><span class="ms-ic"><svg><use href="icons.svg#i-combine"/></svg></span><b>All features</b><span>206, one by one</span></a>
+        <a href="features.html" data-nav="features-all"><span class="ms-ic"><svg><use href="icons.svg#i-combine"/></svg></span><b>All features</b><span>244, one by one</span></a>
       </div>
       <p class="ms-h">More</p>
       <nav class="ms-list" aria-label="More">
@@ -183,9 +199,9 @@
 <main>
 <div class="hero">
     <div class="wrap">
-      <span class="pill reveal"><b>Everyday tools</b><span class="pill-t">Git, logs, Doctor, uptime and sharing</span></span>
+      <span class="pill reveal"><b>Everyday tools</b><span class="pill-t">Git, worktrees, logs, Doctor and sharing</span></span>
       <h1 class="reveal">Everything around the code, in one place</h1>
-      <p class="lead reveal">Your branch and its pull request, live logs, a Doctor that finds what’s broken, uptime for every project, and sharing a site with a password.</p>
+      <p class="lead reveal">Your branch, its worktrees and its pull request, live logs, a Doctor that finds what’s broken, uptime for every project, and sharing a site with a password.</p>
       <div class="cta reveal"><a class="btn primary" href="https://github.com/itismowgli/localsites/releases/latest">Download for macOS</a><a class="btn" href="https://github.com/itismowgli/localsites#linux-beta">Linux (beta)</a></div>
       <p class="meta reveal">Free · MIT licence · Apple silicon and Linux · No account, no telemetry</p>
     </div>
@@ -193,33 +209,40 @@
   </div>
   <section id="git" class="blk band">
     <div class="wrap">
-      <div class="head reveal"><div class="eyebrow">Git</div><h2>Your branch, at a glance</h2><p class="sub">Ahead and behind, changed files, the open pull request and its CI run, and a commit graph with a card for each commit.</p></div>
+      <div class="head reveal"><div class="eyebrow">Git</div><h2>Your branch, at a glance</h2><p class="sub">Ahead and behind, changed files, the open pull request and its CI run, and a commit graph with a card for each commit. Commit chosen files, push, stash and read diffs without leaving the panel.</p></div>
       <div class="panel reveal"><div class="panel-in"><div class="demo" data-demo="graph" aria-label="A commit graph; hover a row to see the commit"></div></div></div>
-      <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-git-branch"/></svg></span><b>Safe pull</b><span class="pt-d">Fast-forward only, and refused with uncommitted work.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-shield-check"/></svg></span><b>Nothing lost</b><span class="pt-d">Switching branch is refused while there are changes.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-link-2-off"/></svg></span><b>Never hangs</b><span class="pt-d">Git never prompts for a password; project hooks don’t run.</span></li></ul>
+      <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-git-branch"/></svg></span><b>Safe pull</b><span class="pt-d">Fast-forward only. With changes it offers to stash, pull and restore.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-shield-check"/></svg></span><b>Nothing lost</b><span class="pt-d">Switching with changes offers Stash and switch, or a worktree.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-link-2-off"/></svg></span><b>Never hangs</b><span class="pt-d">Git never prompts for a password; project hooks don’t run.</span></li></ul>
     </div>
   </section>
-  <section id="logs" class="blk">
+  <section id="worktrees" class="blk">
+    <div class="wrap">
+      <div class="head reveal"><div class="eyebrow">Worktrees</div><h2>Every worktree is its own site</h2><p class="sub">A project’s worktrees live inside it: one row with a branch pill, a branch switcher and a New worktree dialog that shows each step. Each is served at branch.project.test.</p></div>
+      <div class="panel reveal"><div class="panel-in"><div class="shot"><picture><source srcset="screenshots/worktrees-light.jpg" media="(prefers-color-scheme: light)"><img draggable="false" src="screenshots/worktrees.jpg" loading="lazy" width="2000" height="1264" alt="A project row with its worktrees listed and the branch menu open"></picture></div></div></div>
+      <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-copy-check"/></svg></span><b>Same settings</b><span class="pt-d">A worktree follows its project’s settings until you override one.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-database-backup"/></svg></span><b>Its own database, if you want</b><span class="pt-d">Copy the project’s database or share it. The .env points at the right one.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-shield-alert"/></svg></span><b>Safe to remove</b><span class="pt-d">The dialog lists what would be lost. A database copy is backed up first.</span></li></ul>
+    </div>
+  </section>
+  <section id="logs" class="blk band">
     <div class="wrap">
       <div class="head reveal"><div class="eyebrow">Logs</div><h2>Logs you can actually read</h2><p class="sub">Apache, PHP, MySQL, visits and dev servers, streaming live. Filter by level, search with highlights, and repeats of the same error fold into one.</p></div>
       <div class="panel reveal"><div class="panel-in"><div class="demo" data-demo="logs" aria-label="A live log: click the level buttons, search, pause, or open a folded group"></div></div></div>
       <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-eye"/></svg></span><b>Pause and follow</b><span class="pt-d">Scroll back and jump down to new lines.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-file-code"/></svg></span><b>Every format understood</b><span class="pt-d">Apache, PHP, MySQL and access logs.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-shield-alert"/></svg></span><b>Recent errors per project</b><span class="pt-d">In each project’s panel, one per row.</span></li></ul>
     </div>
   </section>
-  <section id="health" class="blk band">
+  <section id="health" class="blk">
     <div class="wrap">
       <div class="head reveal"><div class="eyebrow">Health</div><h2>Find what’s broken, and fix it</h2><p class="sub">Doctor checks runtimes, services, ports, domains, certificates and every running project, with a fix button on each problem. Uptime shows whether each project answered over the last day.</p></div>
       <div class="panel reveal"><div class="panel-in"><div class="mock-health"><div class="mh-h"><b>Uptime</b><span>last 24 hours</span></div><div class="mh-r"><span>storefront</span><span class="mh-bars"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i></span><span class="mh-p">100%</span></div><div class="mh-r"><span>journal</span><span class="mh-bars"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="part"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i></span><span class="mh-p">99.8%</span></div><div class="mh-r"><span>dashboard</span><span class="mh-bars"><i class="none"></i><i class="none"></i><i class="none"></i><i class="none"></i><i class="none"></i><i class="none"></i><i class="none"></i><i class="none"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i></span><span class="mh-p">100%</span></div><div class="mh-r"><span>api</span><span class="mh-bars"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="down"></i><i class="part"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i></span><span class="mh-p">97.9%</span></div></div></div></div>
-      <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-stethoscope"/></svg></span><b>Check one project</b><span class="pt-d">DNS, PHP, database and HTTPS, like a browser would.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-badge-check"/></svg></span><b>Uptime bars</b><span class="pt-d">24 hours per project; switched-off time doesn’t count.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-package"/></svg></span><b>Debug bundle</b><span class="pt-d">Logs and configs in one file, passwords removed.</span></li></ul>
+      <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-stethoscope"/></svg></span><b>Check one project</b><span class="pt-d">Runs itself on opening a project; DNS, PHP, database and HTTPS.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-badge-check"/></svg></span><b>Uptime bars</b><span class="pt-d">24 hours per project; switched-off time doesn’t count.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-package"/></svg></span><b>Debug bundle</b><span class="pt-d">Logs and configs in one file, passwords removed.</span></li></ul>
     </div>
   </section>
-  <section id="sharing" class="blk">
+  <section id="sharing" class="blk band">
     <div class="wrap">
       <div class="head reveal"><div class="eyebrow">Sharing</div><h2>Show a client without deploying</h2><p class="sub">A public https link with a password, for a limited time. Nothing to install and no account, and only that one site is reachable.</p></div>
       <div class="panel reveal"><div class="panel-in"><div class="mock-share"><div class="ms-h"><span class="st on">Live</span><code>proud-wind-bd33.tunnl.gg</code></div><p>Stops in 47 min · password protected · 12 visits · 2 refused</p><p class="dm-note">Visitors leave the username empty and type the password.</p><div class="ms-a"><span class="dbtn sm">Copy link</span><span class="dbtn sm">Copy password</span><span class="dm-sp"></span><span class="dbtn sm">Stop sharing</span></div></div></div></div>
       <ul class="points cols three reveal"><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-key-round"/></svg></span><b>Password by default</b><span class="pt-d">Four random words and a number.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-history"/></svg></span><b>Ends by itself</b><span class="pt-d">From 15 minutes to 24 hours.</span></li><li><span class="pt-ic" aria-hidden="true"><svg><use href="icons.svg#i-eye-off"/></svg></span><b>.env and .git never served</b><span class="pt-d">Hidden files return Not found.</span></li></ul>
     </div>
   </section>
-  <section id="speed" class="blk band">
+  <section id="speed" class="blk">
     <div class="wrap">
       <div class="head reveal"><div class="eyebrow">Speed</div><h2>Quick from the keyboard</h2><p class="sub">Press ⌘K to find any project, view or action, with your recent ones first. G then a letter jumps to a view, and ? shows every shortcut.</p></div>
       <div class="panel reveal"><div class="panel-in"><div class="shot"><picture><source srcset="screenshots/palette-light.jpg" media="(prefers-color-scheme: light)"><img draggable="false" src="screenshots/palette.jpg" loading="lazy" width="2000" height="1264" alt="The command launcher searching for a project"></picture></div></div></div>
@@ -236,7 +259,7 @@
     <div class="wrap"><div class="head reveal"><div class="eyebrow">Keep exploring</div><h2>More of LocalSites</h2></div><div class="cards"><a class="card reveal" href="projects.html"><span class="card-ic" aria-hidden="true"><svg><use href="icons.svg#i-folder-pen"/></svg></span><h3>Projects</h3><p>Folders, addresses, PHP and dev servers</p><span class="card-more">Learn more <span aria-hidden="true">&rarr;</span></span></a><a class="card reveal" href="agents.html"><span class="card-ic" aria-hidden="true"><svg><use href="icons.svg#i-blocks"/></svg></span><h3>AI agents</h3><p>An MCP server that asks before risky steps</p><span class="card-more">Learn more <span aria-hidden="true">&rarr;</span></span></a><a class="card reveal" href="security.html"><span class="card-ic" aria-hidden="true"><svg><use href="icons.svg#i-shield-check"/></svg></span><h3>Security</h3><p>What it does with your computer, and what it won’t</p><span class="card-more">Learn more <span aria-hidden="true">&rarr;</span></span></a></div></div>
   </section>
   <section class="pfaq">
-    <div class="wrap"><div class="head reveal"><div class="eyebrow">FAQ</div><h2>Questions, answered</h2></div><div class="faq reveal"><details><summary>Which tunnel does sharing use?</summary><p>tunnl.gg by default, which needs only the ssh already on your computer. Cloudflare and bore work too. None of them needs an account.</p></details><details><summary>Does the Git panel change my repository?</summary><p>Only when you ask: Fetch downloads commits without touching your files, Pull is fast-forward only, and switching branch is refused while you have uncommitted work.</p></details></div></div>
+    <div class="wrap"><div class="head reveal"><div class="eyebrow">FAQ</div><h2>Questions, answered</h2></div><div class="faq reveal"><details><summary>Which tunnel does sharing use?</summary><p>tunnl.gg by default, which needs only the ssh already on your computer. Cloudflare and bore work too. None of them needs an account.</p></details><details><summary>Does the Git panel change my repository?</summary><p>Only when you ask. Fetch downloads commits without touching your files, and LocalSites fetches every project’s remote every 10 minutes without ever pulling (turn that off in Settings → General). Pull is fast-forward only, and with uncommitted changes it offers to stash first.</p></details><details><summary>What happens to a worktree’s database?</summary><p>By default it shares the project’s database. With <code>--copy-db</code>, or the option in the New worktree dialog, it gets a copy named after the branch with its own login, and the worktree’s .env points at it. Removing the worktree can delete that copy, after a backup.</p></details><details><summary>Can an AI agent commit or push?</summary><p>Only with your approval. Agents can use the git tools, but a commit or push waits for you to approve it in the app, like other actions that can’t be taken back.</p></details></div></div>
   </section>
   <div class="final wrap">
     <img draggable="false" class="reveal" src="brand/app-icon-1024.png" alt="" width="96" height="96" loading="lazy">
@@ -262,7 +285,7 @@
         </div>
       </div>
       <nav class="mf-cols" aria-label="Footer">
-        <div><h3>Product</h3><ul><li><a href="projects.html">Projects</a></li><li><a href="databases.html">Databases</a></li><li><a href="agents.html">AI agents</a><i class="bdg">MCP</i></li><li><a href="tools.html">Everyday tools</a></li><li><a href="features.html">All features</a><i class="bdg">206</i></li></ul></div>
+        <div><h3>Product</h3><ul><li><a href="projects.html">Projects</a></li><li><a href="databases.html">Databases</a></li><li><a href="agents.html">AI agents</a><i class="bdg">MCP</i></li><li><a href="tools.html">Everyday tools</a></li><li><a href="features.html">All features</a><i class="bdg">244</i></li></ul></div>
         <div><h3>Decide</h3><ul><li><a href="compare.html">Compare</a></li><li><a href="security.html">Security</a></li><li><a href="compare.html#switch">Switching guides</a></li><li><a href="./#faq">FAQ</a></li></ul></div>
         <div><h3>Project</h3><ul><li><a href="https://github.com/itismowgli/localsites">GitHub</a></li><li><a href="https://github.com/itismowgli/localsites/releases">Changelog</a><i class="bdg">{{version}}</i></li><li><a href="https://github.com/itismowgli/localsites/issues">Report a problem</a></li><li><a href="https://github.com/itismowgli/localsites/security/policy">Security policy</a></li><!-- fund:any --><li><a href="./#support">Sponsor</a></li><!-- /fund:any --></ul></div>
         <div><h3>Legal</h3><ul><li><a href="terms.html">Terms</a></li><li><a href="privacy.html">Privacy</a></li><li><a href="refunds.html">Refunds</a></li><li><a href="shipping.html">Shipping</a></li><li><a href="contact.html">Contact</a></li></ul></div>

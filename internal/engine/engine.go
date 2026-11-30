@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -52,6 +53,7 @@ type Engine struct {
 	Shares       *share.Manager    // sites shared on the internet
 	upd          *update.Updater   // app updates (see update.go)
 	Changes      changes.Bus       // clients wait on this instead of polling (events.wait)
+	sitesC       sitesCache        // a recent project list for hot paths (which-php)
 	notices      *notices.Store    // every notification, for the bell in the app (see Notify)
 	problems     *problems.Store   // things that went wrong (see problems.go)
 	problemsOnce sync.Once
@@ -130,10 +132,18 @@ type SiteView struct {
 	Imported   *importers.Host   `json:"imported_from,omitempty"`
 	Env        *EnvInfo          `json:"env,omitempty"`
 	WPDatabase string            `json:"wp_database,omitempty"` // WordPress: DB_NAME from wp-config.php
+	WorktreeOf string            `json:"worktree_of,omitempty"` // git worktree: the id of the project it belongs to
+	Branch     string            `json:"branch,omitempty"`      // git worktree: its branch
+	CreatedBy  string            `json:"created_by,omitempty"`  // git worktree: who made it (worktree.add's client id)
 	Saved      bool              `json:"saved"`
+	Overridden bool              `json:"overridden,omitempty"` // git worktree: its saved settings differ from what it would inherit (on/off doesn't count)
 	PHPMissing bool              `json:"php_missing,omitempty"`
+	AppURLFix  string            `json:"app_url_fix,omitempty"` // https://<domain> when .env's APP_URL is something else
+	ValetDown  bool              `json:"valet_down,omitempty"`  // Valet serves this folder but its PHP isn't running
+	PHPSuggest string            `json:"php_suggest,omitempty"` // installed PHP that fits composer.json, when this one doesn't
 	Problems   []string          `json:"problems,omitempty"`
 	Extra      map[string]string `json:"-"`
+	sortName   string            // worktrees sort right after their project
 }
 
 // Sites lists every project in every projects folder, merged with saved settings, localsites.yaml,
@@ -146,19 +156,57 @@ func (e *Engine) Sites() []SiteView {
 	if e.Front.Name() == "valet" {
 		valet = e.valetSites()
 	}
+	valetDown := len(valet) > 0 && e.valetPHPDown()
 	var out []SiteView
 	hidden := map[string]bool{}
 	for _, h := range cfg.Settings.Hidden {
 		hidden[h] = true
 	}
-	for _, c := range scanRoots(cfg.Settings.Roots) {
+	// Projects come first, so that their git worktrees can inherit from them
+	queue := scanRoots(cfg.Settings.Roots)
+	sort.SliceStable(queue, func(i, j int) bool { return mainOf(queue[i].Path) == "" && mainOf(queue[j].Path) != "" })
+	listed := map[string]bool{} // real folders already in the list
+	for _, c := range queue {
+		listed[realPath(c.Path)] = true
+	}
+	parents := map[string]SiteView{} // by real folder
+	inherited := map[string]string{} // worktree id -> the address it got from its project
+	for qi := 0; qi < len(queue); qi++ {
+		c := queue[qi]
 		if hidden[c.ID] {
 			continue
 		}
+		var parent *SiteView
+		if m := mainOf(c.Path); m != "" {
+			if p, ok := parents[realPath(m)]; ok {
+				parent = &p
+			}
+		}
 		fw := detectCached(c.Path)
 		v := SiteView{Folder: c.ID, Name: c.Name, Path: c.Path, Root: c.RootLabel, RootIdx: c.RootIdx, Group: c.Group, Framework: fw, Git: gitInfo(c.Path)}
-		if s, ok := cfg.Sites[c.ID]; ok {
+		if parent != nil {
+			v.WorktreeOf, v.Root, v.RootIdx, v.Group = parent.Folder, parent.Root, parent.RootIdx, parent.Group
+			if v.Git != nil {
+				v.Branch = v.Git.Branch
+			}
+			v.sortName = parent.sortName + "\x00" + strings.ToLower(c.Name)
+		} else {
+			v.sortName = strings.ToLower(c.Name)
+		}
+		if s, ok := cfg.Sites[c.ID]; ok && parent != nil && s.PerField {
+			v.Site, v.Saved = applyOverrides(inheritFrom(*parent, v.Branch), *s), true
+			inherited[c.ID] = inheritFrom(*parent, v.Branch).Domain
+		} else if ok && (parent == nil || s.Domain != "") {
 			v.Site, v.Saved = *s, true
+		} else if parent != nil {
+			v.Site = inheritFrom(*parent, v.Branch)
+			inherited[c.ID] = v.Domain
+			if ok { // only worktree.add's notes (and its database copy) are saved: the rest follows the project
+				v.WorktreeCreatedBy, v.WorktreeDBCopy = s.WorktreeCreatedBy, s.WorktreeDBCopy
+				if s.Database != "" {
+					v.Database = s.Database
+				}
+			}
 		} else {
 			v.Site = e.defaultsFor(c, fw, hosts, proto)
 		}
@@ -175,7 +223,7 @@ func (e *Engine) Sites() []SiteView {
 			v.Problems = append(v.Problems, err.Error())
 		} else if ps != nil {
 			v.ManagedBy = config.ProjectFile
-			if ps.Domain != "" {
+			if ps.Domain != "" && (parent == nil || ps.Domain != parent.Domain) { // a worktree carries its project's copy
 				v.Domain = ps.Domain
 			}
 			if ps.PHP != "" {
@@ -188,6 +236,7 @@ func (e *Engine) Sites() []SiteView {
 				v.Database = ps.Database
 			}
 		}
+		v.CreatedBy = v.WorktreeCreatedBy
 		v.Type = fw.Kind
 		if v.Kind != "" {
 			v.Type = v.Kind
@@ -201,6 +250,10 @@ func (e *Engine) Sites() []SiteView {
 		if real, err := filepath.EvalSymlinks(c.Path); err == nil {
 			if vi, ok := valet[real]; ok && !v.Enabled {
 				v.ServedBy, v.Domain = "valet", vi.Domain
+				if valetDown && v.Runtime == "php" {
+					v.ValetDown = true
+					v.Problems = append(v.Problems, "Valet's PHP isn't running, so Valet can't serve this project. Serve it with LocalSites instead")
+				}
 				v.URL = map[bool]string{true: "https://", false: "http://"}[vi.Secure] + vi.Domain
 				if vi.PHP != "" {
 					v.PHP = vi.PHP
@@ -213,6 +266,10 @@ func (e *Engine) Sites() []SiteView {
 				v.PHPMissing = true
 				v.Problems = append(v.Problems, "PHP "+v.PHP+" is not installed")
 			}
+			if v.ServedBy == "" && fw.PHPReq != "" && !v.PHPMissing && !phpSatisfies(fw.PHPReq, v.PHP) {
+				v.PHPSuggest = phpFor(fw.PHPReq)
+				v.Problems = append(v.Problems, "composer.json needs PHP "+fw.PHPReq+"; this project uses PHP "+v.PHP)
+			}
 			if (v.Type == KindLaravel || v.Type == KindPHP) && !fw.Deps && exists(filepath.Join(c.Path, "composer.json")) && v.ServedBy == "" {
 				v.Problems = append(v.Problems, "Composer packages are not installed")
 			}
@@ -223,10 +280,25 @@ func (e *Engine) Sites() []SiteView {
 				v.Problems = append(v.Problems, "Dependencies are not installed (node_modules is missing)")
 			}
 		}
+		if v.Enabled && v.ServedBy == "" {
+			if u, ok := envAppURL(c.Path); ok && appURLDiffers(u, v.Domain) {
+				v.AppURLFix = "https://" + v.Domain
+				v.Problems = append(v.Problems, "APP_URL in .env is "+u+"; the site is at "+v.AppURLFix)
+			}
+		}
 		if v.Enabled {
 			v.URL = "https://" + v.Domain
 		}
 		out = append(out, v)
+		if v.WorktreeOf == "" {
+			parents[realPath(c.Path)] = v
+			for _, w := range worktreesOf(c.Path) {
+				if real := realPath(w.Path); !listed[real] && !hidden[v.Folder+"@"+w.Name] {
+					listed[real] = true
+					queue = append(queue, candidate{ID: v.Folder + "@" + w.Name, Name: w.Name, Group: v.Group, Path: w.Path, RootIdx: v.RootIdx, RootLabel: v.Root})
+				}
+			}
+		}
 	}
 	// Default addresses must be unique across folders: "admin" in two folders becomes admin.test and admin-<group>.test
 	used := map[string]bool{}
@@ -238,7 +310,7 @@ func (e *Engine) Sites() []SiteView {
 	tld := "." + cfg.Settings.TLD
 	for i := range out {
 		v := &out[i]
-		if v.Saved || v.ServedBy != "" || v.ManagedBy != "" {
+		if v.Saved || v.ServedBy != "" || v.ManagedBy != "" || v.WorktreeOf != "" {
 			continue
 		}
 		if used[v.Domain] {
@@ -254,6 +326,31 @@ func (e *Engine) Sites() []SiteView {
 		}
 		used[v.Domain] = true
 	}
+	// A worktree's address follows its project's final address
+	byID := map[string]SiteView{}
+	for _, v := range out {
+		byID[v.Folder] = v
+	}
+	for i := range out {
+		v := &out[i]
+		p, ok := byID[v.WorktreeOf]
+		if !ok {
+			continue
+		}
+		if (!v.Saved || v.PerField && !slices.Contains(v.Overrides, "domain")) && v.Domain == inherited[v.Folder] {
+			v.Domain = config.Slug(v.Branch) + "." + p.Domain
+			if v.Enabled {
+				v.URL = "https://" + v.Domain
+			}
+		}
+		if v.Saved {
+			if v.PerField {
+				v.Overridden = len(v.Overrides) > 0
+			} else {
+				v.Overridden = worktreeOverridden(v.Site, p, v.Branch)
+			}
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.RootIdx != b.RootIdx {
@@ -262,7 +359,7 @@ func (e *Engine) Sites() []SiteView {
 		if a.Group != b.Group {
 			return strings.ToLower(a.Group) < strings.ToLower(b.Group)
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		return a.sortName < b.sortName
 	})
 	return out
 }
@@ -365,6 +462,12 @@ var reservedEnv = map[string]bool{"PATH": true, "PORT": true, "HOST": true, "HOS
 func loaderEnv(k string) bool {
 	k = strings.ToUpper(k)
 	return strings.HasPrefix(k, "DYLD_") || strings.HasPrefix(k, "LD_")
+}
+
+// validWorktreeDomain: a worktree is served at <branch>.<project address>, one label more than a project.
+func validWorktreeDomain(domain, tld string) bool {
+	label, rest, ok := strings.Cut(domain, ".")
+	return ok && config.ValidDomain(label+"."+tld, tld) && config.ValidDomain(rest, tld)
 }
 
 // UpdateSite validates and saves settings for one folder.
@@ -485,7 +588,7 @@ func (e *Engine) UpdateSite(folder string, p SitePatch) error {
 	if s.Enabled && cur.ServedBy == "valet" && !s.TakeOver && (p.Enabled != nil && *p.Enabled) {
 		errs = append(errs, cur.Domain+" is served by Laravel Valet. Run “valet unlink” or remove its folder from “valet park” to let LocalSites serve it")
 	}
-	if !config.ValidDomain(s.Domain, tld) {
+	if !config.ValidDomain(s.Domain, tld) && !(cur.WorktreeOf != "" && validWorktreeDomain(s.Domain, tld)) {
 		errs = append(errs, fmt.Sprintf("Domain must look like name.%s (letters, numbers, dashes)", tld))
 	}
 	if s.DBServer != config.DBLocalSites && s.DBServer != config.DBMAMP {
@@ -516,6 +619,9 @@ func (e *Engine) UpdateSite(folder string, p SitePatch) error {
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
+	}
+	if cur.WorktreeOf != "" { // save which fields this worktree overrides; the rest keeps following its project
+		s.PerField, s.Overrides = true, e.worktreeOverrides(*cur, all, p)
 	}
 	return e.Store.Update(func(c *config.Config) error {
 		cp := s
@@ -586,7 +692,7 @@ func (e *Engine) Apply() []string {
 	// Keep switched-on sites that only exist as defaults (e.g. taken over from the prototype)
 	_ = e.Store.Update(func(c *config.Config) error {
 		for _, s := range sites {
-			if s.Enabled && !s.Saved {
+			if s.Enabled && !s.Saved && s.WorktreeOf == "" { // a worktree keeps following its project
 				cp := s.Site
 				c.Sites[s.Folder] = &cp
 			}

@@ -25,6 +25,11 @@ app:
 	@# the bundle's version must match the app's: updates check it before installing
 	@sed -i '' 's/"productVersion": "[^"]*"/"productVersion": "$(VERSION)"/' desktop/wails.json
 	cd desktop && wails build -clean -trimpath -ldflags "$(LDFLAGS)"
+	@# the CLI is the app's own binary: Resources/bin/localsites is a relative link to it, and the app runs the CLI
+	@# when started under that name (desktop/main.go). One engine, nothing duplicated. Not in MacOS: "localsites"
+	@# and "LocalSites" are the same file name on a case-insensitive disk. Signed below with the app.
+	mkdir -p $(APP)/Contents/Resources/bin
+	ln -sfn ../../MacOS/LocalSites $(APP)/Contents/Resources/bin/localsites
 	@# macOS 26 Liquid Glass icon from desktop/build/LocalSites.icon (Icon Composer). Older macOS uses iconfile.icns.
 	@# Needs Xcode for actool; without it the app is built with the classic icon only.
 	@if DEVELOPER_DIR=$(XCODE_DEV) xcrun --find actool >/dev/null 2>&1; then \
@@ -40,6 +45,7 @@ app:
 	@if [ -z "$(MAC_SIGN)" ]; then echo "Signed ad hoc (no LocalSites Code Signing certificate in the keychain)"; fi
 	@# a broken Info.plist would make every in-app update fail its bundle check
 	plutil -lint -s desktop/build/bin/LocalSites.app/Contents/Info.plist
+	codesign --verify --deep --strict $(APP)
 
 # Update files for a GitHub release: the zipped app plus update.json and its signature (key in your keychain,
 # see tools/release). Upload everything in dist/release to the release named v$(VERSION).

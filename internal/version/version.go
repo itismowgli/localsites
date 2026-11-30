@@ -7,7 +7,7 @@ import (
 )
 
 // Version of LocalSites (semantic versioning).
-const Version = "1.7.1"
+const Version = "1.8.0"
 
 //go:embed changelog.json
 var changelogJSON []byte

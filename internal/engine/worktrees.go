@@ -1,0 +1,792 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/gitops"
+	"github.com/localsites/localsites/internal/services"
+)
+
+// Git worktrees: every worktree of a project is its own site at <branch>.<project address>, with the
+// project's settings. Sites() lists them; they are made and removed here.
+
+type worktree struct {
+	Name, Path, Branch string
+	Missing            bool // the folder is gone (git worktree prune forgets it)
+}
+
+// worktreesOf lists the linked worktrees of a git project by reading its .git folder (no git process:
+// Sites() runs often). Worktrees whose folder is gone are left out.
+func worktreesOf(main string) []worktree { return readWorktrees(main, false) }
+
+func readWorktrees(main string, withMissing bool) []worktree {
+	gitDir := filepath.Join(main, ".git")
+	if st, err := os.Lstat(gitDir); err != nil || !st.IsDir() {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(gitDir, "worktrees"))
+	var out []worktree
+	for _, de := range entries {
+		admin := filepath.Join(gitDir, "worktrees", de.Name())
+		b, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+		if err != nil {
+			continue
+		}
+		dir := filepath.Dir(strings.TrimSpace(string(b))) // the file holds <worktree>/.git
+		if !filepath.IsAbs(dir) || (!isDir(dir) && !withMissing) {
+			continue
+		}
+		w := worktree{Name: filepath.Base(dir), Path: dir, Missing: !isDir(dir)}
+		if h, err := os.ReadFile(filepath.Join(admin, "HEAD")); err == nil {
+			head := strings.TrimSpace(string(h))
+			if strings.HasPrefix(head, "ref: refs/heads/") {
+				w.Branch = strings.TrimPrefix(head, "ref: refs/heads/")
+			} else if len(head) >= 7 {
+				w.Branch = head[:7] // detached
+			}
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// mainOf is the folder of the project a linked worktree belongs to ("" when dir isn't a worktree).
+func mainOf(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, ".git"))
+	p := strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir:"))
+	if err != nil || !strings.HasPrefix(string(b), "gitdir:") {
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	i := strings.LastIndex(filepath.ToSlash(p), "/.git/worktrees/")
+	if i < 0 {
+		return ""
+	}
+	return filepath.FromSlash(filepath.ToSlash(p)[:i])
+}
+
+// inheritFrom gives a worktree the settings of its project (not the dev-server port or a Valet takeover).
+func inheritFrom(parent SiteView, branch string) config.Site {
+	s := parent.Site
+	s.Port, s.TakeOver, s.ManagedBy = 0, false, ""
+	s.EnvVars, s.PHPIni = maps.Clone(s.EnvVars), maps.Clone(s.PHPIni)
+	s.Domain = config.Slug(branch) + "." + parent.Domain
+	return s
+}
+
+// worktreeOverridden: does a worktree's saved copy differ from what it would inherit from its project?
+// Switching it on or off, and the notes worktree.add keeps (including its database), don't count.
+func worktreeOverridden(saved config.Site, parent SiteView, branch string) bool {
+	inh := inheritFrom(parent, branch)
+	saved.Enabled, saved.WorktreeCreatedBy, saved.WorktreeDBCopy, saved.Database = inh.Enabled, inh.WorktreeCreatedBy, inh.WorktreeDBCopy, inh.Database
+	for _, s := range []*config.Site{&saved, &inh} {
+		if len(s.EnvVars) == 0 {
+			s.EnvVars = nil
+		}
+		if len(s.PHPIni) == 0 {
+			s.PHPIni = nil
+		}
+	}
+	return !reflect.DeepEqual(saved, inh)
+}
+
+// overrideFields are the settings a worktree can override one by one (the names of a site update).
+var overrideFields = []string{"domain", "php", "docroot", "db_server", "database", "kind", "command", "port", "env_vars", "php_ini", "xdebug", "web_server"}
+
+// applyOverrides lays the fields a worktree overrides over what it inherits. Switching on or off and
+// the notes worktree.add keeps always come from the saved entry.
+func applyOverrides(inh config.Site, saved config.Site) config.Site {
+	inh.Enabled, inh.WorktreeCreatedBy, inh.WorktreeDBCopy = saved.Enabled, saved.WorktreeCreatedBy, saved.WorktreeDBCopy
+	if saved.Database != "" && saved.WorktreeDBCopy != "" && saved.Database == saved.WorktreeDBCopy {
+		inh.Database = saved.Database // the copy worktree.add made for it, unless overridden below
+	}
+	inh.PerField, inh.Overrides = true, slices.Clone(saved.Overrides)
+	for _, f := range saved.Overrides {
+		switch f {
+		case "domain":
+			inh.Domain = saved.Domain
+		case "php":
+			inh.PHP = saved.PHP
+		case "docroot":
+			inh.Docroot = saved.Docroot
+		case "db_server":
+			inh.DBServer = saved.DBServer
+		case "database":
+			inh.Database = saved.Database
+		case "kind":
+			inh.Kind = saved.Kind
+		case "command":
+			inh.Command = saved.Command
+		case "port":
+			inh.Port = saved.Port
+		case "env_vars":
+			inh.EnvVars = maps.Clone(saved.EnvVars)
+		case "php_ini":
+			inh.PHPIni = maps.Clone(saved.PHPIni)
+		case "xdebug":
+			inh.Xdebug = saved.Xdebug
+		case "web_server":
+			inh.Server = saved.Server
+		}
+	}
+	return inh
+}
+
+// diffFields names the fields of a saved full copy that differ from what the worktree would inherit.
+func diffFields(saved, inh config.Site) []string {
+	same := map[string]bool{
+		"domain": saved.Domain == inh.Domain, "php": saved.PHP == inh.PHP, "docroot": saved.Docroot == inh.Docroot,
+		"db_server": saved.DBServer == inh.DBServer, "database": saved.Database == inh.Database || saved.Database != "" && saved.Database == saved.WorktreeDBCopy, "kind": saved.Kind == inh.Kind,
+		"command": saved.Command == inh.Command, "port": saved.Port == inh.Port, "xdebug": saved.Xdebug == inh.Xdebug, "web_server": saved.Server == inh.Server,
+		"env_vars": len(saved.EnvVars) == 0 && len(inh.EnvVars) == 0 || reflect.DeepEqual(saved.EnvVars, inh.EnvVars),
+		"php_ini":  len(saved.PHPIni) == 0 && len(inh.PHPIni) == 0 || reflect.DeepEqual(saved.PHPIni, inh.PHPIni),
+	}
+	var out []string
+	for _, f := range overrideFields {
+		if !same[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// worktreeOverrides: the fields cur overrides after patch p is saved (what it overrode before, plus what p sets).
+func (e *Engine) worktreeOverrides(cur SiteView, all []SiteView, p SitePatch) []string {
+	have := cur.Overrides
+	if cur.Saved && !cur.PerField { // an older full copy: its overrides are what differs from the project
+		for _, o := range all {
+			if o.Folder == cur.WorktreeOf {
+				have = diffFields(cur.Site, inheritFrom(o, cur.Branch))
+			}
+		}
+	}
+	set := map[string]bool{"domain": p.Domain != nil, "php": p.PHP != nil, "docroot": p.Docroot != nil, "db_server": p.DBServer != nil,
+		"database": p.Database != nil, "kind": p.Kind != nil, "command": p.Command != nil, "port": p.Port != nil,
+		"env_vars": p.EnvVars != nil, "php_ini": p.PHPIni != nil, "xdebug": p.Xdebug != nil, "web_server": p.Server != nil}
+	var out []string
+	for _, f := range overrideFields {
+		if set[f] || slices.Contains(have, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// WorktreeInfo is one worktree of a project.
+type WorktreeInfo struct {
+	Folder string `json:"folder"`
+	Branch string `json:"branch"`
+	Path   string `json:"path"`
+	Domain string `json:"domain"`
+	URL    string `json:"url,omitempty"`
+}
+
+// WorktreeList lists the worktrees of a project (given a worktree, those of its project).
+func (e *Engine) WorktreeList(folder string) ([]WorktreeInfo, error) {
+	all := e.Sites()
+	s, err := e.site(folder)
+	if err != nil {
+		return nil, err
+	}
+	if s.WorktreeOf != "" {
+		s.Folder = s.WorktreeOf
+	}
+	out := []WorktreeInfo{}
+	for _, w := range all {
+		if w.WorktreeOf == s.Folder {
+			out = append(out, WorktreeInfo{Folder: w.Folder, Branch: w.Branch, Path: w.Path, Domain: w.Domain, URL: w.URL})
+		}
+	}
+	return out, nil
+}
+
+// WorktreeAddOptions are the choices of WorktreeAdd.
+type WorktreeAddOptions struct {
+	Base      string // where a new branch starts (default: the current commit)
+	NoEnv     bool   // don't copy the project's .env
+	NoInstall bool   // don't install Composer/npm packages
+	Database  string // "share" (default) or "copy"
+	CreatedBy string // the API client that asked (recorded)
+}
+
+// WorktreeStep is one thing WorktreeAdd did (or tried).
+type WorktreeStep struct {
+	Step   string `json:"step"` // worktree | env | database | install
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+// WorktreeAddResult is what worktree.add returns.
+type WorktreeAddResult struct {
+	Log    []string       `json:"log"`
+	Folder string         `json:"folder"` // the new worktree's id, e.g. shop@feature-x
+	URL    string         `json:"url"`    // its address when it is switched on, else ""
+	Steps  []WorktreeStep `json:"steps"`
+}
+
+// parentOf resolves a project or one of its worktrees to the project.
+func parentOf(all []SiteView, folder string) (SiteView, error) {
+	var found *SiteView
+	for i := range all {
+		if all[i].Folder == folder {
+			found = &all[i]
+		}
+	}
+	if found == nil {
+		return SiteView{}, fmt.Errorf("no project folder named %q", folder)
+	}
+	if found.WorktreeOf == "" {
+		return *found, nil
+	}
+	for _, s := range all {
+		if s.Folder == found.WorktreeOf {
+			return s, nil
+		}
+	}
+	return SiteView{}, errors.New("the project of this worktree isn't listed")
+}
+
+// WorktreeAdd checks a branch out into <projects folder>/.worktrees/<project>/<branch> (hidden, so it
+// isn't listed twice) and serves it at <branch>.<project address>. A remote ref (origin/feature-x) gets a
+// local branch that tracks it.
+func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (WorktreeAddResult, error) {
+	var res WorktreeAddResult
+	s, err := e.site(folder)
+	if err != nil {
+		return res, err
+	}
+	branch = strings.TrimSpace(branch)
+	if o.Database == "" {
+		o.Database = "share"
+	}
+	if o.Database != "share" && o.Database != "copy" {
+		return res, errors.New(`database must be "share" or "copy"`)
+	}
+	if st, err := os.Lstat(filepath.Join(s.Path, ".git")); err != nil || !st.IsDir() {
+		return res, errors.New("worktrees can be added to a project with its own git repository, not to a worktree or a folder without one")
+	}
+	if s.Installing {
+		return res, errors.New("wait for the install to finish first")
+	}
+	// The folder is named after the branch that gets checked out (a remote ref becomes its short name)
+	dirName := branch
+	if !gitopsLocalBranch(s.Path, branch) {
+		if _, short, ok := strings.Cut(branch, "/"); ok && gitopsRemoteBranch(s.Path, branch) {
+			dirName = short
+		}
+	}
+	path := filepath.Join(filepath.Dir(s.Path), ".worktrees", s.Name, config.Slug(dirName))
+	if _, err := os.Lstat(path); err == nil {
+		return res, fmt.Errorf("%s already exists", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return res, err
+	}
+	used, err := gitops.WorktreeAdd(s.Path, path, branch, o.Base)
+	if err != nil {
+		return res, err
+	}
+	id := s.Folder + "@" + filepath.Base(path)
+	step := func(name string, ok bool, detail string) {
+		res.Steps = append(res.Steps, WorktreeStep{Step: name, OK: ok, Detail: detail})
+	}
+	_ = e.Store.Update(func(c *config.Config) error {
+		c.Sites[id] = &config.Site{WorktreeCreatedBy: o.CreatedBy}
+		return nil
+	})
+	e.Apply() // lists the new site and serves it
+	w, err := e.site(id)
+	if err != nil {
+		return res, errors.New("the worktree was created at " + path + " but LocalSites doesn't list it")
+	}
+	res.Folder, res.URL = id, w.URL
+	res.Log = append(res.Log, "Created a worktree for "+used+" at "+path)
+	step("worktree", true, "Checked out "+used+" at "+path)
+	if w.Enabled {
+		res.Log = append(res.Log, "Open it at "+w.URL)
+	} else {
+		res.Log = append(res.Log, "Its address is "+w.Domain+" (switch it on to serve it)")
+	}
+
+	// .env
+	switch envFile := filepath.Join(path, ".env"); {
+	case o.NoEnv:
+		step("env", false, "skipped: not asked for")
+	case exists(envFile):
+		step("env", true, "the branch carries its own .env")
+	default:
+		b, err := os.ReadFile(filepath.Join(s.Path, ".env"))
+		if err != nil {
+			step("env", false, s.Name+" has no .env to copy")
+		} else if err := writeFileAtomic(envFile, []byte(withAppURL(string(b), "https://"+w.Domain))); err != nil {
+			step("env", false, err.Error())
+		} else {
+			res.Log = append(res.Log, "Copied .env from "+s.Name)
+			step("env", true, "Copied .env from "+s.Name+" with APP_URL https://"+w.Domain)
+		}
+	}
+
+	// database
+	if o.Database == "copy" {
+		ok, detail := e.worktreeCopyDB(s, id, path, used, o.CreatedBy)
+		step("database", ok, detail)
+		if ok {
+			res.Log = append(res.Log, detail)
+		} else {
+			res.Log = append(res.Log, "The database was not copied: "+detail)
+		}
+	} else {
+		detail := "It shares the database of " + s.Name
+		if db, _ := parentDB(s); db != "" {
+			detail = "It shares the database " + db + " with " + s.Name + ", so changes made on this branch reach both"
+		}
+		res.Log = append(res.Log, detail)
+		step("database", true, detail)
+	}
+
+	// packages: what InstallDeps would run (Node for an app or a project without composer.json, else Composer)
+	node := exists(filepath.Join(path, "package.json")) && (w.Runtime == "app" || !exists(filepath.Join(path, "composer.json")))
+	switch {
+	case o.NoInstall:
+		step("install", false, "skipped: not asked for")
+	case !node && exists(filepath.Join(path, "composer.json")) && isDir(filepath.Join(s.Path, "vendor")) && !isDir(filepath.Join(path, "vendor")),
+		node && isDir(filepath.Join(s.Path, "node_modules")) && !isDir(filepath.Join(path, "node_modules")):
+		what := map[bool]string{true: "npm", false: "Composer"}[node]
+		if _, err := e.InstallDeps(id); err != nil {
+			step("install", false, err.Error())
+		} else {
+			res.Log = append(res.Log, "Installing "+what+" packages in the background")
+			step("install", true, "Installing "+what+" packages in the background")
+		}
+	default:
+		step("install", false, "nothing to install")
+	}
+	if w, err := e.site(id); err == nil {
+		res.URL = w.URL
+	}
+	return res, nil
+}
+
+func gitopsLocalBranch(dir, name string) bool {
+	return gitops.RefExists(dir, "refs/heads/"+name)
+}
+
+func gitopsRemoteBranch(dir, name string) bool {
+	return gitops.RefExists(dir, "refs/remotes/"+name)
+}
+
+// parentDB is the database a project uses (its saved one, else the one in .env) and whether that is PostgreSQL.
+func parentDB(s SiteView) (name string, pg bool) {
+	name = s.Database
+	if name == "" && s.Env != nil {
+		name = s.Env.Database
+	}
+	if _, vals, err := readEnv(filepath.Join(s.Path, ".env")); err == nil {
+		switch strings.ToLower(vals["DB_CONNECTION"]) {
+		case "pgsql", "postgres", "postgresql":
+			pg = true
+		}
+	}
+	return name, pg
+}
+
+// dbCopyName is <db>_<branch> (at most 64 characters), made unique with a number when taken.
+func dbCopyName(db, branch string, taken func(string) bool) string {
+	name := db + "_" + strings.ReplaceAll(config.Slug(branch), "-", "_")
+	for n := 1; ; n++ {
+		extra := ""
+		if n > 1 {
+			extra = fmt.Sprintf("_%d", n)
+		}
+		cand := name
+		if len(cand)+len(extra) > 64 {
+			cand = cand[:64-len(extra)]
+		}
+		if cand += extra; !taken(cand) {
+			return cand
+		}
+	}
+}
+
+// worktreeCopyDB copies the project's database for a worktree, points its .env at the copy and records it.
+func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy string) (bool, string) {
+	db, pg := parentDB(parent)
+	if db == "" {
+		return false, parent.Name + " has no database (none saved, none in .env)"
+	}
+	var newName string
+	if pg {
+		if err := e.pgCheck(db, true); err != nil {
+			return false, err.Error()
+		}
+		newName = dbCopyName(db, branch, func(n string) bool { return e.pgCheck(n, false) != nil })
+		if _, err := e.PGDuplicate(db, newName); err != nil {
+			return false, err.Error()
+		}
+		if err := e.setWorktreeEnvDB(id, path, newName); err != nil {
+			e.recordDBCopy(id, createdBy, newName)
+			return true, fmt.Sprintf("Copied database %s to %s (%v)", db, newName, err)
+		}
+	} else {
+		if parent.DBServer != config.DBLocalSites {
+			return false, "only LocalSites' MySQL (or PostgreSQL) databases can be copied; " + parent.Name + " uses " + parent.DBServer
+		}
+		if err := e.checkDB(db); err != nil {
+			return false, err.Error()
+		}
+		list, err := e.Databases()
+		if err != nil {
+			return false, err.Error()
+		}
+		newName = dbCopyName(db, branch, func(n string) bool {
+			for _, d := range list {
+				if d.Name == n || services.UserFor(d.Name) == services.UserFor(n) {
+					return true
+				}
+			}
+			return false
+		})
+		if _, err := e.DuplicateDatabase(db, newName); err != nil {
+			return false, err.Error()
+		}
+		e.recordDBCopy(id, createdBy, newName)
+		if _, err := e.ConnectDatabase(id, newName); err != nil { // backs up .env, writes the copy's own login
+			return true, fmt.Sprintf("Copied database %s to %s (.env not changed: %v)", db, newName, err)
+		}
+	}
+	e.recordDBCopy(id, createdBy, newName) // ConnectDatabase saved every setting; keep only the database and notes
+	return true, fmt.Sprintf("Copied database %s to %s", db, newName)
+}
+
+// recordDBCopy saves the worktree's database copy and who made it, leaving every other setting inherited.
+func (e *Engine) recordDBCopy(id, createdBy, db string) {
+	_ = e.Store.Update(func(c *config.Config) error {
+		c.Sites[id] = &config.Site{WorktreeCreatedBy: createdBy, WorktreeDBCopy: db, Database: db}
+		return nil
+	})
+}
+
+// setWorktreeEnvDB points a worktree's .env database name at name (a PostgreSQL copy shares the login),
+// after backing the file up like connect-db does.
+func (e *Engine) setWorktreeEnvDB(id, path, name string) error {
+	info := projectEnv(path, e.envBackupDir(id))
+	if info == nil {
+		return errors.New("no .env with database settings to update")
+	}
+	orig, err := os.ReadFile(info.File)
+	if err != nil {
+		return err
+	}
+	out, ok := setEnvValue(orig, envKeys[info.Style]["database"], name)
+	if !ok {
+		return errors.New("no database name in .env")
+	}
+	dir := e.envBackupDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, envBackupPrefix+time.Now().Format("20060102-150405")), orig, 0o600); err != nil {
+		return err
+	}
+	return writeFileAtomic(info.File, out)
+}
+
+// withAppURL sets APP_URL in .env text.
+func withAppURL(env, url string) string {
+	lines := strings.Split(env, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "export ")), "APP_URL=") {
+			lines[i] = "APP_URL=" + url
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// WorktreeRemoveOptions are the choices of WorktreeRemove.
+type WorktreeRemoveOptions struct {
+	Force          bool // remove even with uncommitted changes; delete a branch that isn't merged
+	DeleteBranch   bool // also delete the branch (git branch -d, or -D with Force)
+	DeleteDatabase bool // also delete the database worktree.add copied for it (backed up first)
+}
+
+// WorktreeRemove removes a worktree's folder and site. The branch and every database stay unless asked.
+func (e *Engine) WorktreeRemove(folder string, o WorktreeRemoveOptions) ([]string, error) {
+	s, ok := e.siteByFolder(folder)
+	if !ok {
+		return nil, errors.New("unknown project")
+	}
+	parent, pok := e.siteByFolder(s.WorktreeOf)
+	if s.WorktreeOf == "" || !pok {
+		return nil, errors.New("this project is not a git worktree")
+	}
+	if s.Installing {
+		return nil, errors.New("wait for the install to finish first")
+	}
+	e.stopSite(s)
+	if err := gitops.WorktreeRemove(parent.Path, realPath(s.Path), o.Force); err != nil {
+		e.Apply() // starts the dev server again
+		return nil, err
+	}
+	// Tidy the folders worktree.add made (.worktrees/<project>); os.Remove leaves them if anything else is inside
+	if dir := filepath.Dir(realPath(s.Path)); filepath.Base(filepath.Dir(dir)) == ".worktrees" {
+		_ = os.Remove(dir)
+		_ = os.Remove(filepath.Dir(dir))
+	}
+	_ = e.Store.Update(func(c *config.Config) error { delete(c.Sites, folder); return nil })
+	e.Apply()
+	log := []string{"Removed the worktree " + s.Name}
+	if o.DeleteBranch && s.Branch != "" {
+		if err := gitops.DeleteBranch(parent.Path, s.Branch, o.Force); err != nil {
+			log = append(log, "Kept the branch "+s.Branch+": "+err.Error())
+		} else {
+			log = append(log, "Deleted the branch "+s.Branch)
+		}
+	} else {
+		log = append(log, "The branch "+s.Branch+" is untouched")
+	}
+	switch db := s.WorktreeDBCopy; {
+	case o.DeleteDatabase && db != "":
+		var err error
+		var l []string
+		if e.checkDB(db) == nil {
+			l, err = e.DropDatabase(db)
+		} else if e.pgCheck(db, true) == nil {
+			l, err = e.PGDrop(db)
+		} else {
+			err = errors.New("it no longer exists")
+		}
+		if err != nil {
+			log = append(log, "Kept the database "+db+": "+err.Error())
+		} else {
+			log = append(log, l...)
+		}
+	case o.DeleteDatabase:
+		log = append(log, "No database was copied for this worktree, so none was deleted")
+	case db != "":
+		log = append(log, "The database "+db+" made for it is untouched")
+	default:
+		log = append(log, "The databases are untouched")
+	}
+	return log, nil
+}
+
+// WorktreePrune forgets worktrees whose folders were deleted by hand: git's records and LocalSites' saved settings.
+func (e *Engine) WorktreePrune(folder string) ([]string, error) {
+	parent, err := parentOf(e.Sites(), folder)
+	if err != nil {
+		return nil, err
+	}
+	if err := gitops.WorktreePrune(parent.Path); err != nil {
+		return nil, err
+	}
+	live := map[string]bool{}
+	for _, w := range worktreesOf(parent.Path) {
+		live[parent.Folder+"@"+w.Name] = true
+	}
+	var gone []string
+	_ = e.Store.Update(func(c *config.Config) error {
+		for id := range c.Sites {
+			if strings.HasPrefix(id, parent.Folder+"@") && !live[id] {
+				gone = append(gone, id)
+				delete(c.Sites, id)
+			}
+		}
+		return nil
+	})
+	sort.Strings(gone)
+	e.Apply()
+	if len(gone) == 0 {
+		return []string{"Nothing to clean up: every worktree of " + parent.Name + " still has its folder"}, nil
+	}
+	return []string{"Forgot " + strings.Join(gone, ", ") + " (the folders were gone)"}, nil
+}
+
+// WorktreeReset deletes a worktree's saved settings so it follows its project again. Who made it and the
+// database made for it are kept (the .env still points at that database).
+func (e *Engine) WorktreeReset(folder, field string) ([]string, error) {
+	s, ok := e.siteByFolder(folder)
+	if !ok {
+		return nil, errors.New("unknown project")
+	}
+	if s.WorktreeOf == "" {
+		return nil, errors.New("this project is not a git worktree")
+	}
+	if !s.Saved {
+		return []string{s.Name + " already follows its project's settings"}, nil
+	}
+	if field != "" { // clear one override: that field follows the project again
+		if !slices.Contains(overrideFields, field) {
+			return nil, errors.New("unknown setting: " + field)
+		}
+		all := e.Sites()
+		have := s.Overrides
+		if !s.PerField {
+			for _, o := range all {
+				if o.Folder == s.WorktreeOf {
+					have = diffFields(s.Site, inheritFrom(o, s.Branch))
+				}
+			}
+		}
+		if !slices.Contains(have, field) {
+			return []string{s.Name + " doesn't override that setting"}, nil
+		}
+		keep := slices.DeleteFunc(slices.Clone(have), func(f string) bool { return f == field })
+		_ = e.Store.Update(func(c *config.Config) error {
+			cp := s.Site
+			cp.PerField, cp.Overrides = true, keep
+			c.Sites[folder] = &cp
+			return nil
+		})
+		return append([]string{s.Name + " follows its project's " + strings.ReplaceAll(field, "_", " ") + " again"}, e.Apply()...), nil
+	}
+	_ = e.Store.Update(func(c *config.Config) error {
+		if s.WorktreeCreatedBy == "" && s.WorktreeDBCopy == "" {
+			delete(c.Sites, folder)
+		} else {
+			c.Sites[folder] = &config.Site{WorktreeCreatedBy: s.WorktreeCreatedBy, WorktreeDBCopy: s.WorktreeDBCopy, Database: s.WorktreeDBCopy}
+		}
+		return nil
+	})
+	return append([]string{s.Name + " follows its project's settings again"}, e.Apply()...), nil
+}
+
+// WorktreeState is the git state of one worktree (worktree.status).
+type WorktreeState struct {
+	ID         string   `json:"id"`
+	Branch     string   `json:"branch"`
+	Path       string   `json:"path"`
+	Domain     string   `json:"domain"`
+	URL        string   `json:"url,omitempty"`
+	Enabled    bool     `json:"enabled"`
+	Ahead      int      `json:"ahead"`  // commits on this branch that the project's branch lacks
+	Behind     int      `json:"behind"` // commits on the project's branch that this one lacks
+	Base       string   `json:"base"`   // the project's current branch ("" when detached)
+	Dirty      int      `json:"dirty"`  // changed files
+	DirtyFiles []string `json:"dirty_files"`
+	Unpushed   int      `json:"unpushed"` // commits not on its upstream; -1 without one
+	Merged     bool     `json:"merged"`   // fully in base, and nothing uncommitted
+	LastCommit string   `json:"last_commit,omitempty"`
+	CreatedBy  string   `json:"created_by"`
+	Missing    bool     `json:"missing"` // the folder is gone: worktree.prune forgets it
+	Error      string   `json:"error,omitempty"`
+}
+
+// WorktreeStatus reports on every worktree of a project (given a worktree, those of its project).
+func (e *Engine) WorktreeStatus(folder string) ([]WorktreeState, error) {
+	all := e.Sites()
+	parent, err := parentOf(all, folder)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]SiteView{}
+	for _, s := range all {
+		byID[s.Folder] = s
+	}
+	base := gitops.CurrentBranch(parent.Path)
+	baseRef := base
+	if base == "" {
+		baseRef, _ = gitops.Head(parent.Path)
+	}
+	saved := e.Store.Get().Sites
+	wts := readWorktrees(parent.Path, true)
+	out := make([]WorktreeState, len(wts))
+	var wg sync.WaitGroup
+	for i, w := range wts {
+		id := parent.Folder + "@" + w.Name
+		st := WorktreeState{ID: id, Branch: w.Branch, Path: w.Path, Base: base, DirtyFiles: []string{}, Unpushed: -1, Missing: w.Missing,
+			Domain: config.Slug(w.Branch) + "." + parent.Domain}
+		if cfgSite := saved[id]; cfgSite != nil {
+			st.CreatedBy = cfgSite.WorktreeCreatedBy
+		}
+		if v, ok := byID[id]; ok {
+			st.Domain, st.URL, st.Enabled, st.CreatedBy = v.Domain, v.URL, v.Enabled, v.CreatedBy
+		}
+		out[i] = st
+		if w.Missing {
+			continue
+		}
+		wg.Add(1)
+		go func(st *WorktreeState) {
+			defer wg.Done()
+			fail := func(err error) {
+				if err != nil && st.Error == "" {
+					st.Error = err.Error()
+				}
+			}
+			var err error
+			if st.Ahead, st.Behind, err = gitops.AheadBehind(st.Path, baseRef, "HEAD"); err != nil {
+				fail(err)
+			}
+			files, err := gitops.Changed(st.Path)
+			fail(err)
+			st.Dirty = len(files)
+			st.DirtyFiles = append(st.DirtyFiles, files[:min(len(files), 20)]...)
+			st.Unpushed = gitops.Unpushed(st.Path)
+			st.LastCommit = gitops.LastCommit(st.Path)
+			st.Merged = err == nil && st.Error == "" && st.Dirty == 0 && gitops.IsAncestor(st.Path, "HEAD", baseRef)
+		}(&out[i])
+	}
+	wg.Wait()
+	return out, nil
+}
+
+// WorktreeBranch is a branch a worktree could be made for.
+type WorktreeBranch struct {
+	Name     string `json:"name"` // for display: origin/ is left off remote branches
+	Ref      string `json:"ref"`  // what to give worktree.add
+	Remote   bool   `json:"remote"`
+	Current  bool   `json:"current"`   // checked out in the project itself
+	HasLocal bool   `json:"has_local"` // a remote branch that also exists as a local branch
+	Worktree string `json:"worktree"`  // id of the worktree that has it, or ""
+	Subject  string `json:"subject"`
+	When     string `json:"when"`
+}
+
+// WorktreeBranches lists the branches of a project and which of them already have a worktree. It does
+// not fetch: remote branches are as of the last git fetch.
+func (e *Engine) WorktreeBranches(folder string) (map[string]any, error) {
+	parent, err := parentOf(e.Sites(), folder)
+	if err != nil {
+		return nil, err
+	}
+	list, err := gitops.Branches(parent.Path)
+	if err != nil {
+		return nil, err
+	}
+	has := map[string]string{} // branch -> worktree id
+	for _, w := range readWorktrees(parent.Path, false) {
+		has[w.Branch] = parent.Folder + "@" + w.Name
+	}
+	local := map[string]bool{}
+	for _, b := range list {
+		if !b.Remote {
+			local[b.Name] = true
+		}
+	}
+	cur := gitops.CurrentBranch(parent.Path)
+	out := []WorktreeBranch{}
+	for _, b := range list {
+		wb := WorktreeBranch{Name: b.Name, Ref: b.Name, Remote: b.Remote, Subject: b.Subject, When: b.When}
+		if b.Remote {
+			_, wb.Name, _ = strings.Cut(b.Name, "/")
+			wb.HasLocal = local[wb.Name]
+		}
+		wb.Current = !b.Remote && b.Name == cur
+		wb.Worktree = has[wb.Name]
+		out = append(out, wb)
+	}
+	return map[string]any{"current": cur, "branches": out}, nil
+}

@@ -33,6 +33,7 @@ import (
 	lsruntime "github.com/localsites/localsites/internal/runtime"
 	"github.com/localsites/localsites/internal/secrets"
 	"github.com/localsites/localsites/internal/share"
+	"github.com/localsites/localsites/internal/terminal"
 	"github.com/localsites/localsites/internal/version"
 )
 
@@ -110,6 +111,8 @@ var Methods = []Method{
 		Params: []Param{{Name: "folder", Type: "string", Description: "New folder name (letters, numbers, - and _)", Required: true}}},
 	{Name: "version", Description: "LocalSites version and the What's new feed"},
 	{Name: "settings.get", Description: "All settings: projects folder, domains and ports, PHP defaults, MySQL, start at login"},
+	{Name: "terminal.status", Description: "Whether php, composer and localsites are set up for the terminal, and whether their folder is on the login shell's PATH"},
+	{Name: "terminal.setup", Description: "Write php and composer shims that follow each project's PHP version, and a localsites link, into LocalSites' bin folder. Returns the export PATH line to add to a shell startup file (never edited)", Mutates: true},
 	{Name: "settings.update", Description: "Change settings and apply them. Only the given fields change; errors name the field.", Mutates: true, Params: []Param{
 		{Name: "sites_root", Type: "string", Description: "Folder that holds your projects"},
 		{Name: "front_door", Type: "string", Description: "How *.test addresses are served", Enum: []string{"auto", "valet", "builtin"}},
@@ -120,10 +123,12 @@ var Methods = []Method{
 		{Name: "dns_port", Type: "integer", Description: "Built-in .test DNS port"},
 		{Name: "default_php", Type: "string", Description: "PHP version for new projects (empty = newest)"},
 		{Name: "start_at_login", Type: "boolean", Description: "Start LocalSites when you log in (macOS)"},
+		{Name: "git_auto_fetch", Type: "boolean", Description: "Fetch every project's git remote every 10 minutes (default on; never pulls or changes files)"},
 	}},
 	{Name: "sites.connect_db", Approve: true, Description: "Point a project at a LocalSites database: backs up .env, writes the database's own login, switches MySQL to LocalSites", Mutates: true,
 		Params: []Param{pFolder, {Name: "name", Type: "string", Description: "LocalSites database name", Required: true}}},
 	{Name: "sites.restore_env", Approve: true, Description: "Undo sites.connect_db: restore the last .env backup and switch back to MAMP's MySQL", Mutates: true, Params: []Param{pFolder}},
+	{Name: "sites.fix_app_url", Approve: true, Description: "Set APP_URL in a project's .env to its real address https://<domain> (the old .env is backed up; sites.restore_env undoes it)", Mutates: true, Params: []Param{pFolder}},
 	{Name: "data.connections", Description: "Database browser connections (MAMP PRO MySQL, LocalSites MySQL, saved MySQL/PostgreSQL/SQLite)"},
 	{Name: "data.connection.save", Description: "Add or change a saved connection: {connection, password?}", Mutates: true, Sensitive: true, Approve: true, Params: []Param{
 		{Name: "connection", Type: "object", Description: "id?, name, driver (mysql|postgres|sqlite), host, port, user, database, socket, file, read_only, ssh_host, ssh_port, ssl_mode", Required: true},
@@ -147,9 +152,31 @@ var Methods = []Method{
 	{Name: "git.hosting", Description: "Open pull requests and recent CI runs for the project's current branch (GitHub, through the gh CLI's login)", Params: []Param{pFolder}},
 	{Name: "git.branches", Description: "Local and remote branches of a project", Params: []Param{pFolder}},
 	{Name: "git.log", Description: "Commit graph of a project (all branches)", Params: []Param{pFolder, {Name: "lines", Type: "integer", Description: "How many commits (default 80)"}}},
+	{Name: "git.push", Description: "Push the current branch. A branch without an upstream is published to origin. A refused push (the remote has newer commits) returns rejected: true", Mutates: true, Approve: true, Params: []Param{pFolder, {Name: "set_upstream", Type: "boolean", Description: "Publish the branch and track it (done anyway when it has no upstream)"}}},
+	{Name: "git.commit", Description: "Commit changes with a message. files (paths in the project) limits it; empty means every change, new files included", Mutates: true, Approve: true, Params: []Param{pFolder, {Name: "message", Type: "string", Required: true}, {Name: "files", Type: "array", Description: "Paths to commit; empty = all"}}},
+	{Name: "git.stash", Description: "Stash uncommitted changes, new files too", Mutates: true, Params: []Param{pFolder, {Name: "message", Type: "string"}}},
+	{Name: "git.stash_pop", Description: "Restore the newest stash. Returns conflicts: true when it didn't apply cleanly", Mutates: true, Params: []Param{pFolder}},
+	{Name: "git.stash_list", Description: "Stashes of a project", Params: []Param{pFolder}},
+	{Name: "git.discard", Description: "Throw away uncommitted changes of the given files (new files are deleted). Can't be undone", Mutates: true, Destructive: true, Params: []Param{pFolder, {Name: "files", Type: "array", Description: "Paths to discard", Required: true}}},
+	{Name: "git.diff", Description: "One file's uncommitted changes as text (capped at 200 KB)", Sensitive: true, Params: []Param{pFolder, {Name: "file", Type: "string", Required: true}}},
+	{Name: "services.restart", Description: "Restart one service and leave the others running", Mutates: true, Destructive: true, Params: []Param{{Name: "service", Type: "string", Description: "apache, nginx, mysql, php-<version> (e.g. php-8.4) or an add-on id", Required: true}}},
 	{Name: "git.fetch", Description: "Fetch from all remotes (never changes files)", Mutates: true, Params: []Param{pFolder}},
-	{Name: "git.pull", Description: "Fast-forward the current branch (refused with uncommitted changes or diverged branches)", Mutates: true, Params: []Param{pFolder}},
+	{Name: "git.pull", Description: "Fast-forward the current branch. With uncommitted changes it returns needs_stash: true unless stash is true (then it stashes, pulls and restores them). Diverged branches are refused", Mutates: true, Params: []Param{pFolder, {Name: "stash", Type: "boolean", Description: "Stash, pull, then restore uncommitted changes"}}},
 	{Name: "git.checkout", Description: "Switch branch (refused with uncommitted changes)", Mutates: true, Params: []Param{pFolder, {Name: "name", Type: "string", Description: "Branch, e.g. main or origin/feature", Required: true}}},
+	{Name: "worktree.list", Description: "A project's git worktrees; each one is its own site at <branch>.<project address>", Params: []Param{pFolder}},
+	{Name: "worktree.status", Description: "The git state of each worktree of a project (folder: the project or one of its worktrees): id, branch, path, domain, url, enabled, ahead/behind the project's current branch (base), dirty (changed files) and dirty_files (first 20), unpushed (-1 without an upstream), merged (in base and clean), last_commit, created_by, missing (folder deleted: worktree.prune forgets it) and error. Runs git, so it takes a moment", Params: []Param{pFolder}},
+	{Name: "worktree.branches", Description: "Branches a worktree can be made for: {current, branches:[{name, ref, remote, current, has_local, worktree, subject, when}]}. name drops origin/ from remote branches; ref is what worktree.add takes. Remote branches are as of the last git fetch (this doesn't fetch)", Params: []Param{pFolder}},
+	{Name: "worktree.add", Description: "Check a branch out into a new git worktree (<projects folder>/.worktrees/<project>/<branch>) and serve it at <branch>.<project address> with the project's settings. A new branch starts at base (default: the current commit); a remote ref such as origin/feature-x gets a local tracking branch. Returns {log, folder, url, steps:[{step, ok, detail}]} for worktree, env, database and install. The database is shared with the project unless database is \"copy\"", Mutates: true,
+		Params: []Param{pFolder, {Name: "branch", Type: "string", Description: "Branch name (created when it doesn't exist) or a remote ref such as origin/feature-x", Required: true}, {Name: "base", Type: "string", Description: "Where a new branch starts, e.g. main"},
+			{Name: "copy_env", Type: "boolean", Description: "Copy the project's .env with the worktree's own APP_URL (default true)"},
+			{Name: "install", Type: "boolean", Description: "Install Composer or npm packages in the background when the project has them installed (default true)"},
+			{Name: "database", Type: "string", Description: "share (default): use the project's database; copy: a copy named <database>_<branch> in LocalSites' MySQL or PostgreSQL, and .env points at it", Enum: []string{"share", "copy"}}}},
+	{Name: "worktree.remove", Description: "Remove a git worktree: its folder and its site. Git refuses when there are uncommitted changes unless force is true. The branch and databases are kept unless delete_branch / delete_database are set", Mutates: true, Destructive: true,
+		Params: []Param{pFolder, {Name: "force", Type: "boolean", Description: "Remove even with uncommitted changes (they are lost); delete an unmerged branch"},
+			{Name: "delete_branch", Type: "boolean", Description: "Also delete the branch (git branch -d; -D with force)"},
+			{Name: "delete_database", Type: "boolean", Description: "Also delete the database worktree.add copied for it (a backup is made first)"}}},
+	{Name: "worktree.prune", Description: "Forget worktrees whose folders were deleted by hand: git worktree prune, and their saved settings", Mutates: true, Destructive: true, Params: []Param{pFolder}},
+	{Name: "worktree.reset", Description: "Delete a worktree's own saved settings so it follows its project again (who made it and its database copy are kept). With field (e.g. php, domain, env_vars) only that setting follows the project again", Mutates: true, Params: []Param{pFolder, {Name: "field", Type: "string", Description: "One overridden setting to clear"}}},
 	{Name: "git.branch", Description: "Create a branch from the current commit and switch to it", Mutates: true, Params: []Param{pFolder, {Name: "name", Type: "string", Description: "New branch name", Required: true}}},
 	{Name: "share.list", Description: "Projects currently shared on the internet, with their public address and expiry"},
 	{Name: "share.start", Description: "Put a running project on the internet through a free tunnel (Cloudflare quick tunnel or bore) for a limited time. Anyone with the address can open it; a password is recommended", Mutates: true, Destructive: true, Params: []Param{pFolder,
@@ -183,7 +210,27 @@ var Methods = []Method{
 	{Name: "addons.flush", Description: "Empty a cache add-on (Valkey, Redis or Memcached). Cached data is lost", Mutates: true, Destructive: true, Params: []Param{
 		{Name: "id", Type: "string", Description: "Add-on id", Required: true, Enum: []string{"valkey", "redis", "memcached"}}}},
 	{Name: "activity", Description: "Recent changes made through the app, CLI and AI agents (newest first)"},
+	{Name: "projects.probe_git", Description: "Check a git repository URL (https or ssh) without cloning: its branches and default branch, or why it can't be reached", Params: []Param{{Name: "url", Type: "string", Description: "https://..., git@host:path or ssh://...", Required: true}}},
+	{Name: "projects.new", Description: "Make a project in the background: empty (a type: laravel, wordpress, nextjs, php, static), from a git repository, or from an existing folder. Downloads and runs code (composer, npm, git). Returns {id}; follow it with projects.new_status", Mutates: true, Approve: true, Params: []Param{
+		{Name: "source", Type: "string", Description: "empty (default), git or folder", Enum: []string{"empty", "git", "folder"}},
+		{Name: "kind", Type: "string", Description: "empty source: laravel, wordpress, nextjs, php or static", Enum: []string{"laravel", "wordpress", "nextjs", "php", "static"}},
+		{Name: "git_url", Type: "string", Description: "git source: the repository URL"},
+		{Name: "branch", Type: "string", Description: "git source: branch (default branch if empty)"},
+		{Name: "folder_path", Type: "string", Description: "folder source: full path of the existing folder"},
+		{Name: "name", Type: "string", Description: "Folder name of the project (git: the repository name if empty)"},
+		{Name: "root_index", Type: "integer", Description: "Which projects folder (0 is the first)"},
+		{Name: "php", Type: "string", Description: "PHP version X.Y (empty = picked for the type)"},
+		{Name: "database", Type: "boolean", Description: "Make a database (WordPress always gets one)"},
+		{Name: "wp_admin", Type: "object", Description: "WordPress: {user, email} of the admin; the password is generated and kept in the keychain"}}},
+	{Name: "projects.new_status", Description: "Progress of projects.new: state (running, done, failed), steps with their state and detail, the address and a log tail", Params: []Param{{Name: "id", Type: "string", Description: "Job id from projects.new", Required: true}}},
+	{Name: "projects.new_retry", Description: "Run a failed step of projects.new again, then carry on with the steps after it", Mutates: true, Approve: true, Params: []Param{
+		{Name: "id", Type: "string", Description: "Job id from projects.new", Required: true},
+		{Name: "step", Type: "string", Description: "Step id from projects.new_status", Required: true}}},
+	{Name: "projects.wp_admin_password", Description: "The WordPress admin password made for a project. Only the person using LocalSites can read it, in the app or the CLI", Sensitive: true, Params: []Param{pFolder}},
 	{Name: "sites.install", Description: "Install a project's dependencies in the background (composer or npm/pnpm/yarn/bun)", Mutates: true, Approve: true, Params: []Param{pFolder}},
+	{Name: "sites.which_php", Description: "Which PHP a terminal command in a folder uses: the project holding it and its PHP binary (answers from a project list at most 2 seconds old; fast, for the php and composer shims)", Params: []Param{{Name: "dir", Type: "string", Required: true, Description: "An absolute folder path"}}},
+	{Name: "sites.ready", Description: "Wait until a project's address answers, up to timeout_ms (at most 30000): {ready}. False when it is switched off or never came up", Params: []Param{pFolder,
+		{Name: "timeout_ms", Type: "integer", Description: "How long to wait (default 15000, at most 30000)"}}},
 	{Name: "sites.check", Description: "Test one project end to end: DNS, PHP pool, database socket, HTTPS response and certificate trust", Params: []Param{pFolder}},
 	{Name: "setup.status", Description: "What LocalSites needs from Homebrew and isn't there or is broken (Apache, MySQL, Nginx, the PHP versions projects use), with the commands that fix each, and the progress of a running fix"},
 	{Name: "setup.run", Description: "Install and repair everything setup.status lists (or only the given ids) in the background: Homebrew software, and on Macs without Valet the one-time .test domains and certificate setup (id \"domains\"). May ask for the Mac password once", Mutates: true, Approve: true, Params: []Param{
@@ -228,7 +275,8 @@ var Methods = []Method{
 	{Name: "debug.bundle", Description: "Zip logs, generated configs and a doctor report (secrets removed) for a bug report; returns the file path", Mutates: true},
 	{Name: "open", Description: "Open a project in an app on this computer. Without app it opens the person's chosen code editor; if none is chosen the error lists the installed ones (ask the person which, then pass app and remember)", Params: []Param{pFolder,
 		{Name: "app", Type: "string", Description: "\"editor\" or \"terminal\" for the person's chosen one (the default is editor), an app id from apps.list, or \"browser\" for the default browser"},
-		{Name: "remember", Type: "boolean", Description: "Also make this app the default code editor or terminal"}}},
+		{Name: "remember", Type: "boolean", Description: "Also make this app the default code editor or terminal"},
+		{Name: "file", Type: "string", Description: "Open this file of the project in the editor instead of the folder. Only \".env\" is allowed", Enum: []string{".env"}}}},
 	{Name: "tools.adminer", Description: "Switch Adminer (web database tool, like phpMyAdmin) on or off at https://adminer.test. The first time, a pinned release is downloaded and checked. Switching it on needs the user's approval: LocalSites asks them in the app and waits up to 90 seconds", Mutates: true, Params: []Param{{Name: "enabled", Type: "boolean", Required: true}}},
 	{Name: "mysql.root_password", Description: "Change the LocalSites MySQL root password (random and strong if none is given); kept in the keychain", Mutates: true, Destructive: true, Sensitive: true,
 		Params: []Param{{Name: "password", Type: "string", Description: "New password (optional, at least 12 characters)"}}},
@@ -396,16 +444,18 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("only the person using LocalSites can install updates, from the app")
 	case !trusted && !askable && method == "sites.trash":
 		err = errors.New("only the person using LocalSites can move projects to the Trash, from the app or the CLI")
+	case !trusted && !askable && method == "projects.wp_admin_password":
+		err = errors.New("only the person using LocalSites can read the WordPress admin password, from the app or the CLI")
 	case !trusted && !askable && method == "setup.homebrew":
 		err = errors.New("only the person using LocalSites can install Homebrew, from the app")
 	case !trusted && !askable && (method == "problems.send" || method == "problems.ui"):
 		err = errors.New("only the person using LocalSites can send problem reports, from the app")
 	case needsApproval(trusted, method, body) || askable && personOnly(method):
 		if err = s.pending.wait(method, client, agentName(r.Header.Get("X-LocalSites-Agent")), body, r.Context().Done()); err == nil {
-			res, err = s.call(method, body)
+			res, err = s.call(method, creator(client, r.Header.Get("X-LocalSites-Agent")), body)
 		}
 	default:
-		res, err = s.call(method, body)
+		res, err = s.call(method, creator(client, r.Header.Get("X-LocalSites-Agent")), body)
 	}
 	if m, ok := FindMethod(method); ok && m.Mutates {
 		s.E.Changes.Bump() // tell waiting clients (the app, the menu bar) to refresh
@@ -425,36 +475,61 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 type args struct {
-	Folder     string   `json:"folder"`
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	Lines      int      `json:"lines"`
-	Source     string   `json:"source"`
-	User       string   `json:"user"`
-	Password   string   `json:"password"`
-	App        string   `json:"app"`
-	ID         string   `json:"id"`
-	Schema     string   `json:"schema"`
-	Table      string   `json:"table"`
-	Provider   string   `json:"provider"`
-	Minutes    int      `json:"minutes"`
-	NoPassword bool     `json:"no_password"`
-	AppPath    string   `json:"app_path"`
-	File       string   `json:"file"`
-	Mode       string   `json:"mode"`
-	Overwrite  bool     `json:"overwrite"`
-	NewName    string   `json:"new_name"`
-	AppPID     int      `json:"app_pid"`
-	Then       string   `json:"then"`
-	Bundle     bool     `json:"bundle"`
-	Message    string   `json:"message"`
-	IDs        []string `json:"ids"`
-	Remember   bool     `json:"remember"`
-	Kinds      []string `json:"kinds"`
+	Dir            string   `json:"dir"` // sites.which_php
+	Folder         string   `json:"folder"`
+	TimeoutMS      int      `json:"timeout_ms"`
+	Name           string   `json:"name"`
+	Kind           string   `json:"kind"`
+	Lines          int      `json:"lines"`
+	Source         string   `json:"source"`
+	User           string   `json:"user"`
+	Password       string   `json:"password"`
+	App            string   `json:"app"`
+	ID             string   `json:"id"`
+	Schema         string   `json:"schema"`
+	Table          string   `json:"table"`
+	Provider       string   `json:"provider"`
+	Minutes        int      `json:"minutes"`
+	NoPassword     bool     `json:"no_password"`
+	AppPath        string   `json:"app_path"`
+	File           string   `json:"file"`
+	Mode           string   `json:"mode"`
+	Overwrite      bool     `json:"overwrite"`
+	NewName        string   `json:"new_name"`
+	AppPID         int      `json:"app_pid"`
+	Then           string   `json:"then"`
+	Bundle         bool     `json:"bundle"`
+	Message        string   `json:"message"`
+	IDs            []string `json:"ids"`
+	Remember       bool     `json:"remember"`
+	Kinds          []string `json:"kinds"`
+	Branch         string   `json:"branch"`
+	Base           string   `json:"base"`
+	Force          bool     `json:"force"`
+	CopyEnv        *bool    `json:"copy_env"`
+	Install        *bool    `json:"install"`
+	DeleteBranch   bool     `json:"delete_branch"`
+	DeleteDatabase bool     `json:"delete_database"`
+	Files          []string `json:"files"`
+	SetUpstream    bool     `json:"set_upstream"`
+	Stash          bool     `json:"stash"`
+	Service        string   `json:"service"`
+	Field          string   `json:"field"`
+	URL            string   `json:"url"`
+	Step           string   `json:"step"`
 	engine.SitePatch
 }
 
-func (s *Server) call(method string, body []byte) (any, error) {
+// call runs one method; who is the agent app's name, else the client id (recorded on what it creates).
+func (s *Server) call(method, who string, body []byte) (any, error) {
+	if method == "projects.new" { // its "database" is a boolean, unlike the args struct's
+		var r engine.NewProjectRequest
+		if err := json.Unmarshal(body, &r); err != nil {
+			return nil, fmt.Errorf("bad JSON: %w", err)
+		}
+		id, err := s.E.NewProject(r)
+		return map[string]string{"id": id}, err
+	}
 	var a args
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &a); err != nil {
@@ -473,6 +548,18 @@ func (s *Server) call(method string, body []byte) (any, error) {
 		return e.Attention(), nil
 	case "sites.check":
 		return e.CheckSite(a.Folder), nil
+	case "sites.which_php":
+		if !filepath.IsAbs(a.Dir) {
+			return nil, errors.New("dir must be an absolute path")
+		}
+		return e.WhichPHP(a.Dir), nil
+	case "sites.ready":
+		wait := 15 * time.Second
+		if a.TimeoutMS > 0 {
+			wait = time.Duration(a.TimeoutMS) * time.Millisecond
+		}
+		ok, err := e.WaitSiteServed(a.Folder, wait)
+		return map[string]bool{"ready": ok}, err
 	case "debug.bundle":
 		f, err := e.DebugBundle()
 		return map[string]string{"file": f}, err
@@ -489,6 +576,15 @@ func (s *Server) call(method string, body []byte) (any, error) {
 		return e.Sites(), nil
 	case "sites.create":
 		return e.CreateSite(a.Folder)
+	case "projects.probe_git":
+		return e.GitProbe(a.URL)
+	case "projects.new_status":
+		return e.NewProjectStatus(a.ID)
+	case "projects.new_retry":
+		return map[string]bool{"ok": true}, e.NewProjectRetry(a.ID, a.Step)
+	case "projects.wp_admin_password":
+		pw, err := e.WPAdminPassword(a.Folder)
+		return map[string]string{"password": pw}, err
 	case "sites.install":
 		log, err := e.InstallDeps(a.Folder)
 		return map[string]string{"log": log}, err
@@ -604,14 +700,46 @@ func (s *Server) call(method string, body []byte) (any, error) {
 			return e.Data.Preview(a.ID, ch)
 		}
 		return e.Data.SaveChanges(a.ID, ch)
-	case "git.hosting", "git.status", "git.branches", "git.log", "git.fetch", "git.pull", "git.checkout", "git.branch":
-		return e.Git(method, a.Folder, a.Name, a.Lines)
+	case "git.hosting", "git.status", "git.branches", "git.log", "git.fetch", "git.pull", "git.checkout", "git.branch",
+		"git.push", "git.commit", "git.stash", "git.stash_pop", "git.stash_list", "git.discard", "git.diff":
+		return e.Git(method, a.Folder, engine.GitParams{Name: a.Name, Lines: a.Lines, Message: a.Message, File: a.File, Files: a.Files, SetUpstream: a.SetUpstream, Stash: a.Stash})
+	case "services.restart":
+		log, err := e.RestartService(a.Service)
+		return map[string]any{"log": log}, err
+	case "worktree.list":
+		return e.WorktreeList(a.Folder)
+	case "worktree.status":
+		return e.WorktreeStatus(a.Folder)
+	case "worktree.branches":
+		return e.WorktreeBranches(a.Folder)
+	case "worktree.add":
+		o := engine.WorktreeAddOptions{Base: a.Base, NoEnv: a.CopyEnv != nil && !*a.CopyEnv, NoInstall: a.Install != nil && !*a.Install, CreatedBy: who}
+		if a.SitePatch.Database != nil { // "database" is a SitePatch field too
+			o.Database = *a.SitePatch.Database
+		}
+		return e.WorktreeAdd(a.Folder, a.Branch, o)
+	case "worktree.remove":
+		log, err := e.WorktreeRemove(a.Folder, engine.WorktreeRemoveOptions{Force: a.Force, DeleteBranch: a.DeleteBranch, DeleteDatabase: a.DeleteDatabase})
+		return map[string]any{"log": log}, err
+	case "worktree.prune":
+		log, err := e.WorktreePrune(a.Folder)
+		return map[string]any{"log": log}, err
+	case "worktree.reset":
+		log, err := e.WorktreeReset(a.Folder, a.Field)
+		return map[string]any{"log": log}, err
 	case "data.query":
 		var r dbclient.QueryRequest
 		_ = json.Unmarshal(body, &r)
 		return e.Data.Query(a.ID, r)
 	case "version":
 		return map[string]any{"version": version.Version, "changelog": version.Changelog()}, nil
+	case "terminal.status":
+		home, _ := os.UserHomeDir()
+		st := terminal.StatusOf(e.P.Bin, home)
+		st.CLI = terminal.BundledCLI()
+		return st, nil
+	case "terminal.setup":
+		return terminal.Setup(e.P.Bin, terminal.BundledCLI())
 	case "settings.get":
 		return e.Settings(), nil
 	case "settings.update":
@@ -630,16 +758,29 @@ func (s *Server) call(method string, body []byte) (any, error) {
 	case "sites.restore_env":
 		log, err := e.RestoreEnv(a.Folder)
 		return map[string]any{"log": log, "sites": e.Sites()}, err
+	case "sites.fix_app_url":
+		log, err := e.FixAppURL(a.Folder)
+		return map[string]any{"log": log, "sites": e.Sites()}, err
 	case "sites.context":
 		return e.SiteContext(a.Folder)
 	case "sites.takeover":
 		log, err := e.TakeOver(a.Folder)
 		return map[string]any{"log": log, "sites": e.Sites()}, err
 	case "sites.update":
+		wasOn := false
+		for _, s := range e.Sites() {
+			if s.Folder == a.Folder {
+				wasOn = s.Enabled
+			}
+		}
 		if err := e.UpdateSite(a.Folder, a.SitePatch); err != nil {
 			return nil, err
 		}
-		return map[string]any{"log": e.Apply(), "sites": e.Sites()}, nil
+		log := e.Apply()
+		if a.SitePatch.Enabled != nil && *a.SitePatch.Enabled && !wasOn {
+			e.SiteReady(a.Folder)
+		}
+		return map[string]any{"log": log, "sites": e.Sites()}, nil
 	case "apply":
 		return map[string]any{"log": e.Apply()}, nil
 	case "stop":
@@ -798,12 +939,12 @@ func (s *Server) call(method string, body []byte) (any, error) {
 	case "db.open_in":
 		return map[string]any{"log": []string{"Opened " + a.Name}}, openDatabaseIn(e, a.Name, a.App)
 	case "open":
-		return nil, openProject(e, a.Folder, a.App, a.Remember)
+		return nil, openProject(e, a.Folder, a.App, a.Remember, a.File)
 	}
 	return nil, fmt.Errorf("unknown method %q (see methods)", method)
 }
 
-func openProject(e *engine.Engine, folder, app string, remember bool) error {
+func openProject(e *engine.Engine, folder, app string, remember bool, file string) error {
 	var site *engine.SiteView
 	for _, s := range e.Sites() {
 		if s.Folder == folder {
@@ -818,6 +959,7 @@ func openProject(e *engine.Engine, folder, app string, remember bool) error {
 		if site.URL == "" { // switched off, and not served by Valet either
 			return errors.New("project is switched off")
 		}
+		engine.WaitServed(site.URL, 15*time.Second)
 		return openURL(site.URL)
 	}
 	if app == "" {
@@ -836,11 +978,22 @@ func openProject(e *engine.Engine, folder, app string, remember bool) error {
 		if site.URL == "" {
 			return errors.New("project is switched off")
 		}
+		engine.WaitServed(site.URL, 15*time.Second)
 		return apps.Open(a, site.URL)
 	case "database":
 		return errors.New("open a database from Databases instead")
 	}
-	if err := apps.Open(a, site.Path); err != nil {
+	target := site.Path
+	if file != "" {
+		if file != ".env" || a.Kind != "editor" {
+			return errors.New("only .env can be opened, in a code editor")
+		}
+		target = filepath.Join(site.Path, ".env")
+		if _, err := os.Stat(target); err != nil {
+			return errors.New("this project has no .env file")
+		}
+	}
+	if err := apps.Open(a, target); err != nil {
 		return err
 	}
 	if remember {
@@ -918,7 +1071,8 @@ func Dial(p paths.Paths) (*Client, error) {
 			return d.DialContext(ctx, "unix", sock)
 		}},
 	}}
-	if _, err := c.Call("status", nil); err != nil {
+	// a cheap call: "status" collects every service and takes ~60 ms, which every command and every `php` in a terminal paid
+	if _, err := c.Call("methods", nil); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -961,6 +1115,13 @@ func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 		return nil, errors.New(e.Error)
 	}
 	return b, nil
+}
+
+func creator(client, agent string) string {
+	if a := agentName(agent); a != "" {
+		return a
+	}
+	return client
 }
 
 func isDestructive(method string) bool {
@@ -1028,7 +1189,7 @@ func callerTrust(client string, proven, canProve bool) (trusted, askable bool) {
 // personOnly: requests agents and scripts can't make at all; a terminal command asks for them instead.
 func personOnly(method string) bool {
 	switch method {
-	case "update.install", "update.rollback", "sites.trash", "setup.homebrew", "problems.send", "problems.ui":
+	case "update.install", "update.rollback", "sites.trash", "projects.wp_admin_password", "setup.homebrew", "problems.send", "problems.ui":
 		return true
 	}
 	return false

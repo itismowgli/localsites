@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"os"
 	"time"
 
 	"github.com/localsites/localsites/internal/config"
@@ -29,6 +30,25 @@ func (e *Engine) noticeStore() *notices.Store {
 		e.notices = notices.Open(e.P.Data)
 	}
 	return e.notices
+}
+
+// SiteReady tells the person a project they switched on is running, once its address answers (switching
+// on can take a few seconds while Valet or the built-in front door sets the address up). Clicking it opens
+// the site. It runs in the background; nothing is sent if the project was switched off again meanwhile.
+func (e *Engine) SiteReady(folder string) {
+	go func() {
+		s, ok := e.siteByFolder(folder)
+		if !ok || s.URL == "" {
+			return
+		}
+		if os.Getenv("LOCALSITES_HOME") == "" { // test sandboxes' addresses aren't in the system's DNS
+			WaitServed(s.URL, 20*time.Second)
+		}
+		if s, ok = e.siteByFolder(folder); !ok || !s.Enabled {
+			return
+		}
+		e.Notify(notices.Notice{Kind: notices.KindSite, Title: s.Name + " is running", Text: s.URL, Ref: folder, Open: "site:" + folder})
+	}()
 }
 
 // Notify records a notification and shows it unless it's switched off or Do Not Disturb is on.

@@ -6,7 +6,7 @@ that proves each piece. Update this file in the same change that adds or finishe
 **Status:** ✅ done · 🟡 partly done / works with limits · ⬜ not started · 🔒 waiting on a decision
 **Tests:** `U` unit (`make test`) · `E` engine end-to-end (`make e2e`) · `UI` desktop UI end-to-end in WebKit + Chromium (`make e2e-ui`) · `M` manual only
 
-_Last updated: 2026-10-27 (v0.3.0)_
+_Last updated: 2026-11-29 (v1.8.0)_
 
 ---
 
@@ -60,6 +60,24 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Projects served by Laravel Valet shown as “Served by Valet” | ✅ | M | read-only; Valet keeps managing them |
 | Take over a Valet site in one click | ✅ | | LocalSites' own Valet proxy for that domain wins; Valet config untouched; switch off to give it back |
 | Git panel: status, fetch, ff-only pull, branch tree, switch/create, commit graph | ✅ | unit + UI | refuses with uncommitted changes; no prompts (BatchMode) |
+| Git writes: commit chosen files, push or publish, stash and restore, discard, file diff | ✅ | E UI | `git.*`; the panel shows one smart button (Pull, Push, Publish or Commit); `⇧G` opens the Git menu with a link to open a pull request |
+| Smart pull and push: pull with changes offers stash, pull, restore; a refused push offers to pull first; switching branch with changes offers Stash and switch or a worktree | ✅ | UI | `git.pull` stashes only when told to |
+| Background fetch of every project's remote every 10 minutes (never pulls) | ✅ | UI | switch off in Settings → General |
+| Agents and scripts need approval to commit or push; discard asks the person | ✅ | U E | `git.commit` and `git.push` are Approve; `git.discard` is Destructive |
+| **Worktree sites**: every git worktree is its own site at `<branch>.<project address>` | ✅ | E UI | `internal/engine/worktrees.go`; inherits the project's settings; one row with a branch pill, a branch switcher (`B`) |
+| Worktree: per-field Override and Reset; switching on or off doesn't count as an override | ✅ | E UI | `worktree.reset` with `field` |
+| Worktree: status (ahead/behind, changed files, unpushed, merged), branches incl. remote ones (`origin/x`) | ✅ | E UI | `worktree.status`, `worktree.branches` |
+| Worktree: add with `.env` copy (own `APP_URL`), background dependency install, optional database copy; waits for the address before Ready | 🟡 | E UI | MySQL copy is tested; PostgreSQL copy is not; WordPress databases are not copied |
+| Worktree: remove with a list of what would be lost, optional branch and database delete (backed up first); prune; agent tag | ✅ | E UI | `worktree.remove`, `worktree.prune`; `created_by` marks worktrees made by an agent |
+| Project pane: fixed header (ring, address, Open menu, ⋯ menu, branch), short list of places that open inside the pane, Back with Esc, ⌘[ or the arrow | ✅ | UI | places: Settings, Database, Git, Logs, Share, Worktrees |
+| Needs attention: every problem of a project in one list, each with its fix button | ✅ | UI | |
+| Back to … pill after jumps from the palette, a notification or All logs | ✅ | UI | returns to the exact page |
+| Settings rows read as text and become a control on click; in a worktree each row says it comes from the project | ✅ | UI | |
+| Health check runs by itself on opening a project or switching it on; green or red chip in the page and list | ✅ | UI | |
+| **New project wizard**: start from nothing (Laravel, WordPress, Next.js, PHP, plain HTML), from a Git repository, or from a folder; live steps, retry a failed step, window can close | ✅ | E UI | `projects.new`, `projects.new_status`, `projects.new_retry`; `localsites new` |
+| New project: WordPress admin password readable only by the person (Copy password) | ✅ | E | `projects.wp_admin_password` |
+| New project: seeders and masked data | ⬜ | | see ROADMAP-2 5.3 and 5.5 |
+| Import from Laravel Herd | ⬜ | | Herd's folders can't be detected yet |
 | Per-project environment variables for dev servers | ✅ | e2e | validated names, single-line values; PATH/PORT/HOST reserved |
 | Docker / docker-compose projects as a type | ✅ | e2e (validation) | any command + the port it publishes on 127.0.0.1; generated compose is phase 2 |
 
@@ -75,6 +93,15 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Web root auto-detect (`public/`) | ✅ | E | |
 | Dotfiles (`.env`, `.git`, `.ht*`) never served | ✅ | E | |
 | Xdebug toggle per project | ✅ | | loaded only in LocalSites' PHP-FPM; install with `pecl -d php_ini= install xdebug` |
+| `php` and `composer` in the terminal follow the project's PHP version | ✅ | E | `internal/terminal` shims; `localsites shell-setup` prints one `export PATH` line, startup files are never edited |
+| `localsites use <version>` and `localsites which-php` | ✅ | E | work without the app open |
+| composer.json asks for a different PHP: warning with a button to switch | ✅ | E UI | in Needs attention |
+| `APP_URL` in `.env` isn't the real address (http://, localhost): hint with a button to set `https://<domain>` | ✅ | E | `sites.fix_app_url`; old `.env` backed up, `restore-env` undoes it |
+| Valet serves a project but Valet's PHP isn't running: shown as a problem, not as running; Serve with LocalSites takes it over | ✅ | E | same address |
+| Next.js middleware redirects (next-intl, auth) keep the `.test` address | ✅ | E | no redirect to localhost and a port |
+| Switching on shows "starting" until the address answers; Open in browser waits; "is running" notification | ✅ | E UI | `sites.ready`; notification switch in Settings → Notifications |
+| Restart one service (Restart PHP, Overview service menu) leaves the others running | ✅ | E UI | `services.restart` |
+| Stop a single service from the Overview menu | ⬜ | | Stop in that menu still stops all services |
 
 ### 3.3 Domains & certificates
 
@@ -143,6 +170,12 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Settings: per-project php.ini overrides | ✅ | | in the project panel |
 | Menu-bar / tray icon | ✅ | | macOS (NSStatusItem); closing the window keeps the app running |
 | Help menu (docs, debug bundle, shortcuts ⌘/, status, CLI setup, settings) | ✅ | UI | |
+| Bundled CLI in the Mac app (`LocalSites.app/Contents/Resources/bin/localsites`, a symlink to the app binary: one engine); Settings → Advanced → Terminal sets up `localsites`, `php` and `composer` | ✅ | E UI | `terminal.status`, `terminal.setup` |
+| Command palette: one entry per project that opens its actions; Restart PHP, Open Mailpit, every Settings section | ✅ | UI | |
+| Long operations (import, export, backup, restore, install, new worktree) show one progress toast with the time; errors stay until dismissed | ✅ | UI | `longOp` |
+| Setup checklist counts only required steps and hides once a project runs; back from the Help menu | ✅ | UI | |
+| Project list is a listbox of options, status rings have text, icon buttons have names | ✅ | UI | |
+| Open a project in the terminal from its row, `T`, or the palette | ✅ | UI | |
 | **What's new feed** in Help menu + Settings, unread dot | ✅ | UI | built-in changelog (`internal/version/changelog.json`) |
 | What's new from a signed remote feed (new releases, notices) | ◐ | | releases with signed notes: done (Settings → Updates); notices such as PHP CVEs: to do |
 | Update checker + one-click update | 🟡 | unit | checker ✅ (GitHub releases); one-click install waits for signed releases |
@@ -221,6 +254,10 @@ Rule: every release adds an entry to `changelog.json` in the same change.
 | Built-in front door needs one-time OS setup | only Valet mode is fully set up today | installer helper |
 | Agent box is rule-based | understands common phrases only | by design; real AI via MCP |
 | Prototype `~/.localsites` still on disk | none (stopped) | remove after migration |
+| Worktree database copy is tested with MySQL only | a PostgreSQL copy may fail | test and fix, or refuse it clearly |
+| A WordPress worktree shares the project's database; it isn't copied | edits in one show in the other | copy it with the site URL rewritten |
+| Laravel Herd can't be detected for import | no one-step import from Herd | export and import by hand (see README) |
+| The Overview service menu has no single-service Stop | Stop in that menu stops all services | `services.stop` for one service |
 
 ## 9. This Mac (owner's migration checklist)
 

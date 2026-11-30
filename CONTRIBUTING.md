@@ -30,6 +30,8 @@ The tests never touch your own sites, Keychain, Valet or MAMP: they use `LOCALSI
   imports copy and verify, never overwrite; edits are staged and shown as SQL before saving.
 - **No secrets in argv, logs or config files.** Passwords go to the system keychain.
 - **Plain language in the UI.** Short sentences, no jargon where a common word works.
+- **Follow [docs/DESIGN.md](docs/DESIGN.md)** for any UI change: tokens, components, and the project pane and list
+  rules (each fact once, one icon style and row density, one left and right edge, a way back from every jump).
 - **UI code stays inside the single IIFE in `desktop/frontend/dist/app.js`.** Never define globals
   (Wails owns `window.go` and `window.runtime`).
 - **Motion:** transform/opacity, 200 ms or less, and respect `prefers-reduced-motion`.

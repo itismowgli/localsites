@@ -54,6 +54,9 @@ func (e *Engine) HideSite(folder string) ([]string, error) {
 	if !ok {
 		return nil, errors.New("unknown project")
 	}
+	if s.WorktreeOf != "" {
+		return nil, errors.New("this is a git worktree; use localsites worktree remove " + folder)
+	}
 	e.stopSite(s)
 	if err := e.Store.Update(func(c *config.Config) error {
 		for _, h := range c.Settings.Hidden {
@@ -213,6 +216,8 @@ func (e *Engine) TrashSite(folder, confirm string) ([]string, error) {
 		return nil, errors.New("unknown project")
 	case confirm != s.Name:
 		return nil, errors.New("type the project’s name to confirm")
+	case s.WorktreeOf != "":
+		return nil, errors.New("this is a git worktree; use localsites worktree remove " + folder)
 	case s.ServedBy != "":
 		return nil, errors.New("Laravel Valet serves this project; remove it from Valet first")
 	case s.Installing:

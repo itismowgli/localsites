@@ -10,6 +10,10 @@ const call = (page, method, params = {}) => page.evaluate(async ([m, p]) => {
   if (!r.ok) throw new Error(j.error);
   return j;
 }, [method, params]);
+// The project pane is a list of places; each opens a page inside the pane
+const placeBtn = (page, id) => page.locator(`#detail .place[data-push="${id}"]`);
+const openPlace = async (page, id) => { await placeBtn(page, id).click(); await expect(page.locator('#detail .pback')).toBeVisible(); };
+const editRow = async (page, field) => { await page.locator(`#detail [data-edit="${field}"]`).click(); return page.locator(`#detail [data-field="${field}"]`); };
 const siteState = async (page, folder) => (await call(page, 'sites.list')).find(s => s.folder === folder);
 
 test.beforeEach(async ({ page }) => {
@@ -51,7 +55,8 @@ test('change PHP version from the detail panel', async ({ page }) => {
   await call(page, 'sites.update', { folder: 'hello', enabled: true });
   await page.goto('/#projects/hello');
   await expect(page.locator('#detail.open')).toBeVisible();
-  await page.locator('#detail [data-field="php"]').selectOption('8.3');
+  await openPlace(page, 'settings');
+  await (await editRow(page, 'php')).selectOption('8.3');
   await expect.poll(async () => (await siteState(page, 'hello')).php).toBe('8.3');
   await expect(page.locator('.row[data-row="hello"]')).toContainText('PHP 8.3');
 });
@@ -91,14 +96,183 @@ test('tabs, back and forward', async ({ page }) => {
   await expect(page.locator('.tab')).toHaveCount(1);
 });
 
-test('create a new project from the compose button', async ({ page, browserName }) => {
-  const name = 'demo-' + browserName;
-  await page.locator('.switcher [data-cmd="newproject"]').click();
-  await page.locator('#keysDialog input').fill(name);
-  await page.locator('#keysDialog [data-dlg="ok"]').click();
+const wiz = (page) => page.locator('#keysDialog');
+const openWizard = async (page) => { await page.locator('.switcher [data-cmd="newproject"]').click(); await expect(wiz(page)).toContainText('What are you starting from?'); };
+const pickChoice = (page, id) => wiz(page).locator(`[data-npchoice="${id}"]`).click();
+
+test('the new project wizard: four choices, keyboard, and Back keeps what was typed', async ({ page }) => {
+  await openWizard(page);
+  const dlg = wiz(page);
+  await expect(dlg.locator('[data-npchoice]')).toHaveCount(4);
+  await expect(dlg).toContainText('Step 1 of 3');
+  await page.keyboard.press('ArrowRight'); // New project -> From Git
+  await page.keyboard.press('Enter');
+  await expect(dlg).toContainText('Step 2 of 3');
+  await expect(dlg.locator('#npUrl')).toBeVisible();
+  await dlg.locator('[data-np="back"]').click();
+  await expect(dlg).toContainText('What are you starting from?');
+  await pickChoice(page, 'new');
+  await expect(dlg.locator('#npDb')).toBeChecked(); // Laravel: a database by default
+  await expect(dlg.locator('#npPhp')).toHaveValue(/^\d+\.\d+$/);
+  await dlg.locator('[data-npkind="static"]').click();
+  await expect(dlg.locator('#npDb')).not.toBeChecked();
+  await expect(dlg.locator('#npPhp')).toHaveCount(0);
+  await dlg.locator('[data-npkind="nextjs"]').click();
+  await dlg.locator('#npName').fill('My App');
+  await expect(dlg).toContainText('lowercase letters');
+  await expect(dlg.locator('#npGo')).toBeDisabled();
+  await dlg.locator('#npName').fill('shop-x');
+  await expect(dlg).toContainText('shop-x → https://shop-x.test');
+  await dlg.locator('#npName').fill('hello'); // a project of that name is already there
+  await expect(dlg).toContainText('already there');
+  await expect(dlg.locator('#npGo')).toBeDisabled();
+  await dlg.locator('#npName').fill('shop-x');
+  await expect(dlg.locator('#npGo')).toBeEnabled();
+  await dlg.locator('[data-np="back"]').click();
+  await pickChoice(page, 'new');
+  await expect(dlg.locator('#npName')).toHaveValue('shop-x');
+  await expect(dlg.locator('[data-npkind="nextjs"]')).toHaveAttribute('aria-checked', 'true');
+  await dlg.locator('[data-npkind="wordpress"]').click();
+  await expect(dlg.locator('#npDb')).toBeDisabled();
+  await expect(dlg.locator('#npWpUser')).toHaveValue('admin');
+  await page.keyboard.press('Escape');
+  await expect(dlg).not.toBeVisible();
+});
+
+test('every New project entry point opens the wizard', async ({ page }) => {
+  await page.goto('/#projects');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.locator('#pInput').fill('new project');
+  await page.keyboard.press('Enter');
+  await expect(wiz(page)).toContainText('What are you starting from?');
+  await page.keyboard.press('Escape');
+});
+
+test('the wizard checks a Git address and shows the branches or why it failed', async ({ page }) => {
+  const home = process.env.LS_HOME, { execFileSync } = require('child_process');
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  const bare = path.join(home, 'bare-wiz.git'), work = path.join(home, 'bare-wiz-work'), empty = path.join(home, 'not-a-repo');
+  for (const d of [bare, work, empty]) fs.rmSync(d, { recursive: true, force: true });
+  fs.mkdirSync(empty, { recursive: true }); fs.mkdirSync(work, { recursive: true });
+  const git = (cwd, ...a) => execFileSync('git', a, { cwd, env, stdio: 'ignore' });
+  git(work, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(work, 'index.php'), '<?php echo "from git";');
+  git(work, 'add', '-A'); git(work, 'commit', '-qm', 'one'); git(work, 'branch', 'dev');
+  git(home, 'init', '-q', '--bare', '-b', 'main', bare); git(work, 'push', '-q', bare, 'main', 'dev');
+  await openWizard(page);
+  const dlg = wiz(page);
+  await pickChoice(page, 'git');
+  await expect(dlg.locator('#npGo')).toBeDisabled();
+  await dlg.locator('#npUrl').fill(empty); // not a repository
+  await expect(dlg.locator('#npProbe')).toContainText(/\S/, { timeout: 20000 });
+  await expect(dlg.locator('#npProbe .wt-err')).toBeVisible();
+  await expect(dlg.locator('#npGo')).toBeDisabled();
+  await dlg.locator('#npUrl').fill('https://user:secret@example.com/x/y.git'); // refused: no passwords in addresses
+  await expect(dlg.locator('#npProbe')).toContainText('password or token');
+  await page.route('**/__call/projects.probe_git', (r) => r.fulfill({ json: { ok: false, needs_auth: true, branches: [], error: 'denied' } }));
+  await dlg.locator('#npUrl').fill('git@example.com:me/private.git');
+  await expect(dlg.locator('#npProbe')).toContainText('Couldn’t access the repo. Check your SSH key or token');
+  await page.unroute('**/__call/projects.probe_git');
+  await dlg.locator('#npUrl').fill(bare);
+  await expect(dlg.locator('#npProbe')).toContainText('Found: 2 branches, default main', { timeout: 20000 });
+  await expect(dlg.locator('#npName')).toHaveValue('bare-wiz.git'.replace(/\.git$/, ''));
+  await expect(dlg.locator('#npBranch')).toHaveValue('main');
+  await expect(dlg).toContainText('Picked from composer.json after cloning');
+  await expect(dlg.locator('#npGo')).toBeEnabled();
+  // and the project really is made from it
+  const name = 'wizgit';
+  fs.rmSync(path.join(home, 'sites', name), { recursive: true, force: true });
+  await dlg.locator('#npName').fill(name);
+  await dlg.locator('#npGo').click();
+  await expect(dlg).toContainText(`${name} is ready`, { timeout: 50000 });
+  expect(fs.existsSync(path.join(home, 'sites', name, 'index.php'))).toBe(true);
+  await dlg.locator('[data-np="show"]').click();
   await expect(page.locator(`.row[data-row="${name}"]`)).toBeVisible();
   expect(await siteState(page, name)).toBeTruthy();
+  await call(page, 'sites.update', { folder: name, enabled: false });
+  for (const d of [bare, work, empty, path.join(home, 'sites', name)]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('create a PHP project from the wizard: steps, Ready, and it is in the list', async ({ page, browserName }) => {
+  const name = 'demo-' + browserName;
+  await openWizard(page);
+  const dlg = wiz(page);
+  await pickChoice(page, 'new');
+  await dlg.locator('[data-npkind="php"]').click();
+  await dlg.locator('#npName').fill(name);
+  await dlg.locator('#npGo').click();
+  await expect(dlg).toContainText('Step 3 of 3');
+  await expect(dlg).toContainText(`${name} is ready`, { timeout: 50000 });
+  await expect(dlg.locator('.wt-steps li.done').first()).toBeVisible();
+  await expect(dlg.locator('[data-np="open"]')).toContainText(`https://${name}.test`);
+  await dlg.locator('[data-np="viewlog"]').click();
+  await expect(page.locator('#detail .pback')).toBeVisible();
+  await expect(page.locator('#detail')).toContainText('Install output');
+  await expect(page.locator(`.row[data-row="${name}"]`)).toBeVisible();
+  const s = await siteState(page, name);
+  expect(s).toBeTruthy();
+  expect(s.enabled).toBe(true);
+  await call(page, 'sites.update', { folder: name, enabled: false });
   fs.rmSync(path.join(process.env.LS_HOME, 'sites', name), { recursive: true, force: true });
+});
+
+test('closing the wizard while it works keeps going as a progress toast', async ({ page }) => {
+  let state = 'running';
+  const job = () => ({ id: 'fake', folder: 'slowpoke', url: 'https://slowpoke.test', state, log_tail: '',
+    steps: [{ id: 'files', label: 'Create the files', state: state === 'running' ? 'running' : 'done' }, { id: 'enable', label: 'Switch the site on', state: state === 'running' ? 'pending' : 'done' }] });
+  await page.route('**/__call/projects.new', (r) => r.fulfill({ json: { id: 'fake' } }));
+  await page.route('**/__call/projects.new_status', (r) => r.fulfill({ json: job() }));
+  await openWizard(page);
+  await pickChoice(page, 'new');
+  await wiz(page).locator('[data-npkind="static"]').click();
+  await wiz(page).locator('#npName').fill('slowpoke');
+  await wiz(page).locator('#npGo').click();
+  await expect(wiz(page)).toContainText('Creating slowpoke');
+  await expect(wiz(page).locator('[data-np="back"]')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(wiz(page)).not.toBeVisible();
+  await expect(page.locator('.toast.op')).toContainText('Creating slowpoke');
+  state = 'done';
+  await expect(page.locator('#toasts')).toContainText('slowpoke is ready', { timeout: 10000 });
+});
+
+test('a failed step can be retried from the wizard', async ({ page }) => {
+  let failed = true, retried = '';
+  const job = () => ({ id: 'fake', folder: 'retryme', url: 'https://retryme.test', state: failed ? 'failed' : 'done', log_tail: '',
+    steps: [{ id: 'files', label: 'Create the files', state: 'done' }, { id: 'database', label: 'Create the database', state: failed ? 'failed' : 'done', detail: failed ? 'MySQL is not running' : '' }] });
+  await page.route('**/__call/projects.new', (r) => r.fulfill({ json: { id: 'fake' } }));
+  await page.route('**/__call/projects.new_status', (r) => r.fulfill({ json: job() }));
+  await page.route('**/__call/projects.new_retry', async (r) => { retried = JSON.parse(r.request().postData()).step; failed = false; await r.fulfill({ json: { ok: true } }); });
+  await openWizard(page);
+  await pickChoice(page, 'new');
+  await wiz(page).locator('[data-npkind="static"]').click();
+  await wiz(page).locator('#npName').fill('retryme');
+  await wiz(page).locator('#npGo').click();
+  await expect(wiz(page)).toContainText('MySQL is not running');
+  await wiz(page).locator('[data-npretry="database"]').click();
+  await expect(wiz(page)).toContainText('retryme is ready', { timeout: 10000 });
+  expect(retried).toBe('database');
+});
+
+test('the WordPress admin password is never shown; Copy password puts it on the clipboard', async ({ page }) => {
+  const pw = 'S3cret-Pw-' + Date.now();
+  await page.evaluate(() => { window.__copied = ''; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
+  await page.route('**/__call/projects.new', (r) => r.fulfill({ json: { id: 'fake' } }));
+  await page.route('**/__call/projects.new_status', (r) => r.fulfill({ json: { id: 'fake', folder: 'wpfake', url: 'https://wpfake.test', state: 'done', log_tail: '',
+    steps: [{ id: 'files', label: 'Download WordPress', state: 'done' }, { id: 'wpinstall', label: 'Install WordPress', state: 'done', detail: 'WordPress is installed' }] } }));
+  await page.route('**/__call/projects.wp_admin_password', (r) => r.fulfill({ json: { password: pw } }));
+  await openWizard(page);
+  await pickChoice(page, 'new');
+  await wiz(page).locator('[data-npkind="wordpress"]').click();
+  await wiz(page).locator('#npName').fill('wpfake');
+  await wiz(page).locator('#npWpUser').fill('boss');
+  await wiz(page).locator('#npGo').click();
+  await expect(wiz(page)).toContainText('wpfake is ready', { timeout: 10000 });
+  await expect(wiz(page)).toContainText('boss');
+  expect(await wiz(page).innerText()).not.toContain(pw);
+  expect(await wiz(page).innerHTML()).not.toContain(pw);
+  await wiz(page).locator('[data-np="copypw"]').click();
+  await expect.poll(() => page.evaluate(() => window.__copied)).toBe(pw);
+  expect(await page.content()).not.toContain(pw);
 });
 
 test('agent box turns plain words into actions', async ({ page }) => {
@@ -219,10 +393,18 @@ test('import: connect a project to its copied database, then undo', async ({ pag
 });
 
 test('every icon-only button has an accessible label', async ({ page }) => {
-  await page.goto('/#projects/hello');
-  const unlabeled = await page.evaluate(() => [...document.querySelectorAll('button')]
-    .filter(b => !b.textContent.trim() && !b.getAttribute('aria-label')).map(b => b.outerHTML.slice(0, 80)));
-  expect(unlabeled).toEqual([]);
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  for (const hash of ['overview', 'projects/hello', 'databases', 'services', 'logs', 'doctor', 'settings', 'data', 'import']) {
+    await page.goto('/#' + hash);
+    // wait for the page to have drawn what it shows, then for two frames so labelIconButtons has run on it
+    await expect(page.locator('#statusbar')).toContainText('Apache');
+    if (hash.startsWith('projects/')) await expect(page.locator('#detail .place').first()).toBeVisible();
+    else await expect(page.locator('#ph .title')).toBeVisible();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    // labelIconButtons gives a nameless button a generic name and records it: a real label is needed at creation
+    const unlabeled = await page.evaluate(() => window.__unlabeled || []);
+    expect(unlabeled, hash).toEqual([]);
+  }
 });
 
 test('data browser: tables, rows, sort, filter, structure, SQL and read-only', async ({ page, browserName }) => {
@@ -235,11 +417,15 @@ test('data browser: tables, rows, sort, filter, structure, SQL and read-only', a
   await call(page, 'data.readonly', { id, read_only: true });
 
   await page.goto('/#data');
-  await page.locator('#dConn').selectOption(id);
+  await expect(page.locator('#dConn')).toBeVisible();
+  await page.locator('#dConn').selectOption(id); // waits for the connection to be listed
+  await expect(page.locator('#dConn')).toHaveValue(id);
   await page.locator('.tlist [data-dtable="items"]').click();
   await expect(page.locator('table.grid tbody tr')).toHaveCount(3);
   await expect(page.locator('table.grid td.null')).toHaveCount(1);
+  await expect(page.locator('table.grid tbody tr').first()).toContainText('bolt'); // by id
   await page.locator('[data-sortcol="qty"]').click();
+  await expect(page.locator('table.grid tbody tr').first()).not.toContainText('bolt'); // ascending: the empty one first
   await page.locator('[data-sortcol="qty"]').click(); // descending
   await expect(page.locator('table.grid tbody tr').first()).toContainText('nut');
   // Rule Builder: name contains "was", then OR qty at least 10 in a group
@@ -266,7 +452,9 @@ test('data browser: tables, rows, sort, filter, structure, SQL and read-only', a
   await expect(page.locator('#view table.t')).toContainText('qty');
 
   await page.locator('[data-dtab="sql"]').click();
+  await expect(page.locator('#dSQL')).toBeVisible();
   await page.locator('#dSQL').fill('DELETE FROM items');
+  await expect(page.locator('#dSQL')).toHaveValue('DELETE FROM items');
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(page.locator('[role="alert"]')).toContainText('read-only');
   expect((await call(page, 'data.query', { id, sql: 'SELECT count(*) AS n FROM items' })).rows[0][0]).toBe('3');
@@ -311,8 +499,11 @@ test('multiple folders: Laravel in an account group, view tabs, group by git acc
   await page.keyboard.press('Escape');
   await expect(page.locator('.group').first()).toContainText('itismowgli');
   await page.locator('.row', { hasText: 'shop' }).click();
+  await openPlace(page, 'git');
   await expect(page.locator('#detail')).toContainText('SSH alias personal');
-  await expect(page.locator('#detail [data-field="docroot"]')).toHaveValue('public');
+  await page.locator('#detail .pback').click();
+  await openPlace(page, 'settings');
+  await expect(page.locator('#detail [data-edit="docroot"]')).toContainText('public');
 
   await page.locator('#filter').fill('zzz-nothing');
   await expect(page.locator('.empty-state')).toContainText('No matching projects');
@@ -348,6 +539,309 @@ test('overview has sections and a status side panel', async ({ page }) => {
   await expect(page.locator('.ov-head h1')).toHaveText(/^\d+ of \d+ projects? running$/); // a status, not a greeting
   await expect(page.locator('.ov-sec', { hasText: 'Running' })).toContainText('hello');
   for (const h of ['Services', 'Health', 'Projects', 'Folders']) await expect(page.locator('.ov-side')).toContainText(h);
+  await expect(page.locator('.ov-chips')).toHaveCount(0); // the side panel already lists the services
+});
+
+test('overview: a service row opens a menu to restart, stop or see its logs', async ({ page }) => {
+  await page.goto('/#overview');
+  const row = page.locator('.ov-side [data-svc="apache"]');
+  await expect(row).toBeVisible();
+  await row.click();
+  const menu = page.locator('#menu.open');
+  await expect(menu).toContainText('Restart Apache'); // only that service, not all of them
+  await expect(menu).toContainText(/Stop all services|Start Apache/);
+  const asked = [];
+  await page.route('**/__call/services.restart', r => { asked.push(JSON.parse(r.request().postData())); return r.fulfill({ json: { log: ['Restarted Apache'] } }); });
+  await menu.locator('[data-menu="restartsvc-apache"]').click();
+  await expect.poll(() => asked).toEqual([{ service: 'apache' }]);
+  await page.unroute('**/__call/services.restart');
+  await row.click();
+  await page.locator('#menu.open [data-menu="svclog-apache"]').click();
+  await expect(page.locator('#ph .title')).toContainText('Logs');
+});
+
+test('terminal: row icon, T shortcut, shortcut sheet and the project Open menu use the chosen terminal', async ({ page }) => {
+  const opened = [];
+  await page.route('**/__call/apps.list', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ apps: [{ id: 'fake-term', name: 'Fake Term', kind: 'terminal' }], defaults: { terminal: 'fake-term' } }) }));
+  await page.route('**/__call/open', r => { opened.push(JSON.parse(r.request().postData())); return r.fulfill({ contentType: 'application/json', body: 'null' }); });
+  await page.goto('/#projects');
+  await page.reload();
+  const row = page.locator('.row[data-row="hello"]');
+  await row.hover();
+  await expect(row.locator('[data-openwith="terminal"]')).toHaveAttribute('title', /Fake Term/);
+  await row.locator('[data-openwith="terminal"]').click();
+  await expect.poll(() => opened.length).toBe(1);
+  expect(opened[0]).toMatchObject({ folder: 'hello', app: 'fake-term' });
+  await row.click();
+  await expect(page.locator('#detail.open')).toBeVisible();
+  await page.locator('#view').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.keyboard.press('t');
+  await expect.poll(() => opened.length).toBe(2);
+  expect(opened[1]).toMatchObject({ folder: 'hello', app: 'fake-term' });
+  await page.locator('#detail [data-openmore]').click();
+  await expect(page.locator('#menu [data-openuse="terminal"]')).toContainText('Fake Term');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+/');
+  await expect(page.locator('#keysDialog')).toContainText('Open it in a terminal');
+});
+
+test('command palette: one entry per project drills into its actions; settings and global commands are searchable', async ({ page }) => {
+  await page.keyboard.press('ControlOrMeta+k');
+  const list = page.locator('#pList');
+  // no per-project command flood: one entry per project, no inline actions without a name typed
+  await expect(list.locator('.item', { hasText: 'hello…' })).toHaveCount(1);
+  await expect(list.locator('.item', { hasText: 'Switch on hello' })).toHaveCount(0);
+  await expect(list).toContainText('Restart all services');
+  await expect(list).not.toContainText('Restart PHP'); // that one belongs to a project
+  // typing a project's name lists its actions right there
+  await page.keyboard.type('hello');
+  await expect(list.locator('.item', { hasText: 'Switch on hello' })).toHaveCount(1);
+  await expect(list.locator('.item', { hasText: 'Open hello in a terminal' })).toHaveCount(1);
+  // the project entry opens its own list, named without repeating the project
+  await page.locator('#pInput').fill('');
+  await list.locator('.item', { hasText: 'hello…' }).click();
+  await expect(page.locator('#overlay.open')).toBeVisible();
+  await expect(list).toContainText('Switch on');
+  await expect(list).toContainText('Open in a terminal');
+  await expect(list).toContainText('Switch PHP…');
+  await list.locator('.item', { hasText: 'Switch PHP…' }).click();
+  await expect(list).toContainText('PHP 8.3');
+  await page.keyboard.press('Escape'); // one level back
+  await expect(list).toContainText('Switch PHP…');
+  await page.keyboard.press('Escape');
+  await expect(list.locator('.item', { hasText: 'hello…' })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#overlay.open')).toHaveCount(0);
+  // settings sections
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('settings php');
+  await expect(page.locator('#pList .item.sel')).toContainText('Settings: PHP');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.settings nav a.on')).toContainText('PHP');
+});
+
+test('project pane: fixed header with ring, address, Open split and ⋯ menu, then a list of places', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.route('**/__call/open', r => r.fulfill({ json: {} })); // nothing really opens
+  await page.goto('/#projects/hello');
+  const head = page.locator('#detail .ihead');
+  await expect(head.locator('.rstate')).toHaveText('Running');
+  await expect(head.locator('[data-ring]')).toHaveAttribute('aria-checked', 'true');
+  await expect(head.locator('.addr')).toContainText('hello.test');
+  await expect(head.locator('.addr [data-copy]')).toBeVisible();
+  await expect(head.locator('.isum')).toHaveCount(0); // each fact once: PHP lives in the Settings row, health beside the status word
+  // the ring switches the project off and on, and says so in words
+  await head.locator('[data-ring]').click();
+  await expect(head.locator('.rstate')).toHaveText('Off');
+  await head.locator('[data-ring]').click();
+  await expect(head.locator('.rstate')).toHaveText('Running');
+  // places: only those that apply, each with a one-line summary
+  for (const id of ['settings', 'database', 'logs', 'share']) await expect(placeBtn(page, id)).toBeVisible();
+  await expect(placeBtn(page, 'git')).toHaveCount(0); // not a git project
+  await expect(placeBtn(page, 'settings').locator('.place-s')).toContainText('PHP');
+  await expect(placeBtn(page, 'share').locator('.place-s')).toHaveText('Off');
+  // the header stays put while a long page scrolls
+  await openPlace(page, 'settings');
+  await page.locator('#detail .db').evaluate(el => { el.scrollTop = 400; });
+  await expect(page.locator('#detail .dh h2')).toBeInViewport();
+  await page.locator('#detail .pback').click();
+  // Open split: the way you last opened it becomes the big button
+  await expect(head.locator('.split-main')).toHaveAttribute('title', /Browser/); // the header says Open; the tooltip names the app
+  await head.locator('[data-openmore]').click();
+  await page.locator('#menu [data-openuse="files"]').click();
+  await expect(head.locator('.split-main')).not.toHaveAttribute('title', /Browser/);
+  await page.reload();
+  await expect(page.locator('#detail .ihead .split-main')).not.toHaveAttribute('title', /Browser/); // remembered
+  await page.evaluate(() => localStorage.removeItem('ls.openPrimary'));
+  await page.reload();
+  // the ⋯ menu
+  await page.locator('#detail [data-pmore]').click();
+  const menu = page.locator('#menu.open');
+  for (const t of ['Rename…', 'Hide', 'Move to Trash…', 'Health check', 'Copy path', 'Reveal in']) await expect(menu).toContainText(t);
+  await page.keyboard.press('Escape');
+});
+
+test('drilling in: Esc and Back return to the same row and scroll; sub-pages stack', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.goto('/#projects/hello');
+  await expect(placeBtn(page, 'share')).toBeVisible();
+  await placeBtn(page, 'logs').focus();
+  await page.keyboard.press('ArrowUp'); // arrow keys move between places
+  await expect(placeBtn(page, 'database')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#detail .dh h2')).toContainText('hello · Logs');
+  await page.keyboard.press('Escape');
+  await expect(placeBtn(page, 'logs')).toBeFocused();
+  await expect(page.locator('#detail.open')).toBeVisible(); // Esc left the page, not the project
+  // Settings → php.ini → back → back
+  await openPlace(page, 'settings');
+  await page.locator('#detail [data-push="ini"]').click();
+  await expect(page.locator('#detail .dh h2')).toContainText('php.ini');
+  await page.locator('#detail .pback').click();
+  await expect(page.locator('#detail .dh h2')).toContainText('hello · Settings');
+  await expect(page.locator('#detail [data-push="ini"]')).toBeFocused();
+  await page.locator('#detail .pback').click();
+  await expect(placeBtn(page, 'settings')).toBeFocused();
+  await expect(page.locator('#detail .places')).toBeVisible();
+  // a project opens on its root again, unless you came back
+  await openPlace(page, 'settings');
+  await page.locator('.row[data-row="blog"]').click();
+  await page.locator('.row[data-row="hello"]').click();
+  await expect(page.locator('#detail .places')).toBeVisible();
+});
+
+test('read then edit: a row is quiet text until clicked; Enter saves, Esc cancels; managed rows are locked', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.goto('/#projects/hello');
+  await openPlace(page, 'settings');
+  const row = page.locator('#detail [data-edit="docroot"]');
+  await expect(row).toBeVisible();
+  await expect(page.locator('#detail [data-field="docroot"]')).toHaveCount(0);
+  await row.focus(); await page.keyboard.press('Enter'); // keyboard: Tab focuses, Enter edits
+  const input = page.locator('#detail [data-field="docroot"]');
+  await expect(input).toBeFocused();
+  await input.fill('nowhere');
+  await page.keyboard.press('Escape'); // cancels
+  await expect(input).toHaveCount(0);
+  await expect(page.locator('#detail .dh h2')).toContainText('Settings'); // Esc closed the field, not the page
+  expect((await siteState(page, 'hello')).docroot).toBe('');
+  for (const g of ['General', 'PHP', 'Server', 'Danger zone']) await expect(page.locator('#detail .sg h3', { hasText: g })).toBeVisible();
+  await expect(page.locator('#detail [data-projtrash]')).toBeVisible();
+});
+
+test('Needs attention lists each problem with its fix, and is absent when there are none', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'blog', enabled: false });
+  await page.goto('/#projects/blog');
+  await expect(placeBtn(page, 'settings')).toBeVisible();
+  await expect(page.locator('#detail .attn')).toHaveCount(0);
+  // a project that needs PHP packages that are not installed
+  const dir = path.join(process.env.LS_HOME, 'sites', 'needsdeps');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'composer.json'), '{"require":{"php":">=7.4"}}');
+  fs.writeFileSync(path.join(dir, 'index.php'), '<?php echo 1;');
+  await call(page, 'sites.update', { folder: 'needsdeps', enabled: true });
+  await page.goto('/#projects/needsdeps');
+  await page.reload();
+  await expect(page.locator('#detail .attn h3')).toHaveText('Needs attention');
+  await expect(page.locator('#detail .attn-i', { hasText: 'Composer packages' }).locator('[data-install="needsdeps"]')).toBeVisible();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('health check runs by itself once and shows a chip beside the status word', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  let n = 0;
+  // the sandbox's own check may carry a warning; the chip beside the status word shows only a clean one
+  await page.route('**/__call/sites.check', r => { n++; return r.fulfill({ json: [{ area: 'Project', name: 'PHP', status: 'ok' }] }); });
+  await page.goto('/#projects/hello');
+  await expect(page.locator('#detail .ihead .irow').first().locator('.hcl')).toBeVisible({ timeout: 20000 });
+  await expect(page.locator('#detail .isum')).toHaveCount(0);
+  await expect(page.locator('.row[data-row="hello"] .chip.hc')).toHaveCount(0); // health shows once, in the project's header
+  expect(n).toBe(1);
+  await page.locator('.row[data-row="hello"]').click(); // close and reopen: cached for a minute
+  await page.locator('.row[data-row="hello"]').click();
+  await page.waitForTimeout(1200);
+  expect(n).toBe(1);
+});
+
+test('a long operation shows one progress toast with the time, then the result', async ({ page }) => {
+  await call(page, 'db.drop', { name: 'progdb' }).catch(() => {});
+  await call(page, 'db.create', { name: 'progdb' });
+  let release; const gate = new Promise(x => { release = x; });
+  await page.route('**/__call/db.backup', async r => { await gate; await r.continue(); }); // finishes when the test says so
+  await page.clock.install(); // the page's timers run at normal speed until the test moves them
+  await page.goto('/#databases');
+  await page.locator('[data-dbmore="mysql|progdb"]').click();
+  await page.locator('#menu [data-dbact="backups|mysql|progdb"]').click();
+  await page.locator('#keysDialog [data-r="now"]').click();
+  const op = page.locator('#toasts .toast.op');
+  await expect(op).toContainText('Backing up progdb');
+  await expect(op.locator('.spinner')).toBeVisible();
+  await expect(op.locator('[data-elapsed]')).toBeVisible();
+  await page.clock.runFor(2000); // two seconds pass while it works
+  await expect(op).toHaveCount(1);
+  release();
+  const done = page.locator('#toasts .toast', { hasText: 'Backup saved' });
+  await expect(done).toBeVisible({ timeout: 15000 });
+  await expect(op).toHaveCount(0);
+  await done.hover(); // timers pause while the pointer is over the toasts
+  await page.clock.runFor(8000);
+  await expect(done).toBeVisible();
+  await page.mouse.move(5, 5);
+  await page.clock.runFor(8000);
+  await expect(done).toHaveCount(0);
+  await call(page, 'db.drop', { name: 'progdb' }).catch(() => {});
+});
+
+test('a failed long operation keeps its error until dismissed', async ({ page }) => {
+  await call(page, 'db.drop', { name: 'progdb2' }).catch(() => {});
+  await call(page, 'db.create', { name: 'progdb2' });
+  await page.route('**/__call/db.backup', r => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"disk is full"}' }));
+  await page.goto('/#databases');
+  await page.locator('[data-dbmore="mysql|progdb2"]').click();
+  await page.locator('#menu [data-dbact="backups|mysql|progdb2"]').click();
+  await page.locator('#keysDialog [data-r="now"]').click();
+  const err = page.locator('#toasts .toast', { hasText: 'disk is full' });
+  await expect(err).toBeVisible();
+  await page.waitForTimeout(10000); // longer than any normal error toast
+  await expect(err).toBeVisible();
+  await err.locator('.toast-x').click();
+  await expect(err).toHaveCount(0);
+  expect(page.errors.some(e => /disk is full/.test(e))).toBe(true); // reported like every failed action
+  page.errors.length = 0;
+  await call(page, 'db.drop', { name: 'progdb2' }).catch(() => {});
+});
+
+test('setup checklist: only required steps count, extras are optional, it hides once a project runs and Help brings it back', async ({ page }) => {
+  await page.goto('/#overview');
+  const launch = page.locator('.launch');
+  await expect(launch).toBeVisible();
+  await expect(launch.locator('.launch-h .note')).toHaveText(/^\d of 3 done$/);
+  await expect(launch.locator('.launch-g', { hasText: 'Optional' })).toContainText('A database of your own');
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.reload();
+  await expect(page.locator('.ov-head h1')).toContainText('running');
+  await expect(launch).toHaveCount(0);
+  await page.locator('[data-cmd="helpmenu"]').click();
+  await page.locator('#menu [data-menu="launchshow"]').click();
+  await expect(launch).toBeVisible();
+  await page.locator('[data-launchhide]').click();
+  await expect(launch).toHaveCount(0);
+});
+
+test('accessibility: the project list is a listbox of options with a roving tabindex and hidden status text', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.goto('/#projects');
+  const box = page.getByRole('listbox', { name: 'Projects' });
+  await expect(box).toBeVisible();
+  const opts = box.getByRole('option');
+  expect(await opts.count()).toBeGreaterThan(2);
+  const stops = await page.locator('.row[role="option"][tabindex="0"]').count();
+  expect(stops).toBe(1);
+  await expect(page.locator('.row[data-row="hello"] .ring .sr-only')).toHaveText('Running');
+  await expect(page.locator('.row[data-row="pubapp"] .ring .sr-only')).toHaveText('Off');
+  await page.locator('.row[data-row="pubapp"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.row[data-row="pubapp"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#detail.open')).toBeVisible();
+  await expect(page.locator('.row[role="option"][tabindex="0"]')).toHaveAttribute('data-row', 'pubapp');
+  await page.keyboard.press('k'); // selection and focus move together
+  await expect(page.locator('.row[role="option"][aria-selected="true"]')).toHaveCount(1);
+  const sel = await page.locator('.row[aria-selected="true"]').getAttribute('data-row');
+  expect(sel).not.toBe('pubapp');
+  expect(await page.evaluate(() => document.activeElement.dataset.row)).toBe(sel);
+});
+
+test('MAMP options only show where MAMP is found', async ({ page }) => {
+  const found = ((await call(page, 'status')).import_sources || []).some(x => x.found && /^mamp/.test(x.id));
+  await page.goto('/#projects/hello');
+  await openPlace(page, 'settings');
+  await expect(page.locator('#detail [data-edit="db_server"]')).toHaveCount(found ? 1 : 0);
+});
+
+test('sites.ready answers for a project', async ({ page }) => {
+  const r = await call(page, 'sites.ready', { folder: 'hello', timeout_ms: 500 });
+  expect(typeof r.ready).toBe('boolean');
 });
 
 test('data browser: Edit mode stages changes, shows the SQL, saves in one go', async ({ page, browserName }) => {
@@ -392,26 +886,28 @@ test('git panel shows branch, changes, branches and history', async ({ page }) =
   git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first commit'); git('branch', 'feature/login');
   fs.writeFileSync(path.join(dir, 'new.txt'), 'x');
   await page.goto('/#projects/hello');
-  await page.locator('#detail .ptabs [data-dpane="git"]').click();
+  await expect(page.locator('#detail .ihead .gl-b')).toContainText('main'); // the branch is in the header only
+  await expect(placeBtn(page, 'git').locator('.place-s')).toHaveText('1 change');
+  await openPlace(page, 'git');
   await expect(page.locator('#detail .gtitle')).toContainText('main');
   await expect(page.locator('#detail .gfiles')).toContainText('new.txt');
   await expect(page.locator('#detail .gtree')).toContainText('feature');
   await expect(page.locator('#detail .bg')).toContainText('first commit');
-  // Switching is refused while there are uncommitted changes
+  // Switching with uncommitted changes offers a choice and changes nothing until you pick
   await page.locator('#detail [data-gbranch="feature/login"]').click();
-  await expect(page.locator('#menu [data-gswitch]')).toBeDisabled();
-  await expect(page.locator('#menu.open')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#detail.open')).toBeVisible();
+  await page.locator('#menu [data-gswitch]').click();
+  await expect(page.locator('#keysDialog')).toContainText('You have uncommitted changes');
+  await expect(page.locator('#keysDialog [data-dlg="stash"]')).toHaveText('Stash and switch');
+  await expect(page.locator('#keysDialog [data-dlg="wt"]')).toContainText('as a worktree instead');
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  await expect(page.locator('#detail .gtitle')).toContainText('main');
   fs.rmSync(path.join(dir, 'new.txt'));
   await page.locator('#detail [data-gitreload="hello"]').click();
   await expect(page.locator('#detail .ghead')).toContainText('Clean');
   await page.locator('#detail [data-gbranch="feature/login"]').click();
   await page.locator('#menu [data-gswitch]').click();
-  await page.locator('#keysDialog [data-dlg="ok"]').click();
   await expect(page.locator('#detail .gtitle')).toContainText('feature/login');
   fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
-  await page.evaluate(() => { localStorage.removeItem('ls.dpane'); });
 });
 
 test('sidebar: folders tree filters projects; narrow window keeps the layout intact', async ({ page }) => {
@@ -468,15 +964,18 @@ test('narrow window: a project opens full width with property chips', async ({ p
   await page.setViewportSize({ width: 820, height: 760 });
   await page.goto('/#projects/hello');
   await page.reload();
-  await expect(page.locator('#detail.open .pchips')).toBeVisible();
+  await expect(page.locator('#detail.open .places')).toBeVisible();
   await expect(page.locator('#view')).toBeHidden();
-  await page.locator('#detail .pchips [data-field="php"]').selectOption('8.3');
+  await openPlace(page, 'settings');
+  await (await editRow(page, 'php')).selectOption('8.3');
   await expect.poll(async () => (await siteState(page, 'hello')).php).toBe('8.3');
+  await page.locator('#detail .pback').click(); // the same drill-in model, one column
   await page.locator('#detail .back-btn').click();
   await expect(page.locator('#view')).toBeVisible();
   await page.setViewportSize({ width: 1400, height: 800 });
-  await page.goto('/#projects/hello');
-  await expect(page.locator('#detail .pchips')).toHaveCount(0); // wide: the regular form, list stays visible
+  await page.goto('/#projects');
+  await page.locator('.row[data-row="hello"] .name').click();
+  await expect(page.locator('#detail .places')).toBeVisible(); // wide: the list stays visible beside the pane
   await expect(page.locator('#view')).toBeVisible();
 });
 
@@ -575,6 +1074,7 @@ test('native drag regions: headers drag, controls and open dialogs never do', as
 test('share: project panel offers sharing right away (tunnl.gg needs only ssh)', async ({ page }) => {
   await call(page, 'sites.update', { folder: 'hello', enabled: true });
   await page.goto('/#projects/hello');
+  await openPlace(page, 'share');
   await expect(page.locator('#detail .st', { hasText: /Share/ })).toBeVisible();
   const st = await call(page, 'status');
   if (st.share_providers.some(p => p.installed)) {
@@ -599,6 +1099,8 @@ test('share: a live share tells visitors to leave the username empty', async ({ 
     await route.fulfill({ json: j }).catch(() => {});
   });
   await page.goto('/#projects/hello');
+  await expect(placeBtn(page, 'share').locator('.place-s')).toContainText('tunnl.gg');
+  await openPlace(page, 'share');
   const live = page.locator('#detail .share-live');
   await expect(live).toContainText('leave the username empty and type the password');
   // the link and the password are copied separately; after a restart the app no longer knows the password
@@ -631,7 +1133,8 @@ test('AI agents: settings list agent apps with connect buttons', async ({ page }
 test('PHP project panel offers web server and Xdebug; settings list extensions', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/#projects/hello');
-  await expect(page.locator('#detail [data-field="web_server"]')).toBeVisible();
+  await openPlace(page, 'settings');
+  await expect(page.locator('#detail [data-edit="web_server"]')).toBeVisible();
   await expect(page.locator('#detail [data-field="xdebug"]')).toHaveCount(1);
   await page.goto('/#settings');
   await page.locator('[data-setsec="php"]').click();
@@ -928,7 +1431,7 @@ test('first Open asks which editor to use and remembers the choice', async ({ pa
 
   // hello is switched off, so the split button's main action is the editor
   const btn = page.locator('#detail .split-main[data-openwith="editor"]');
-  await expect(btn).toHaveText('Open in Code editor'); // nothing chosen yet
+  await expect(btn).toHaveAttribute('title', 'Open in Code editor'); // nothing chosen yet
   await btn.click();
   const dlg = page.locator('#keysDialog');
   await expect(dlg).toContainText('Which code editor do you want to use?');
@@ -936,7 +1439,7 @@ test('first Open asks which editor to use and remembers the choice', async ({ pa
   await dlg.locator('[data-dlg="zed"]').click();
   await expect.poll(() => opened.length).toBe(1);
   expect(opened[0]).toEqual({ folder: 'hello', app: 'zed', remember: true });
-  await expect(btn).toHaveText('Open in Zed');
+  await expect(btn).toHaveAttribute('title', 'Open in Zed');
 
   // Now it opens straight away, no question
   await btn.click();
@@ -948,7 +1451,7 @@ test('first Open asks which editor to use and remembers the choice', async ({ pa
   await page.locator('#detail [data-openmore]').click();
   await page.locator('#menu [data-mkdefault="editor:cursor"]').click({ force: true });
   await expect.poll(() => saved.at(-1)).toEqual({ kind: 'editor', app: 'cursor' });
-  await expect(btn).toHaveText('Open in Cursor');
+  await expect(btn).toHaveAttribute('title', 'Open in Cursor');
 
   // Settings: Ask every time brings the chooser back, with Remember off
   await page.goto('/#settings');
@@ -957,7 +1460,7 @@ test('first Open asks which editor to use and remembers the choice', async ({ pa
   await sel.selectOption('ask');
   await expect.poll(() => saved.at(-1)).toEqual({ kind: 'editor', app: 'ask' });
   await page.goto('/#projects/hello');
-  await page.locator('#detail [data-openwith="editor"]').click();
+  await page.locator('#detail .split-main[data-openwith="editor"]').click();
   await expect(page.locator('#appRemember')).not.toBeChecked();
   await page.locator('#keysDialog [data-dlg="cancel"]').click();
 
@@ -1002,6 +1505,7 @@ test('rename, hide and move a project to the Trash from its panel', async ({ pag
   const dlg = page.locator('#keysDialog');
 
   // Rename
+  await openPlace(page, 'settings');
   await page.locator(`#detail [data-projrename="${a}"]`).click();
   await dlg.locator('input').fill(b);
   await dlg.locator('[data-dlg="ok"]').click();
@@ -1010,6 +1514,7 @@ test('rename, hide and move a project to the Trash from its panel', async ({ pag
 
   // Hide, then show it again from Settings
   await page.goto('/#projects/' + b);
+  await openPlace(page, 'settings');
   await page.locator(`#detail [data-projhide="${b}"]`).click();
   await dlg.locator('[data-dlg="ok"]').click();
   await expect(page.locator(`.row[data-row="${b}"]`)).toHaveCount(0);
@@ -1021,6 +1526,7 @@ test('rename, hide and move a project to the Trash from its panel', async ({ pag
 
   // Move to Trash: a wrong name moves nothing; the right one does
   await page.goto('/#projects/' + b);
+  await openPlace(page, 'settings');
   await page.locator(`#detail [data-projtrash="${b}"]`).click();
   await dlg.locator('input').fill('nope');
   await dlg.locator('[data-dlg="ok"]').click();
@@ -1099,4 +1605,337 @@ test('notices.list works against the real service', async ({ page }) => {
   const v = await call(page, 'notices.list');
   expect(v.kinds).toContain('agent');
   expect(Array.isArray(v.notices)).toBe(true);
+});
+
+test('worktrees live inside their project: pill, switcher, new and remove dialogs', async ({ page }) => {
+  test.slow(); // real git work end to end (worktrees, dialogs with steps, removal): slower under a busy machine
+  const dir = path.join(process.env.LS_HOME, 'sites', 'wtapp');
+  const { execFileSync } = require('child_process');
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } });
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(path.join(process.env.LS_HOME, 'sites', '.worktrees'), { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.php'), '<?php echo "wt";');
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first'); git('branch', 'hotfix');
+  await page.goto('/#projects');
+  await call(page, 'sites.update', { folder: 'wtapp', enabled: false });
+  const made = await call(page, 'worktree.add', { folder: 'wtapp', branch: 'feature-x', base: 'main', install: false });
+  await page.reload();
+  // one row for the project, the worktree is hidden until the pill is opened
+  await expect(page.locator('#view .row[data-row="wtapp"]')).toHaveCount(1);
+  await expect(page.locator('#view .row[data-row="' + made.folder + '"]')).toHaveCount(0);
+  const pill = page.locator('#view .row[data-row="wtapp"] .wtpill');
+  await expect(pill).toContainText('main');
+  await expect(pill).toContainText('+1');
+  await pill.click();
+  const child = page.locator('#view .row.wt[data-row="' + made.folder + '"]');
+  await expect(child).toContainText('feature-x');
+  // the header's branch button is the switcher: no separate bar, a +1 badge, worktrees first in its menu
+  await page.locator('#view .row[data-row="wtapp"] .name').click();
+  await expect(page.locator('#detail .wtbar, #detail .wtseg')).toHaveCount(0);
+  await expect(page.locator('#detail .ihead .gl-b .gl-n')).toHaveText('+1');
+  await page.locator('#detail .ihead .gl-b').click();
+  await expect(page.locator('#menu [data-proj]')).toHaveCount(2);
+  await expect(page.locator('#menu [data-proj][aria-current]')).toContainText('main');
+  await expect(page.locator('#menu [data-gm="newwt"]')).toBeVisible();
+  await page.locator('#menu [data-proj="' + made.folder + '"]').click();
+  await expect(page.locator('#detail .dh h2')).toHaveText('wtapp');
+  await expect(placeBtn(page, 'worktrees').locator('.place-s')).toContainText('1 worktree');
+  await openPlace(page, 'worktrees');
+  await expect(page.locator('#detail .wtline').first()).toContainText('Uses wtapp’s settings');
+  await expect(page.locator('#detail .wtline.note')).toContainText('uncommitted');
+  // B and Shift+G open the same menu
+  await page.keyboard.press('b');
+  await expect(page.locator('#menu [data-proj]')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#menu')).not.toHaveClass(/\bopen\b/);
+  await page.keyboard.press('Shift+G');
+  await expect(page.locator('#menu [data-gm="newwt"]')).toBeVisible();
+  // New worktree dialog (from that menu): autocomplete, new-branch base, address preview, steps
+  await page.locator('#menu [data-gm="newwt"]').click();
+  await page.locator('#wtBranch').fill('hot');
+  await expect(page.locator('#wtList [data-wtpick="hotfix"]')).toBeVisible();
+  await page.locator('#wtBranch').fill('feature-x');
+  await expect(page.locator('#wtList [data-wtpick="feature-x"]')).toBeDisabled();
+  await page.locator('#wtBranch').fill('Fix/Thing');
+  await expect(page.locator('#wtNewBox')).toBeVisible();
+  await expect(page.locator('#wtAddr')).toContainText('https://fix-thing.wtapp.test');
+  await page.locator('#wtCreate').click();
+  await expect(page.locator('#keysDialog .wt-steps')).toContainText('Creating worktree');
+  await expect(page.locator('#keysDialog h3')).toContainText('is ready', { timeout: 30000 });
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  expect((await call(page, 'sites.list')).filter(s => s.worktree_of === 'wtapp').map(s => s.branch).sort()).toEqual(['Fix/Thing', 'feature-x']);
+  // Remove dialog: warns about uncommitted files, force needs the tick
+  const wt = (await call(page, 'worktree.status', { folder: 'wtapp' })).find(w => w.branch === 'feature-x');
+  fs.writeFileSync(path.join(wt.path, 'scratch.txt'), 'x');
+  await page.evaluate(() => { location.hash = ''; });
+  await page.goto('/#projects/' + wt.id);
+  await page.reload();
+  await openPlace(page, 'git');
+  await page.locator('#detail [data-wtremove]').click();
+  await expect(page.locator('#keysDialog')).toContainText('scratch.txt');
+  await expect(page.locator('#keysDialog [data-dlg="remove"]')).toHaveCount(0);
+  await expect(page.locator('#wtGo')).toBeDisabled();
+  await page.locator('#wtForce').check();
+  await page.locator('#wtGo').click();
+  await expect.poll(async () => (await call(page, 'sites.list')).some(s => s.folder === wt.id)).toBe(false);
+  // clean up
+  for (const w of await call(page, 'worktree.status', { folder: 'wtapp' })) await call(page, 'worktree.remove', { folder: 'wtapp@' + path.basename(w.path), force: true, delete_branch: true });
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(path.join(process.env.LS_HOME, 'sites', '.worktrees'), { recursive: true, force: true });
+});
+
+/* --- git, first-class --- */
+// A project folder with a bare origin and one pushed commit. `theirs` pushes as a colleague would.
+function gitRepo(name) {
+  const { execFileSync } = require('child_process');
+  const home = process.env.LS_HOME, dir = path.join(home, 'sites', name), remote = path.join(home, name + '-origin.git'), other = path.join(home, name + '-other');
+  const id = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { env: { ...process.env, ...id } }).toString();
+  for (const p of [dir, remote, other]) fs.rmSync(p, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.php'), '<?php echo "git";');
+  git(home, 'init', '-q', '--bare', '-b', 'main', remote);
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'remote', 'add', 'origin', remote);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'first'); git(dir, 'push', '-q', '-u', 'origin', 'main');
+  return {
+    dir, remote, git: (...a) => git(dir, ...a),
+    theirs: (file) => { if (fs.existsSync(other)) git(other, 'pull', '-q'); else git(home, 'clone', '-q', remote, other); fs.writeFileSync(path.join(other, file), 'theirs'); git(other, 'add', '-A'); git(other, 'commit', '-qm', 'from a colleague'); git(other, 'push', '-q'); },
+    clean: () => { for (const p of [dir, remote, other]) fs.rmSync(p, { recursive: true, force: true }); },
+  };
+}
+const smart = (page) => page.locator('#detail .gsmart');
+
+test('git line and one smart button: Commit, then Push, then nothing, then Pull', async ({ page }) => {
+  const r = gitRepo('gitsmart' );
+  await page.goto('/#projects'); await page.reload();
+  await page.goto('/#projects/gitsmart');
+  await expect(page.locator('#detail .gline .gl-b')).toContainText('main');
+  await expect(smart(page)).toHaveCount(0); // clean and in sync: nothing to do
+  fs.writeFileSync(path.join(r.dir, 'new.txt'), 'x');
+  await page.reload();
+  await expect(smart(page)).toHaveText('Commit…');
+  await expect(page.locator('#detail .gline .gl-c.dirty')).toContainText('1');
+  await smart(page).click(); // goes to the Git page with the message box ready
+  await expect(page.locator('#gitMsg')).toBeFocused();
+  await page.locator('#gitMsg').fill('add new.txt');
+  await page.locator('[data-gcommit="commit"]').click();
+  await expect(page.locator('#detail .ghead')).toContainText('Clean');
+  await page.locator('#detail .pback').click();
+  await expect(smart(page)).toHaveText('Push');
+  await expect(page.locator('#detail .gline .gl-c').first()).toContainText('1');
+  await smart(page).click();
+  await expect(smart(page)).toHaveCount(0);
+  expect(r.git('log', '--oneline', '-1')).toContain('add new.txt');
+  expect(execGit(r.remote, 'log', '--oneline', '-1')).toContain('add new.txt');
+  r.theirs('c.txt');
+  await call(page, 'git.fetch', { folder: 'gitsmart' });
+  await page.reload();
+  await expect(smart(page)).toHaveText('Pull');
+  await smart(page).click();
+  await expect(smart(page)).toHaveCount(0);
+  expect(fs.existsSync(path.join(r.dir, 'c.txt'))).toBe(true);
+  r.clean();
+});
+const execGit = (cwd, ...a) => require('child_process').execFileSync('git', ['-C', cwd, ...a]).toString();
+
+test('git page: pick files, commit & push, view a diff, discard with a confirm', async ({ page }) => {
+  const r = gitRepo('gitcommit');
+  fs.writeFileSync(path.join(r.dir, 'a.txt'), 'a'); fs.writeFileSync(path.join(r.dir, 'b.txt'), 'b');
+  fs.writeFileSync(path.join(r.dir, 'index.php'), '<?php echo "changed";');
+  await page.goto('/#projects'); await page.reload();
+  await page.goto('/#projects/gitcommit');
+  await openPlace(page, 'git');
+  await expect(page.locator('#detail .gfile')).toHaveCount(3);
+  await expect(page.locator('#detail .gfile', { hasText: 'index.php' }).locator('.gs')).toHaveText('M');
+  await expect(page.locator('#detail .gfile', { hasText: 'a.txt' }).locator('.gs')).toHaveText('??');
+  // a diff opens as its own page; back returns to the same file row
+  await page.locator('#detail .gfile', { hasText: 'index.php' }).locator('[data-push="diff"]').click();
+  await expect(page.locator('#detail .diff')).toContainText('+<?php echo "changed";');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#detail [data-gcommit="commit"]')).toBeVisible();
+  // discard asks first
+  await page.locator('#detail .gfile', { hasText: 'b.txt' }).locator('[data-gdiscard]').click();
+  await expect(page.locator('#keysDialog')).toContainText('can’t be undone');
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  expect(fs.existsSync(path.join(r.dir, 'b.txt'))).toBe(true);
+  await page.locator('#detail .gfile', { hasText: 'b.txt' }).locator('[data-gdiscard]').click();
+  await page.locator('#keysDialog [data-dlg="ok"]').click();
+  await expect(page.locator('#detail .gfile')).toHaveCount(2);
+  expect(fs.existsSync(path.join(r.dir, 'b.txt'))).toBe(false);
+  // commit only a.txt and index.php? uncheck index.php, then Commit & Push
+  await page.locator('#detail .gfile', { hasText: 'index.php' }).locator('input[type="checkbox"]').uncheck();
+  await page.locator('#gitMsg').fill('only a');
+  await page.locator('[data-gcommit="push"]').click();
+  await expect(page.locator('#detail .gfile')).toHaveCount(1);
+  await expect.poll(() => execGit(r.remote, 'log', '--oneline', '-1')).toContain('only a'); // pushed right after the commit
+  expect(execGit(r.remote, 'show', '--stat', '--format=', 'HEAD')).toContain('a.txt');
+  expect(execGit(r.remote, 'show', '--stat', '--format=', 'HEAD')).not.toContain('index.php');
+  r.clean();
+});
+
+test('git: pulling with changes asks to stash first; a refused push offers to pull', async ({ page }) => {
+  const r = gitRepo('gitsafe');
+  r.theirs('c.txt');
+  fs.writeFileSync(path.join(r.dir, 'mine.txt'), 'mine');
+  await call(page, 'git.fetch', { folder: 'gitsafe' }).catch(() => {});
+  await page.goto('/#projects'); await page.reload();
+  await call(page, 'git.fetch', { folder: 'gitsafe' });
+  await page.goto('/#projects/gitsafe'); await page.reload();
+  await expect(smart(page)).toHaveText('Pull');
+  await smart(page).click();
+  const dlg = page.locator('#keysDialog');
+  await expect(dlg).toContainText('Stash, pull, then restore?');
+  await dlg.locator('[data-dlg="cancel"]').click();
+  expect(fs.existsSync(path.join(r.dir, 'c.txt'))).toBe(false); // nothing happened
+  await smart(page).click();
+  await dlg.locator('[data-dlg="ok"]').click();
+  await expect.poll(() => fs.existsSync(path.join(r.dir, 'c.txt'))).toBe(true);
+  // stash, pull, then restore: c.txt appears before the restore, so wait for my change to come back
+  await expect.poll(() => fs.existsSync(path.join(r.dir, 'mine.txt')) && fs.readFileSync(path.join(r.dir, 'mine.txt'), 'utf8')).toBe('mine');
+  // diverge: a local commit while they push again, without fetching
+  r.git('add', '-A'); r.git('commit', '-qm', 'mine');
+  fs.rmSync(path.join(r.dir, '..', 'gitsafe-other'), { recursive: true, force: true });
+  r.theirs('d.txt');
+  await page.reload();
+  await expect(smart(page)).toHaveText('Push');
+  await smart(page).click();
+  await expect(dlg).toContainText('The remote has newer commits. Pull first?');
+  await dlg.locator('[data-dlg="cancel"]').click();
+  r.clean();
+});
+
+test('git menu: from the branch name or Shift+G; switching branch with changes offers a choice', async ({ page }) => {
+  const r = gitRepo('gitmenu');
+  r.git('branch', 'feature/login');
+  fs.writeFileSync(path.join(r.dir, 'wip.txt'), 'wip');
+  await page.goto('/#projects'); await page.reload();
+  await page.goto('/#projects/gitmenu');
+  await expect(page.locator('#detail .gline .gl-b')).toContainText('main');
+  await page.locator('#detail .gline .gl-b').click();
+  const menu = page.locator('#menu.open');
+  for (const t of ['Pull', 'Push', 'Fetch', 'Switch branch…', 'New branch…', 'New worktree…', 'Stash changes', 'Copy branch name']) await expect(menu).toContainText(t);
+  await page.keyboard.press('Escape');
+  await page.locator('#detail .place[data-push="logs"]').focus();
+  await page.keyboard.press('Shift+G');
+  await expect(menu).toBeVisible();
+  await menu.locator('[data-gm="switch"]').click();
+  const dlg = page.locator('#keysDialog');
+  await dlg.locator('#gbq').fill('login');
+  await expect(dlg.locator('[data-gpick="feature/login"]')).toBeVisible();
+  await dlg.locator('[data-gpick="feature/login"]').click();
+  await expect(dlg).toContainText('You have uncommitted changes');
+  await dlg.locator('[data-dlg="stash"]').click(); // Stash and switch
+  await expect(page.locator('#detail .gline .gl-b')).toContainText('feature/login');
+  expect(r.git('stash', 'list')).toContain('before switching');
+  r.clean();
+});
+
+test('Back to where you came from: a pill returns to the exact origin, and goes away on your own move', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.goto('/#overview');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.locator('#pInput').fill('logs for hello');
+  await page.locator('#pList .item', { hasText: 'Show logs for hello' }).click();
+  await expect(page.locator('#ph .title')).toContainText('Logs');
+  await expect(page.locator('#backpill .bp')).toContainText('Back to Overview');
+  await page.locator('#backpill .bp').click();
+  await expect(page.locator('#ph .title')).toContainText('Overview');
+  await expect(page.locator('#backpill .bp')).toHaveCount(0);
+  // from the project's Logs page to the global Logs, and back to the same page
+  await page.goto('/#projects/hello');
+  await openPlace(page, 'logs');
+  await page.locator('#detail [data-projlog]').click();
+  await expect(page.locator('#ph .title')).toContainText('Logs');
+  const pill = page.locator('#backpill .bp');
+  await expect(pill).toContainText('Back to hello · Logs');
+  await pill.click();
+  await expect(page.locator('#detail .dh h2')).toContainText('hello · Logs');
+  await expect(page.locator('#backpill .bp')).toHaveCount(0);
+  // your own navigation (the sidebar) leaves no pill
+  await page.locator('#side a[data-view="doctor"]').click();
+  await expect(page.locator('#backpill .bp')).toHaveCount(0);
+});
+
+test('Restart PHP from a project restarts only that PHP version', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  const asked = [];
+  await page.route('**/__call/services.restart', r => { asked.push(JSON.parse(r.request().postData())); return r.fulfill({ json: { log: ['Restarted PHP'] } }); });
+  await page.route('**/__call/restart', r => { asked.push('everything'); return r.fulfill({ json: { log: [] } }); });
+  await page.goto('/#projects/hello');
+  await expect(page.locator('#detail .ihead .rstate')).toHaveText('Running'); // the palette lists what the page knows when it opens
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.locator('#pInput').fill('Restart PHP for hello');
+  await page.locator('#pList .item', { hasText: 'Restart PHP' }).first().click();
+  const php = (await siteState(page, 'hello')).php;
+  await expect.poll(() => asked).toEqual([{ service: 'php-' + php }]);
+});
+
+test('settings: fetching git remotes is on by default and can be turned off', async ({ page }) => {
+  expect((await call(page, 'settings.get')).git_auto_fetch).toBe(true);
+  await page.goto('/#settings');
+  const box = page.locator('[data-setting="git_auto_fetch"]');
+  await expect(box).toBeChecked();
+  await page.locator('label.switch', { has: box }).click();
+  await page.locator('.save-bar [data-cmd="setsave"], .save-bar .btn.primary').first().click();
+  await expect.poll(async () => (await call(page, 'settings.get')).git_auto_fetch).toBe(false);
+  await call(page, 'settings.update', { git_auto_fetch: true });
+});
+
+test('a worktree overrides one setting at a time and can follow the project again', async ({ page }) => {
+  const dir = path.join(process.env.LS_HOME, 'sites', 'wtfield');
+  const { execFileSync } = require('child_process');
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } });
+  fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(path.join(process.env.LS_HOME, 'sites', '.worktrees', 'wtfield'), { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.php'), '<?php echo "wt";');
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first');
+  await page.goto('/#projects'); await page.reload();
+  const made = await call(page, 'worktree.add', { folder: 'wtfield', branch: 'topic', base: 'main', install: false });
+  await page.reload();
+  await page.goto('/#projects/' + made.folder); await page.reload();
+  await openPlace(page, 'settings');
+  const row = page.locator('#detail .srow', { hasText: 'Version' });
+  await expect(row).toContainText('from wtfield');
+  await row.locator('[data-wtact="override"]').click();
+  await expect(row).toContainText('Overridden');
+  await expect.poll(async () => (await siteState(page, made.folder)).overrides).toEqual(['php']);
+  await expect(page.locator('#detail .srow', { hasText: 'Address' })).toContainText('from wtfield'); // the others still follow
+  await row.locator('[data-wtact="reset"]').click();
+  await expect.poll(async () => (await siteState(page, made.folder)).overridden).toBeFalsy();
+  await page.goto('/#overview'); // stop the page asking git about it while it is removed
+  await expect.poll(async () => { try { await call(page, 'worktree.remove', { folder: made.folder, force: true, delete_branch: true }); return true; } catch (_) { return false; } }).toBe(true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('project pane: places are flat rows edge to edge; icons and chevrons line up with the header', async ({ page }) => {
+  await call(page, 'sites.update', { folder: 'hello', enabled: true });
+  await page.goto('/#projects/hello');
+  await expect(placeBtn(page, 'settings')).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))); // measure after the pane slides in
+  const box = (sel) => page.locator(sel).first().boundingBox();
+  const badge = await box('#detail .dh .tbadge');
+  const icon = await box('#detail .place[data-push="settings"] .place-i svg');
+  const chev = await box('#detail .place[data-push="settings"] .place-c svg');
+  const close = await box('#detail .dh .icon-btn:last-child svg');
+  const pane = await page.locator('#detail').evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x + el.clientLeft, right: r.x + el.clientLeft + el.clientWidth }; });
+  const near = (a, b, what) => expect(Math.abs(a - b), `${what}: ${a} vs ${b}`).toBeLessThanOrEqual(2);
+  near(icon.x, badge.x, 'a place icon starts where the title badge starts');
+  near(chev.x + chev.width, close.x + close.width, 'a chevron ends where the close button icon ends');
+  // flat rows, not cards: each spans the whole pane
+  const rows = page.locator('#detail .igroup.places > .prow');
+  expect(await rows.count()).toBeGreaterThan(3);
+  for (let i = 0; i < await rows.count(); i++) {
+    const r = await rows.nth(i).boundingBox();
+    near(r.x, pane.x, `row ${i} starts at the pane's left edge`);
+    near(r.x + r.width, pane.right, `row ${i} ends at the pane's right edge`);
+    expect(r.height, `row ${i} is 42px`).toBeCloseTo(43, -1);
+  }
+  // hover paints the row across the full width
+  const place = page.locator('#detail .place[data-push="settings"]');
+  await place.hover();
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
+  const paint = await place.evaluate(el => { const r = el.getBoundingClientRect(); return { bg: getComputedStyle(el).backgroundColor, x: r.x, right: r.right }; });
+  expect(paint.bg).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  near(paint.x, pane.x, 'the hover starts at the pane edge');
+  near(paint.right, pane.right, 'the hover ends at the pane edge');
 });

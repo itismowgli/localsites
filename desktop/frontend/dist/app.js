@@ -144,7 +144,8 @@ const S = {
   theme: store.get('theme', 'system'), version: null, seenVersion: store.get('seenVersion', ''),
   settings: null, setSec: 'general', setDraft: {}, setErrors: {}, setSaving: false,
   agent: { text: '', sel: 0, result: null, busy: false },
-  dpane: store.get('dpane', 'details'), git: {},
+  git: {},
+  wtOpen: new Set(store.get('wtOpen', [])), wtc: {}, wtEdit: new Set(),
   data: { conns: null, conn: store.get('dataConn', ''), info: null, err: '', needPw: false, schemas: [], schema: '', tables: [], tfilter: '',
     table: '', tab: 'rows', page: 0, size: 100, order: '', desc: false, filter: { column: '', op: 'contains', value: '', idx: -1 }, filters: [],
     result: null, structure: null, sql: '', qres: null, qerr: '', allowWrite: false, busy: false,
@@ -158,12 +159,22 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const site = (f) => S.sites.find(s => s.folder === f);
 const uniq = (a) => [...new Set(a)];
+// Worktrees live inside their project: the project is the one without worktree_of
+const mainOf = (s) => (s?.worktree_of && site(s.worktree_of)) || s;
+// MAMP or MAMP PRO is installed (the same detection the Import page uses)
+const mampFound = () => (S.status?.import_sources || []).some(x => x.found && /^mamp/.test(x.id));
+const wtsOf = (folder) => S.sites.filter(w => w.worktree_of === folder);
+const topSites = () => S.sites.filter(s => !s.worktree_of);
+const wtLabel = (w) => w.branch || w.name;
+const wtSlug = (n) => (String(n).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63).replace(/-+$/, '')) || 'site';
+const byAgent = (w) => !!w.created_by && !['app', 'cli'].includes(w.created_by);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function saveUI() {
   store.set('tabs', S.tabs.map(t => ({ view: t.view, sel: t.sel })));
   store.set('tab', S.tab); store.set('closed', S.closed); store.set('expanded', [...S.expanded]);
   store.set('favs', [...S.favs]); store.set('sideHidden', S.sideHidden); store.set('theme', S.theme); store.set('ptab', S.ptab); store.set('groupBy', S.groupBy);
-  store.set('seenVersion', S.seenVersion); store.set('pf', S.pf); store.set('props', [...S.props]); store.set('order', S.order); store.set('dpane', S.dpane);
+  store.set('seenVersion', S.seenVersion); store.set('pf', S.pf); store.set('props', [...S.props]); store.set('order', S.order);
+  store.set('wtOpen', [...S.wtOpen]);
 }
 // Open a web page: the desktop app hands it to the default browser
 function openWeb(url) {
@@ -177,17 +188,35 @@ function openWeb(url) {
 // timers; each one closes with its x or a swipe to the right.
 const TOAST_MAX = 6;
 // action: an optional button, { label, attrs } (attrs are data-* the click router knows, e.g. data-menu="whatsnew")
-function toast(text, kind = 'ok', action = null) {
+// opts.sticky: stays until dismissed (errors of long operations)
+function toast(text, kind = 'ok', action = null, opts = {}) {
   const t = document.createElement('div');
   t.className = 'toast';
   t.setAttribute('role', kind === 'err' ? 'alert' : 'status');
   const act = action ? `<button class="btn sm toast-act" ${action.attrs}>${esc(action.label)}</button>` : '';
   t.innerHTML = `<span class="dot ${kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : 'on'}"></span><pre>${esc(text)}</pre>${act}<button class="toast-x" title="Dismiss">${icon.x}</button>`;
-  t._left = kind === 'err' ? 9000 : action ? 9000 : 4200;
+  t._left = opts.sticky ? 0 : kind === 'err' ? 9000 : action ? 9000 : 4200;
   $('#toasts').append(t);
   const all = [...$('#toasts').querySelectorAll('.toast:not(.out)')];
-  for (const old of all.slice(0, Math.max(0, all.length - TOAST_MAX))) dropToast(old);
+  for (const old of all.filter(x => !x.classList.contains('op')).slice(0, Math.max(0, all.length - TOAST_MAX))) dropToast(old);
   armToast(t); layoutToasts();
+  return t;
+}
+// Long operations (imports, exports, backups, installs, new worktrees): one toast with a spinner and the
+// time so far stays until the work is done, then the result replaces it. Errors stay until dismissed.
+// run() returns { text, kind?, action? } for the result toast, or nothing to just close the progress one.
+async function longOp(label, run) {
+  const t = document.createElement('div');
+  t.className = 'toast op'; t.setAttribute('role', 'status');
+  t.innerHTML = `${SPIN}<pre>${esc(label)}</pre><span class="note op-time" data-elapsed="${Date.now()}">0:00</span>`;
+  $('#toasts').append(t); layoutToasts();
+  let res;
+  try { res = await run(); } catch (e) {
+    if (!unloading) { reportError(label, e); res = { text: `${label}: ${e.message || e}`, kind: 'err' }; }
+  }
+  dropToast(t);
+  if (res?.text) toast(res.text, res.kind || 'ok', res.action || null, { sticky: res.kind === 'err' });
+  return res;
 }
 function armToast(t) {
   if (!t._left || t.id === 'updAsk') return; // the update question waits for an answer
@@ -291,7 +320,7 @@ function shortcutGroups() {
     ['General', [['Command launcher', [MOD + 'K']], ['Keyboard shortcuts', [MOD + '/', '?']], ['Close a panel, menu or dialog', ['Esc']]]],
     ['Go to', Object.values(VIEWS).map(v => [v.title, ['G', v.key.toUpperCase()]])],
     ['Window', [['New tab', [MOD + 'T']], ['Close tab', [MOD + 'W']], ['Switch to tab 1 to 9', [MOD + '1…9']], ['Back', [MOD + '[']], ['Forward', [MOD + ']']], ['Show or hide the sidebar', [MOD + '\\']]]],
-    ['Projects', [['Search projects', ['/']], ['Filter by type, folder, branch…', ['F']], ['Next / previous project', ['J', 'K']], ['Switch the selected project on or off', ['E']], ['Open it in the browser', ['O']]]],
+    ['Projects', [['Search projects', ['/']], ['Filter by type, folder, branch…', ['F']], ['Next / previous project', ['J', 'K']], ['Switch the selected project on or off', ['E']], ['Open it in the browser', ['O']], ['Open it in a terminal', ['T']], ['Switch branch or worktree', ['B']], ['Git menu for the selected project', ['⇧G']], ['Move between a project’s places', ['↑', '↓']], ['Open a place', ['↵']], ['Back out of a place', ['Esc', MOD + '[']]]],
     ['Data', [['Run the SQL', [MOD + '↵']], ['Accept a suggestion', ['Tab']]]],
   ];
 }
@@ -361,25 +390,63 @@ async function refresh() {
   await act(() => Promise.all([loadStatus(), loadSites(), loadActivity(), loadSetup(), loadNotices()]));
   render();
 }
+// Projects being switched on or off: their address isn't ready until the call returns, even if a background
+// refresh already shows the new state, so they show as starting and can't be opened yet.
+const switching = new Set();
 async function updateSite(folder, patch) {
-  const res = await act(() => bridge.call('sites.update', { folder, ...patch }));
+  if (patch.enabled === false) {
+    const running = wtsOf(folder).filter(w => w.enabled);
+    if (running.length) {
+      const name = site(folder)?.name || folder;
+      const pick = await dialog(`<h3>Also switch off its ${plural(running.length, 'worktree')}?</h3><p class="note">${esc(running.map(wtLabel).join(', '))} ${running.length === 1 ? 'is' : 'are'} still running.</p>
+        <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn" data-dlg="only">Only ${esc(name)}</button><button class="btn primary" data-dlg="all">All</button></div>`);
+      if (!pick) { render(); return null; }
+      if (pick === 'all') for (const w of running) await updateSite(w.folder, { enabled: false });
+    }
+  }
+  const sw = 'enabled' in patch;
+  if (sw) { switching.add(folder); render(); }
+  const res = await act(() => bridge.call('sites.update', { folder, ...patch })).finally(() => sw && switching.delete(folder));
   if (res) { S.sites = res.sites; logToast(res); await act(() => Promise.all([loadStatus(), loadActivity()])); }
   render();
+  if (res && patch.enabled === true && cur().sel === folder) autoCheck(folder, true);
   return res;
 }
 
 /* ------------------------------------------------------------- navigation */
 function navigate(view, sel = null, opts = {}) {
   const t0 = cur(), changed = opts.newTab || t0.view !== view;
+  // a jump from one place in the app to another leaves a way back; picking a view yourself does not
+  const snap = !opts.own && !opts.newTab && !opts.restore && t0.view !== view ? originSnapshot() : null;
   if (opts.newTab) { S.tabs.push({ view, sel, back: [], fwd: [] }); S.tab = S.tabs.length - 1; }
   else {
     const t = cur();
     if (t.view !== view || t.sel !== sel) { t.back.push({ view: t.view, sel: t.sel }); t.fwd = []; }
     t.view = view; t.sel = sel;
   }
+  cur().origin = snap ? { ...snap, dest: { view, sel } } : null;
   if (S.sidePeek) { S.sidePeek = false; }
   onEnter(view); saveUI(); render();
   if (changed) animateView();
+}
+function originSnapshot() {
+  const t = cur(), pane = t.view === 'projects' && t.sel, fr = pgTop(), s = t.sel && site(t.sel);
+  const place = pane && fr ? (fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : PLACES[fr.page]?.[0]) : '';
+  return { view: t.view, sel: t.sel, own: PG.own, stack: PG.stack.map(f => ({ ...f })), scroll: (pane ? $('#detail .db') : $('#view'))?.scrollTop || 0,
+    label: s ? `${s.name}${place ? ' · ' + place : ''}` : VIEWS[t.view].title };
+}
+function restoreOrigin() {
+  const o = cur().origin; if (!o) return;
+  navigate(o.view, o.sel, { own: true, restore: true });
+  if (o.view === 'projects' && o.sel) { PG.own = o.own; PG.stack = o.stack; PG.dir = 0; renderDetail(); }
+  const el = () => o.view === 'projects' && o.sel ? $('#detail .db') : $('#view');
+  requestAnimationFrame(() => requestAnimationFrame(() => { const e = el(); if (e) e.scrollTop = o.scroll; }));
+}
+function renderBackPill() {
+  const t = cur(), o = t.origin, el = $('#backpill');
+  if (o && (t.view !== o.dest.view || t.sel !== o.dest.sel)) t.origin = null;
+  const html = t.origin ? `<button class="bp" data-backorigin title="Go back to where you were">${icon.back}<span>Back to ${esc(t.origin.label)}</span></button>` : '';
+  el.hidden = !html; setHTML(el, html);
 }
 // A short fade when the view changes (never on background refreshes)
 function animateView() {
@@ -404,7 +471,7 @@ function goHistory(dir) {
   if (!from.length) return;
   to.push({ view: t.view, sel: t.sel });
   const view = t.view;
-  Object.assign(t, from.pop());
+  Object.assign(t, from.pop()); t.origin = null;
   onEnter(t.view); saveUI(); render();
   if (view !== t.view) animateView();
 }
@@ -442,9 +509,16 @@ function setHTML(el, html) {
 }
 function invalidateRenders() { for (const id of ['side', 'ph', 'statusbar', 'tabs', 'view', 'detail']) { const el = document.getElementById(id); if (el) el._html = null; } }
 for (const type of ['click', 'input', 'change', 'keydown']) document.addEventListener(type, invalidateRenders, true);
-function render() { renderTop(); renderSide(); renderHead(); renderView(); renderDetail(); renderStatus(); labelIconButtons(); }
+function render() { renderTop(); renderSide(); renderHead(); renderBackPill(); renderView(); renderDetail(); renderStatus(); labelIconButtons(); }
+// Every button needs a name a screen reader can say: its text, an aria-label, or its title (shortcut hint
+// dropped). An icon-only button with none of these is a bug: it is reported and gets a generic name.
 function labelIconButtons() {
-  document.querySelectorAll('button[title]:not([aria-label])').forEach(b => b.setAttribute('aria-label', b.title.replace(/\s*\(.*\)$/, '')));
+  document.querySelectorAll('button:not([aria-label]), [role="button"]:not([aria-label])').forEach(b => {
+    if (b.title) return b.setAttribute('aria-label', b.title.replace(/\s*\(.*\)$/, ''));
+    if (b.textContent.trim() || b.getAttribute('aria-labelledby')) return;
+    b.setAttribute('aria-label', 'Button');
+    (window.__unlabeled ||= []).push(b.outerHTML.slice(0, 120));
+  });
 }
 
 function tabLabel(t) { return t.sel ? t.sel : VIEWS[t.view].title; }
@@ -461,7 +535,7 @@ function renderTop() {
 function renderSide() {
   const body = $('#body');
   body.classList.toggle('collapsed', S.sideHidden); body.classList.toggle('peek', S.sidePeek);
-  const on = S.sites.filter(s => s.enabled), t = cur(), roots = S.status?.roots || [];
+  const on = topSites().filter(s => s.enabled), t = cur(), roots = S.status?.roots || [];
   const pfKey = JSON.stringify(S.pf), plain = !Object.keys(S.pf).length;
   const link = (view, count = '') => `<a data-view="${view}" class="${t.view === view && !t.sel && (view !== 'projects' || plain) ? 'on' : ''}">${icon[VIEWS[view].icon]}<span class="lbl">${VIEWS[view].title}</span><span class="count">${count}</span></a>`;
   const sect = (id, title, body) => `<div class="sect ${S.closed[id] ? 'closed' : ''}" data-sect="${id}">${title}${icon.tri}</div><div class="sect-body ${S.closed[id] ? 'closed' : ''}"><div class="sb-in nav">${body}</div></div>`;
@@ -473,7 +547,7 @@ function renderSide() {
   };
   const scoped = (k, v) => t.view === 'projects' && !t.sel && pfKey === JSON.stringify({ [k]: [v] });
   const rootKids = roots.map(r => {
-    const list = S.sites.filter(s => s.root === r.label);
+    const list = topSites().filter(s => s.root === r.label);
     const groups = uniq(list.map(s => s.group).filter(Boolean)).sort((a, b) => a.localeCompare(b));
     const a = `<a data-scope="root" data-val="${esc(r.label)}" class="${scoped('root', r.label) ? 'on' : ''}" title="${esc(r.path)}">${icon.folder}<span class="lbl">${esc(r.label)}</span><span class="count">${list.length}</span></a>`;
     const kids = groups.map(g => { const v = r.label + '/' + g;
@@ -485,26 +559,30 @@ function renderSide() {
     : S.dbErr ? '<a class="leaf note" style="cursor:default">MySQL is not running</a>'
     : S.dbs.map(d => `<a data-dbopen="${esc(d.name)}" class="leaf ${t.view === 'data' && S.data.conn === 'localsites' && S.data.schema === d.name ? 'on' : ''}" title="Open ${esc(d.name)} in the data browser">${icon.table}<span class="lbl">${esc(d.name)}</span><span class="count">${d.tables}</span></a>`).join('') || '<a class="leaf note" style="cursor:default">No databases yet</a>')
     + (mamp ? `<a data-dataconn="mamp-pro" class="leaf" title="Browse MAMP PRO databases (read-only)">${icon.db}<span class="lbl">MAMP PRO MySQL</span></a>` : '');
-  const favs = S.sites.filter(s => S.favs.has(s.folder));
+  const favs = topSites().filter(s => S.favs.has(s.folder));
   const fails = S.doctor ? S.doctor.filter(c => c.status === 'fail').length : 0;
   const projLink = (s) => {
-    const open = S.expanded.has(s.folder) && s.enabled;
-    const a = `<a data-proj="${esc(s.folder)}" class="${t.view === 'projects' && t.sel === s.folder ? 'on' : ''}"><span class="dot ${s.enabled ? 'on' : 'off'}"></span><span class="lbl">${esc(s.name)}</span></a>`;
-    if (!s.enabled) return a;
-    const kids = `<a data-proj="${esc(s.folder)}" class="leaf"><span class="lbl">Details</span></a><a data-projgit="${esc(s.folder)}" class="leaf"><span class="lbl">Git</span></a><a data-projlog="${esc(s.folder)}" class="leaf"><span class="lbl">Logs</span></a><a data-projcheck="${esc(s.folder)}" class="leaf"><span class="lbl">Health check</span></a><a data-openurl="${esc(s.folder)}" class="leaf"><span class="lbl">Open site</span>${icon.external}</a>`;
+    const wts = wtsOf(s.folder), anyOn = s.enabled || wts.some(w => w.enabled);
+    const open = S.expanded.has(s.folder) && anyOn;
+    const tgt = t.sel && site(t.sel)?.worktree_of === s.folder ? t.sel : s.folder, f = esc(tgt);
+    const a = `<a data-proj="${esc(s.folder)}" class="${t.view === 'projects' && (t.sel === s.folder || tgt !== s.folder) ? 'on' : ''}"><span class="dot ${s.enabled ? 'on' : 'off'}"></span><span class="lbl">${esc(s.name)}</span></a>`;
+    if (!anyOn) return a;
+    const wk = wts.map(w => `<a data-proj="${esc(w.folder)}" class="leaf ${t.view === 'projects' && t.sel === w.folder ? 'on' : ''}" title="Worktree ${esc(wtLabel(w))}"><span class="dot ${w.enabled ? 'on' : 'off'}"></span><span class="lbl">${esc(wtLabel(w))}</span></a>`).join('');
+    const kids = `${wk}<a data-proj="${f}" class="leaf"><span class="lbl">Details</span></a><a data-projgit="${f}" class="leaf"><span class="lbl">Git</span></a><a data-projlog="${f}" class="leaf"><span class="lbl">Logs</span></a><a data-projcheck="${f}" class="leaf"><span class="lbl">Health check</span></a><a data-openurl="${f}" class="leaf"><span class="lbl">Open in browser</span>${icon.external}</a>`;
     return `<div class="node ${open ? 'open' : ''}" data-node="${esc(s.folder)}">${a.replace(/<\/a>$/, `<button class="twist" data-twist="${esc(s.folder)}" title="Shortcuts">${icon.chevronR}</button></a>`)}<div class="kids"><div class="kids-in">${kids}</div></div></div>`;
   };
+  const runSites = topSites().filter(s => s.enabled || wtsOf(s.folder).some(w => w.enabled));
   setHTML($('#side'), `<div class="side-in">
     <div class="switcher"><button class="ws" id="wsBtn"><span class="logo">${LOGO}</span><span class="lbl">LocalSites</span>${icon.caret}</button><span class="spacer"></span>
       <button class="tb-btn" data-cmd="palette" title="Search (${MOD}K)">${icon.search}</button>
       <button class="tb-btn compose" data-cmd="newproject" title="New project">${icon.compose}</button></div>
     <div class="side-scroll">
       <nav class="nav">${link('overview')}${link('agent')}</nav>
-      ${sect('workspace', 'Workspace', node('nav:projects', link('projects', on.length + '/' + S.sites.length), rootKids) + node('nav:databases', link('databases', S.dbs ? S.dbs.length : ''), dbKids) + link('data') + link('import'))}
+      ${sect('workspace', 'Workspace', node('nav:projects', link('projects', on.length + '/' + topSites().length), rootKids) + node('nav:databases', link('databases', S.dbs ? S.dbs.length : ''), dbKids) + link('data') + link('import'))}
       ${sect('system', 'System', node('nav:services', link('services'), (S.status?.addons || []).filter(a => a.enabled).map(a =>
         `<a data-view="services" class="leaf"><span class="dot ${a.running ? 'on' : 'off'}"></span><span class="lbl">${esc(a.name)}</span></a>`).join('')) + link('logs') + link('doctor', fails || '') + link('settings'))}
       ${sect('favorites', 'Favorites', favs.length ? favs.map(projLink).join('') : '<a class="note" style="cursor:default">Star a project to pin it here</a>')}
-      ${sect('running', 'Running', on.length ? on.map(projLink).join('') : '<a class="note" style="cursor:default">No projects running</a>')}
+      ${sect('running', 'Running', runSites.length ? runSites.map(projLink).join('') : '<a class="note" style="cursor:default">No projects running</a>')}
     </div>
     <div class="side-foot"><button class="help" data-cmd="helpmenu" title="${updPending() ? 'Help (an update is available)' : "Help and what's new"}">?${(S.version && S.version.version !== S.seenVersion) || updPending() ? '<span class="unread"></span>' : ''}</button></div></div>`);
 }
@@ -525,7 +603,7 @@ function renderHead() {
   const t = cur(), v = VIEWS[t.view];
   let sub = '', right = '';
   if (t.view === 'projects') {
-    sub = `${S.sites.filter(s => s.enabled).length} running · ${S.sites.length} total`;
+    sub = `${topSites().filter(s => s.enabled).length} running · ${topSites().length} total`;
     right = `<label class="search"><input class="input filter" id="filter" placeholder="Search" value="${esc(S.filter)}" spellcheck="false" aria-label="Search projects">${S.filter ? '' : '<kbd>/</kbd>'}</label>
       <button class="btn" data-cmd="newproject" title="New project">${icon.plus}<span class="lbl">New project</span></button>`;
   } else if (t.view === 'databases') {
@@ -557,7 +635,7 @@ function renderStatus() {
     : '<span class="item"><span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Connecting…</span>';
   const agentCalls = S.activity.filter(a => a.client === 'mcp').length;
   const shares = st?.shares || [];
-  const sharing = shares.length ? `<button class="item sharing" data-proj="${esc(shares[0].folder)}" title="${esc(shares.map(x => `${x.folder}: ${x.url}`).join('\n'))}"><span class="dot on"></span>Sharing ${shares.length > 1 ? shares.length + ' sites' : esc(shares[0].folder)}</button>` : '';
+  const sharing = shares.length ? `<button class="item sharing" data-proj="${esc(shares[0].folder)}" title="${esc(shares.map(x => `${x.folder}: ${x.url}`).join('\n'))}"><span class="dot on"></span>Sharing ${shares.length > 1 ? shares.length + ' projects' : esc(shares[0].folder)}</button>` : '';
   setHTML($('#statusbar'), `${left}${sharing}<span class="spacer"></span>
     ${(S.grants || []).length ? `<button class="item pass-item" data-cmd="passmenu" title="Agent actions allowed without asking">${icon.ticket}${S.grants.length === 1 ? '1 pass' : S.grants.length + ' passes'} · <span data-remain="${esc(S.grants[0].until)}">${fmtLeft(new Date(S.grants[0].until) - Date.now())}</span></button>` : ''}
     <button class="item" data-view="agent">${icon.agent}Agent${agentCalls ? ` · ${agentCalls}` : ''}</button>
@@ -596,6 +674,7 @@ function describe(a) {
     case 'sites.create': return `Created project ${name}`;
     case 'sites.install': return `Installed dependencies for ${name}`;
     case 'sites.connect_db': return `Connected ${name} to ${p.name}`;
+    case 'sites.fix_app_url': return `Fixed APP_URL for ${name}`;
     case 'sites.restore_env': return `Restored .env for ${name}`;
     case 'settings.update': return 'Changed settings';
     case 'db.create': return `Created database ${p.name}`;
@@ -613,7 +692,7 @@ function describe(a) {
     case 'db.export': case 'pg.export': case 'data.export': return 'Exported data';
     case 'db.restore': return 'Restored a backup';
     case 'data.save': return 'Saved table changes';
-    case 'share.start': return `Shared ${name || 'a site'}`;
+    case 'share.start': return `Shared ${name || 'a project'}`;
     case 'share.stop': return 'Stopped sharing';
     case 'addons.install': return 'Installed an add-on';
     case 'git.pull': return `Pulled ${name}`;
@@ -675,12 +754,12 @@ function setupCard() {
 function launchSteps() {
   const su = S.setup, b = (label, attrs) => `<button class="btn sm" ${attrs}>${esc(label)}</button>`;
   return [
-    ['Your sites', [
+    ['Your projects', [
       { title: 'Apache, MySQL and PHP installed', text: 'What serves your projects, from Homebrew.', done: !!(su && su.homebrew && !su.items.some(i => i.required)),
         action: su && !su.homebrew ? b('Install Homebrew', 'data-cmd="setuphomebrew"') : b('Fix', 'data-cmd="setuprun"') },
       { title: 'Your projects folder added', text: 'Every folder inside becomes a project.', done: S.sites.length > 0, action: b('Add a folder', 'data-cmd="addfolder"') },
       { title: 'A project switched on', text: 'It gets its own https://name.test address.', done: S.sites.some(s => s.enabled), action: b('Choose one', 'data-view="projects"') }]],
-    ['Extras', [
+    ['Optional', [
       { title: 'A database of your own', text: 'Each one gets its own login.', done: !!(S.dbs || []).length || S.sites.some(s => s.database), action: b('New database', 'data-cmd="newdb"') },
       { title: 'An AI agent connected', text: 'Claude, Cursor and others use LocalSites over MCP.', done: (S.agents || []).some(a => a.connected), action: b('Connect', 'data-cmd="agentsetup"') }]],
   ];
@@ -692,11 +771,13 @@ function ring(done, total) {
 function launchList() {
   // wait until every step can be judged (setup and agents load after the page), so a finished setup never flashes
   if (store.get('hide.launch', false) || !S.status || !S.setup || !Array.isArray(S.agents)) return '';
-  const groups = launchSteps(), all = groups.flatMap(([, l]) => l), done = all.filter(x => x.done).length;
-  if (done === all.length) return '';
+  // Only the required steps count. Once a project runs there is nothing left to set up, so the list goes
+  // away by itself; Help > Show the setup checklist brings it back.
+  const groups = launchSteps(), all = groups[0][1], done = all.filter(x => x.done).length;
+  if (done === all.length && !store.get('show.launch', false)) return '';
   return `<section class="launch" aria-label="Set up LocalSites"><div class="launch-h">${ring(done, all.length)}<div><h2>Set up LocalSites</h2><p class="note">${done} of ${all.length} done</p></div>
       <span class="spacer"></span><button class="icon-btn" data-launchhide="1" title="Hide this list">${icon.x}</button></div>
-    ${groups.map(([g, list]) => `<div class="launch-g"><div class="label2">${esc(g)}</div>${list.map(x => `<div class="launch-i ${x.done ? 'done' : ''}">
+    ${groups.map(([g, list]) => `<div class="launch-g"><div class="label2">${esc(g)}${g === 'Optional' ? ' <span class="note">not needed to get going</span>' : ''}</div>${list.map(x => `<div class="launch-i ${x.done ? 'done' : ''}">
       <span class="li-c">${x.done ? icon.check : ''}</span><span class="li-t"><span class="li-title">${esc(x.title)}</span><span class="note">${esc(x.text)}</span></span>${x.done ? '' : x.action}</div>`).join('')}</div>`).join('')}</section>`;
 }
 
@@ -804,9 +885,9 @@ function viewOverview() {
   for (const s of S.sites) byType[s.type] = (byType[s.type] || 0) + 1;
   const side = `<aside class="ov-side">
     <div class="ov-prop-h">Services</div>
-    ${st ? [['Domains', st.front_door_running, st.front_door === 'valet' ? 'via Valet' : 'built-in'], ['Apache', st.apache.running, ''], ['MySQL 8.4', st.mysql.running, ''],
-      ...st.php.filter(p => p.running).map(p => ['PHP ' + p.version, true, `${p.sites} project${p.sites === 1 ? '' : 's'}`])].map(([n, ok, x]) =>
-      `<div class="ov-prop" data-view="services"><span class="dot ${ok ? 'on' : 'off'}"></span><span>${esc(n)}</span><span class="spacer"></span><span class="note">${esc(x || (ok ? 'Running' : 'Stopped'))}</span></div>`).join('') : '<span class="skeleton" style="width:60%"></span>'}
+    ${st ? [['domains', 'Domains', st.front_door_running, st.front_door === 'valet' ? 'via Valet' : 'built-in'], ['apache', 'Apache', st.apache.running, ''], ['mysql', 'MySQL 8.4', st.mysql.running, ''],
+      ...st.php.filter(p => p.running).map(p => ['php-' + p.version, 'PHP ' + p.version, true, `${p.sites} project${p.sites === 1 ? '' : 's'}`])].map(([id, n, ok, x]) =>
+      `<button class="ov-prop" data-svc="${id}" aria-haspopup="menu" title="Restart, stop or see the logs of ${esc(n)}"><span class="dot ${ok ? 'on' : 'off'}"></span><span>${esc(n)}</span><span class="spacer"></span><span class="note">${esc(x || (ok ? 'Running' : 'Stopped'))}</span></button>`).join('') : '<span class="skeleton" style="width:60%"></span>'}
     <div class="ov-prop-h">Health</div>
     <div class="ov-prop" data-view="doctor">${d ? `<span class="${fails.length ? 'bad' : 'ok'}">${fails.length ? icon.alertCircle : icon.status}</span><span>${fails.length ? `${fails.length} problem${fails.length > 1 ? 's' : ''}` : 'All good'}</span><span class="spacer"></span><span class="note">${d.length} checks</span>` : '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="note">Checking…</span>'}</div>
     <div class="ov-prop-h">Projects</div>
@@ -816,10 +897,6 @@ function viewOverview() {
   </aside>`;
   return `<div class="ov"><div class="ov-main">
     <header class="ov-head"><h1>${greet}</h1><p class="note">${esc(summary)}</p></header>
-    <div class="ov-chips">${st ? [['Domains', st.front_door_running], ['Apache', st.apache.running], ['MySQL', st.mysql.running], ...st.php.filter(p => p.running).map(p => ['PHP ' + p.version, true]),
-      ...(st.addons || []).filter(a => a.enabled).map(a => [a.name, a.running])].map(([n, ok]) => `<button class="pchip" data-view="services"><span class="dot ${ok ? 'on' : 'off'}"></span>${esc(n)}</button>`).join('') : ''}
-      ${d ? `<button class="pchip" data-view="doctor">${fails.length ? icon.alertCircle : icon.status}${fails.length ? plural(fails.length, 'problem') : 'All good'}</button>` : ''}
-      ${(st?.roots || []).map(r => `<button class="pchip" data-scope="root" data-val="${esc(r.label)}">${icon.folder}${esc(r.label)} <span class="note">${S.sites.filter(s => s.root === r.label).length}</span></button>`).join('')}</div>
     ${setupCard()}
     ${launchList()}
     ${attention.length ? ovSection('Needs attention', attention.length, `<p class="note ov-why">${esc(badgeWhy(attention.length, {
@@ -856,10 +933,21 @@ const PF = {
 };
 const activePF = () => Object.entries(S.pf).filter(([k, v]) => PF[k] && v?.length);
 const matchPF = (s) => activePF().every(([k, vals]) => PF[k].get(s).some(v => vals.includes(v)));
+// Top-level rows only: a worktree shows inside its project. A project also matches through a worktree
+// (its branch or address), and then that worktree is shown.
+const wtMatch = (w, q) => [w.branch, w.domain].some(v => (v || '').toLowerCase().includes(q));
 function filteredSites() {
   const q = S.filter.trim().toLowerCase();
-  return S.sites.filter(s => inTab(s, S.ptab) && matchPF(s) && (!q || [s.name, s.folder, s.domain, s.php, s.group, s.git?.account, s.git?.branch, typeOf(s).label]
-    .some(v => (v || '').toLowerCase().includes(q))));
+  const own = (s) => !q || [s.name, s.folder, s.domain, s.php, s.group, s.git?.account, s.git?.branch, typeOf(s).label].some(v => (v || '').toLowerCase().includes(q));
+  return topSites().filter(s => (inTab(s, S.ptab) && matchPF(s) && own(s)) || wtsOf(s.folder).some(w => inTab(w, S.ptab) && matchPF(w) && (q ? wtMatch(w, q) && !own(s) : true)));
+}
+// The worktrees to show under a project, and whether they are open
+function wtRows(s) {
+  const q = S.filter.trim().toLowerCase(), all = wtsOf(s.folder);
+  if (!all.length) return { list: [], open: false };
+  const own = !q || [s.name, s.folder, s.domain, s.git?.branch].some(v => (v || '').toLowerCase().includes(q));
+  if (q && !own) { const m = all.filter(w => wtMatch(w, q)); if (m.length) return { list: m, open: true }; }
+  return { list: all, open: S.wtOpen.has(s.folder) };
 }
 function groupKey(s) {
   if (S.groupBy === 'none') return '';
@@ -879,7 +967,7 @@ function groupedSites() {
   for (const list of groups.values()) list.sort(ORDERS[S.order] || ORDERS.status);
   return groups;
 }
-function visibleSites() { const out = []; for (const [k, l] of groupedSites()) if (!S.closed['g:' + k]) out.push(...l); return out; }
+function visibleSites() { const out = []; for (const [k, l] of groupedSites()) if (!S.closed['g:' + k]) for (const s of l) { out.push(s); const w = wtRows(s); if (w.open) out.push(...w.list); } return out; }
 function filterChips() {
   const list = activePF();
   if (!list.length) return '';
@@ -963,7 +1051,7 @@ function noResults() {
 }
 function viewProjects() {
   if (!S.status) return Array.from({ length: 6 }, (_, i) => `<div class="skel-row"><span class="skeleton" style="width:14px;height:14px;border-radius:50%"></span><span class="skeleton" style="width:${120 + (i * 37) % 90}px"></span><span class="skeleton" style="width:140px;margin-left:auto"></span></div>`).join('');
-  const counts = Object.fromEntries(PTABS.map(([id]) => [id, S.sites.filter(s => inTab(s, id)).length]));
+  const counts = Object.fromEntries(PTABS.map(([id]) => [id, topSites().filter(s => inTab(s, id) || wtsOf(s.folder).some(w => inTab(w, id))).length]));
   const nf = activePF().length;
   const bar = `<div class="vtabs"><div class="vt-tabs" role="tablist">${PTABS.filter(([id]) => id === 'all' || counts[id] || S.ptab === id).map(([id, l]) =>
       `<button data-ptab="${id}" class="${S.ptab === id ? 'on' : ''}" role="tab" aria-selected="${S.ptab === id}">${l}<span>${counts[id]}</span></button>`).join('')}</div>
@@ -974,17 +1062,20 @@ function viewProjects() {
     actions: `<button class="btn primary" data-cmd="newproject">${icon.plus}New project</button><button class="btn" data-cmd="addfolder">${icon.folderPlus}Add a folder</button>` })
     + startCards('Get started', [
       { ic: 'folderPlus', title: 'Add a projects folder', text: 'Every project inside shows up here.', attrs: 'data-cmd="addfolder"' },
-      { ic: 'import', title: 'Move from MAMP PRO', text: 'Bring over PHP versions and databases.', attrs: 'data-view="import"' },
-      { ic: 'compose', title: 'Start a new project', text: 'An empty folder with its own .test address.', attrs: 'data-cmd="newproject"' }]);
+      ...(mampFound() ? [{ ic: 'import', title: 'Move from MAMP PRO', text: 'Bring over PHP versions and databases.', attrs: 'data-view="import"' }] : []),
+      { ic: 'compose', title: 'Start a new project', text: 'From scratch, from Git or from a folder.', attrs: 'data-cmd="newproject"' }]);
   const groups = groupedSites();
   if (!groups.size) return bar + noResults();
+  const vis = visibleSites();
+  rowStopFolder = vis.some(x => x.folder === cur().sel) ? cur().sel : vis[0]?.folder || '';
   let h = bar + (S.status?.waiting_for_access || []).map(p => `<div class="callout warn" style="margin:12px 20px 0">${icon.lock}<div><b>macOS hasn't let LocalSites read ${esc(p)} yet.</b> Projects there appear as soon as you click <b>Allow</b> in the macOS prompt (or turn LocalSites on in System Settings → Privacy &amp; Security → Files and Folders). Projects already running keep running.</div></div>`).join('');
+  h += '<div class="plist" role="listbox" aria-label="Projects">';
   for (const [k, list] of groups) {
     const closed = S.closed['g:' + k], on = list.filter(s => s.enabled || s.served_by).length;
-    if (S.groupBy !== 'none') h += `<div class="group" data-sect="g:${esc(k)}"><span class="caret ${closed ? 'closed' : ''}">${icon.tri}</span>${S.groupBy === 'account' && list[0].git ? hostIcon(list[0].git.host) : ''}<span class="gname">${esc(k)}</span><span class="n">${list.length}</span>${on ? `<span class="n">· ${on} running</span>` : ''}</div>`;
-    if (!closed || S.groupBy === 'none') h += list.map(row).join('');
+    if (S.groupBy !== 'none') h += `<div class="group" role="presentation" data-sect="g:${esc(k)}"><span class="caret ${closed ? 'closed' : ''}">${icon.tri}</span>${S.groupBy === 'account' && list[0].git ? hostIcon(list[0].git.host) : ''}<span class="gname">${esc(k)}</span><span class="n">${list.length}</span>${on ? `<span class="n">· ${on} running</span>` : ''}</div>`;
+    if (!closed || S.groupBy === 'none') h += list.map(s => row(s) + wtChildren(s)).join('');
   }
-  return h;
+  return h + '</div>';
 }
 // A branch as a quiet chip: the usual base branches (main, master…) stay muted so feature branches stand out.
 function branchChip(name, attrs = '') {
@@ -992,29 +1083,59 @@ function branchChip(name, attrs = '') {
   const tag = attrs ? 'button' : 'span';
   return `<${tag} class="chip mono br ${base ? 'base' : ''}" title="Git branch ${esc(name)}${attrs ? ' · open Git' : ''}" ${attrs}>${icon.branch}<span class="bn">${esc(name)}</span></${tag}>`;
 }
+// Roving tabindex: the selected row is the one Tab stops on; with none selected, the first row is
+let rowStopFolder = '';
+const rowStop = (folder) => folder === rowStopFolder;
 function row(s) {
   const err = s.problems?.length, valet = s.served_by === 'valet', t = typeOf(s), P = S.props;
   const ver = s.runtime === 'php' ? `PHP ${s.php}` : s.framework?.version ? `${t.label} ${s.framework.version.split('.').slice(0, 2).join('.')}` : '';
-  const chips = [];
-  if (err) chips.push(`<span class="chip warn" title="${esc(s.problems.join('\n'))}">${icon.alertCircle}<span class="lbl">Needs attention</span></span>`);
-  if (valet) chips.push(`<span class="chip valet" title="Served by Laravel Valet">Valet</span>`);
-  if (P.has('branch') && s.git?.branch) chips.push(branchChip(s.git.branch));
-  if (P.has('account') && s.git?.account && S.groupBy !== 'account') chips.push(`<span class="chip acct" title="${esc(s.git.remote || '')}">${hostIcon(s.git.host)}${esc(s.git.account)}</span>`);
-  if (P.has('version') && ver) chips.push(`<span class="chip mono ver">${esc(ver)}</span>`);
+  // One quiet line of facts (docs/DESIGN.md "Lists"): the ring already says running / off / needs attention,
+  // so no status chips; plain muted text joined by dots; actions take this place on hover
+  const meta = [];
+  const wts = wtsOf(s.folder), wr = wtRows(s);
+  if (wts.length) meta.push(`<button class="rm-b wtpill" data-wtx="${esc(s.folder)}" aria-expanded="${wr.open}" title="${wr.open ? 'Hide' : 'Show'} its worktrees">${icon.branch}<span>${esc(s.git?.branch || 'detached')}</span><span class="rm-n">+${wts.length}</span></button>`);
+  else if (P.has('branch') && s.git?.branch) meta.push(`<span class="rm-t" title="Git branch">${icon.branch}<span>${esc(s.git.branch)}</span></span>`);
+  if (P.has('version') && ver) meta.push(`<span class="rm-t mono">${esc(ver)}</span>`);
   const dbn = s.database || s.env?.database || s.wp_database;
-  if (P.has('database') && dbn) chips.push(`<button class="chip mono dbc" ${s.db_server === 'mamp' ? `data-dbmamp="${esc(dbn)}"` : `data-dbopen="${esc(dbn)}"`} title="Database ${esc(dbn)}${s.db_server === 'mamp' ? ' on MAMP PRO MySQL' : ''}: open it">${icon.db}<span>${esc(dbn)}</span></button>`);
-  const live = s.enabled || valet;
-  const ring = s.runtime === 'none' ? `<span class="ring off" title="Not a website"></span>`
-    : `<span class="ring ${live ? 'on' : ''} ${err ? 'err' : ''} ${valet ? 'valet' : ''}" ${valet ? 'title="Served by Laravel Valet"' : `data-toggle="${esc(s.folder)}" title="${s.enabled ? 'Switch off' : 'Switch on'} (E)"`}></span>`;
-  return `<div class="row ${cur().sel === s.folder ? 'sel' : ''}" data-row="${esc(s.folder)}">
-    ${ring}${P.has('type') ? `<span class="tbadge" title="${esc(t.label)}">${t.icon()}</span>` : ''}
+  if (P.has('database') && dbn) meta.push(`<button class="rm-b mono dbc" ${s.db_server === 'mamp' ? `data-dbmamp="${esc(dbn)}"` : `data-dbopen="${esc(dbn)}"`} title="Database ${esc(dbn)}${s.db_server === 'mamp' ? ' on MAMP PRO MySQL' : ''}: open it">${icon.db}<span>${esc(dbn)}</span></button>`);
+  const marks = [];
+  if (valet) marks.push(`<span class="rm-i" title="Served by Laravel Valet${s.valet_down ? ', whose PHP is off' : ''}">Valet</span>`);
+  if (P.has('account') && s.git?.account && S.groupBy !== 'account') marks.push(`<span class="rm-i acct" title="${esc(s.git.account + (s.git.remote ? ' · ' + s.git.remote : ''))}">${hostIcon(s.git.host)}</span>`);
+  const chips = [`<span class="rmeta">${marks.join('')}${meta.join('<span class="rm-sep" aria-hidden="true">·</span>')}</span>`];
+  const busy = switching.has(s.folder);
+  const live = (s.enabled || valet && !s.valet_down) && !busy;
+  const state = s.runtime === 'none' ? 'Not a website' : busy ? 'Starting' : err || s.valet_down ? (live ? 'Running, needs attention' : 'Error') : live ? 'Running' : 'Off';
+  const hid = `<span class="sr-only">${state}</span>`;
+  const ring = s.runtime === 'none' ? `<span class="ring off" title="Not a website">${hid}</span>`
+    : busy ? `<span class="ring busy" title="Switching…">${hid}</span>`
+    : `<span class="ring ${live ? 'on' : ''} ${err || s.valet_down ? 'err' : ''} ${valet ? 'valet' : ''}" ${valet ? `title="${esc(err ? 'Needs attention: ' + s.problems.join('; ') : 'Served by Laravel Valet')}"` : `data-toggle="${esc(s.folder)}" title="${esc((err ? 'Needs attention: ' + s.problems.join('; ') + '\n' : '') + (s.enabled ? 'Switch off' : 'Switch on') + ' (E)')}"`}>${hid}</span>`;
+  const wtOn = wts.some(w => w.enabled);
+  return `<div class="row ${cur().sel === s.folder ? 'sel' : ''}" data-row="${esc(s.folder)}" role="option" aria-selected="${cur().sel === s.folder}" tabindex="${rowStop(s.folder) ? 0 : -1}" aria-label="${esc(s.name + ', ' + state)}">
+    <span class="ringw">${ring}${wtOn ? '<span class="wtdot" title="A worktree is running"></span>' : ''}</span>${P.has('type') ? `<span class="tbadge" title="${esc(t.label)}">${t.icon()}</span>` : ''}
     <span class="name" title="${esc(s.name)}">${esc(s.name)}</span>${S.favs.has(s.folder) ? '<span class="fav">★</span>' : ''}
     ${P.has('domain') ? `<span class="meta">${live && s.url ? `<a data-openurl="${esc(s.folder)}">${esc(s.domain)}</a>` : esc(s.runtime === 'none' ? (s.group || s.root) : s.domain)}</span>` : '<span class="meta"></span>'}
     <div class="right"><div class="hover-actions">
       ${live ? `<button class="icon-btn" title="Open in browser (O)" data-openurl="${esc(s.folder)}">${icon.globe}</button>` : ''}
       <button class="icon-btn" title="Show in ${FILES_APP.name}" data-app="${FILES_APP.id}" data-folder="${esc(s.folder)}">${icon.folder}</button>
       <button class="icon-btn" title="${prefApp('editor') ? 'Open in ' + esc(prefApp('editor').name) : 'Open in your code editor'}" data-openwith="editor" data-folder="${esc(s.folder)}">${icon.code}</button>
+      <button class="icon-btn" title="${prefApp('terminal') ? 'Open in ' + esc(prefApp('terminal').name) : 'Open in a terminal'} (T)" data-openwith="terminal" data-folder="${esc(s.folder)}">${icon.terminal}</button>
     </div>${chips.join('')}</div></div>`;
+}
+
+// Worktree rows under their project
+function wtChildren(s) {
+  const { list, open } = wtRows(s);
+  return open ? list.map(wtRow).join('') : '';
+}
+function wtRow(w) {
+  const busy = switching.has(w.folder), live = w.enabled && !busy, err = w.problems?.length;
+  const state = busy ? 'Starting' : err ? (live ? 'Running, needs attention' : 'Error') : live ? 'Running' : 'Off';
+  const ring = busy ? `<span class="ring busy" title="Switching…"><span class="sr-only">${state}</span></span>` : `<span class="ring ${live ? 'on' : ''} ${err ? 'err' : ''}" data-toggle="${esc(w.folder)}" title="${w.enabled ? 'Switch off' : 'Switch on'} (E)"><span class="sr-only">${state}</span></span>`;
+  return `<div class="row wt ${cur().sel === w.folder ? 'sel' : ''}" data-row="${esc(w.folder)}" role="option" aria-selected="${cur().sel === w.folder}" tabindex="${rowStop(w.folder) ? 0 : -1}" aria-label="${esc(wtLabel(w) + ', worktree, ' + state)}"><span class="ringw">${ring}</span>
+    <span class="name" title="${esc(wtLabel(w))}">${icon.branch}${esc(wtLabel(w))}</span>
+    <span class="meta">${live && w.url ? `<a data-openurl="${esc(w.folder)}">${esc(w.domain)}</a>` : esc(w.domain)}</span>
+    <div class="right"><div class="hover-actions">${live ? `<button class="icon-btn" title="Open in browser (O)" data-openurl="${esc(w.folder)}">${icon.globe}</button>` : ''}</div>
+    ${byAgent(w) ? `<span class="chip" title="Made by ${esc(w.created_by)}">agent</span>` : ''}</div></div>`;
 }
 
 /* --- detail panel --- */
@@ -1039,7 +1160,316 @@ function checksTable(checks, withArea = true) {
   }
   return `<table class="t checks"><tbody>${h}</tbody></table>`;
 }
+/* --- health check that runs by itself: when a project's page opens and after it is switched on, once, one
+   project at a time, and not again for a minute --- */
+const HC = { at: {}, q: Promise.resolve(), pending: new Set() };
+function autoCheck(folder, force = false) {
+  const s = site(folder);
+  if (!s || !s.enabled || s.served_by || s.runtime === 'none' || switching.has(folder) || HC.pending.has(folder)) return;
+  if (!force && Date.now() - (HC.at[folder] || 0) < 60000) return;
+  HC.pending.add(folder);
+  setTimeout(() => { HC.q = HC.q.then(async () => {
+    const cs = site(folder);
+    if (cs && cs.enabled && !switching.has(folder)) {
+      // wait until the address answers first: right after start or switch-on the front door is still setting
+      // it up, and checking then reported problems that weren't real (they vanished on the next check)
+      try { await bridge.call('sites.ready', { folder, timeout_ms: force ? 20000 : 8000 }); } catch (_) { /* check anyway */ }
+      try { S.checks[folder] = await bridge.call('sites.check', { folder }); } catch (_) { /* the chip stays as it was */ }
+      HC.at[folder] = Date.now();
+    }
+    HC.pending.delete(folder);
+    if (cur().view === 'projects') { renderDetail(); renderView(); }
+  }); }, force ? 800 : 300); // debounce: switching on settles first
+}
+// A compact result of the last health check: green when every test passed, red with the count when not
+function hcSummary(s) {
+  const c = S.checks[s.folder];
+  if (!c || !s.enabled || HC.pending.has(s.folder) && !HC.at[s.folder]) return null;
+  const bad = c.filter(x => x.status === 'fail').length, warn = c.filter(x => x.status === 'warn').length;
+  return { bad, warn, text: bad ? plural(bad, 'problem') : warn ? plural(warn, 'warning') : 'Healthy', tone: bad ? 'bad' : warn ? 'warn' : 'ok' };
+}
+function hcChip(s, tag = 'button') {
+  const h = hcSummary(s); if (!h) return '';
+  const attrs = tag === 'button' ? `data-check="${esc(s.folder)}" title="Health check: ${esc(h.text)}. Run it again"` : `title="Health check: ${esc(h.text)}"`;
+  return `<${tag} class="chip hc ${h.tone}" ${attrs}>${h.tone === 'ok' ? icon.status : icon.alertCircle}<span class="lbl">${esc(h.text)}</span></${tag}>`;
+}
+/* --- the project pane: a root of places; each place is a page that slides in, and Back slides it out --- */
+const PG = { stack: [], own: '', edit: null, dir: 0, restore: null, focusField: '' };
+const PLACES = { settings: ['Settings', 'sliders'], database: ['Database', 'db'], git: ['Git', 'branch'], logs: ['Logs', 'logs'], share: ['Share', 'globe'], worktrees: ['Worktrees', 'layers'] }; // icon tile colours: styles.css .place-i.t-<id>
+const pgTop = () => PG.stack[PG.stack.length - 1] || null;
+function placesOf(s) {
+  const valet = s.served_by === 'valet', out = ['settings'];
+  if (s.runtime === 'php' && !valet) out.push('database');
+  if (s.git) out.push('git');
+  if (!valet) out.push('logs');
+  if (s.runtime !== 'none' && !valet) out.push('share');
+  if (mainOf(s).git && (s.worktree_of || wtsOf(s.folder).length)) out.push('worktrees');
+  return out;
+}
+const focusKey = (el) => el ? el.dataset.push + '|' + (el.dataset.parg || '') : '';
+function pgPush(page, arg = '', from = null) {
+  // from: the row that was clicked (WebKit doesn't focus buttons on a mouse click, so the focused element can't say)
+  const db = $('#detail .db'), f = from || document.activeElement?.closest?.('[data-push]');
+  PG.stack.push({ page, arg, ret: { scroll: db ? db.scrollTop : 0, focus: focusKey(f) } });
+  PG.dir = 1; PG.edit = null; renderDetail();
+}
+function pgPop() {
+  if (!PG.stack.length) return false;
+  const fr = PG.stack.pop(); PG.dir = -1; PG.restore = fr.ret; PG.edit = null; renderDetail();
+  return true;
+}
+// Open a project straight on one of its pages (palette, notices, links)
+function pgOpen(folder, page, arg = '') {
+  navigate('projects', folder);
+  const s = site(folder); if (!s) return;
+  PG.own = mainOf(s).folder; PG.stack = page ? [{ page, arg, ret: { scroll: 0, focus: '' } }] : []; PG.dir = 0;
+  renderDetail();
+}
+// Back: leave an open field, then the page, then (as before) the browser-style history
+function backNav() {
+  if (PG.edit) {
+    PG.edit = null;
+    const ae = document.activeElement;
+    if ($('#detail')?.contains(ae)) { if (ae.matches?.('input[data-field]')) ae.value = ae.defaultValue; ae.blur(); } // Esc cancels: blurring a changed field would save it
+    renderDetail(); return true;
+  }
+  if (cur().view === 'projects' && PG.stack.length) return pgPop();
+  return false;
+}
+const pgTitle = (s, fr) => `${mainOf(s).name} · ${fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : PLACES[fr.page]?.[0] || ''}`;
+
+/* status ring: the on/off switch, with the state in words */
+function ringState(s) {
+  if (s.served_by === 'valet') return s.valet_down ? ['err', 'Error'] : ['on', 'Running'];
+  if (s.runtime === 'none') return ['off', 'Not a website'];
+  if (switching.has(s.folder) || s.installing) return ['busy', 'Starting'];
+  if (!s.enabled) return ['off', 'Off'];
+  if (s.php_missing) return ['err', 'Error']; // broken: it can't run
+  if (s.problems?.length || hcSummary(s)?.tone === 'bad') return ['err', 'Needs attention']; // runs, with something to fix (listed below)
+  return ['on', 'Running'];
+}
+function summaryLine(s) {
+  let h = '';
+  const hs = hcSummary(s);
+  if (hs && hs.tone !== 'ok') return ''; // problems are listed once, in Needs attention
+  if (hs) h = `<button class="hcl ${hs.tone}" data-check="${esc(s.folder)}" title="${HC.at[s.folder] ? 'Checked ' + esc(ago(HC.at[s.folder])) + '. ' : ''}Run the health check again">${hs.tone === 'ok' ? icon.status : icon.alertCircle}<span>${esc(hs.text)}</span></button>`;
+  return h ? `<span class="sep">·</span>${h}` : '';
+}
+function gitLine(s) {
+  if (!s.git) return '';
+  const st = S.git[s.folder]?.st, br = st?.branch || s.git.branch || 'no branch yet';
+  const chip = (cls, ic, n, title) => n ? `<button class="gl-c ${cls}" data-push="git" title="${title}">${ic}${n}</button>` : '';
+  const n = wtsOf(mainOf(s).folder).length;
+  return `<div class="gline"><button class="gl-b" data-gmenu="${esc(s.folder)}" title="Branches, worktrees and Git actions (⇧G)" aria-haspopup="menu">${icon.branch}<span>${esc(br)}</span>${n ? `<span class="gl-n">+${n}</span>` : ''}${icon.chevronD}</button>
+    ${st ? chip('', icon.up, st.ahead, 'Commits to push') + chip('', icon.down, st.behind, 'Commits to pull') + chip('dirty', '<span class="dotc"></span>', st.files?.length, 'Uncommitted changes') : ''}</div>`;
+}
+function rootHeader(s) {
+  const m = mainOf(s), [state, word] = ringState(s), valet = s.served_by === 'valet', can = !valet && s.runtime !== 'none';
+  const live = (s.enabled || valet && !s.valet_down) && !switching.has(s.folder);
+  return `<div class="dh"><button class="icon-btn back-btn" data-cmd="closedetail" title="Back to projects">${icon.back}</button><span class="tbadge">${typeOf(s).icon()}</span><h2 title="${esc(s.folder)}">${esc(m.name)}</h2>
+      <button class="star ${S.favs.has(m.folder) ? 'on' : ''}" data-fav="${esc(m.folder)}" title="Favorite">${icon.star}</button><span style="flex:1"></span>
+      <button class="icon-btn" data-pmore="${esc(s.folder)}" title="More" aria-label="More" aria-haspopup="menu">⋯</button>
+      <button class="icon-btn" data-cmd="closedetail" title="Close (Esc)">${icon.x}</button></div>
+    <div class="ihead"><div class="irow">
+      <button class="ring ${state}" data-ring="${esc(s.folder)}" role="switch" aria-checked="${!!s.enabled}" aria-label="Running" ${can ? '' : 'disabled'} title="${can ? (s.enabled ? 'Switch off' : 'Switch on') : word}"></button>
+      <span class="rstate">${esc(word)}</span>${state === 'on' ? summaryLine(s) : ''}<span style="flex:1"></span>${openSplit(s, true)}</div>
+      <div class="irow"><span class="addr">${live ? `<button class="link ellipsis" data-openurl="${esc(s.folder)}" title="Open in the browser">${esc(s.domain)}</button>` : `<span class="note ellipsis">${esc(s.domain)}</span>`}
+        <button class="icon-btn sm" data-copy="https://${esc(s.domain)}" title="Copy the address" aria-label="Copy the address">${icon.copy}</button></span></div>
+      ${s.git ? `<div class="irow">${gitLine(s)}${gitSmartBtn(s)}</div>` : ''}
+      </div>`;
+}
+function subHeader(s, fr) {
+  return `<div class="dh"><button class="icon-btn pback" data-pback title="Back (Esc)" aria-label="Back">${icon.back}</button><h2>${esc(pgTitle(s, fr))}</h2><span style="flex:1"></span>
+      <button class="icon-btn" data-cmd="closedetail" title="Close">${icon.x}</button></div>`;
+}
+
+/* needs attention: every problem with the button that fixes it */
+function attention(s) {
+  const items = [], f = esc(s.folder);
+  const btn = (label, attrs, ic = '') => UI.btn(label, { ic, sm: true, attrs });
+  for (const p of s.problems || []) {
+    let b = '';
+    if (/composer\.json needs PHP/.test(p) && s.php_suggest) b = btn('Switch to PHP ' + s.php_suggest, `data-phpswitch="${f}" data-phpto="${esc(s.php_suggest)}"`, 'php');
+    else if (/Valet's PHP isn't running/.test(p)) b = btn('Serve with LocalSites', `data-takeover="${f}"`);
+    else if (/APP_URL in \.env/.test(p) && s.app_url_fix) b = btn('Use ' + s.app_url_fix, `data-cmd="fixappurl" data-folder="${f}"`);
+    else if (/not installed \(node_modules|Composer packages/.test(p)) b = `<button class="btn sm" data-install="${f}" ${s.installing ? 'disabled' : ''}>${s.installing ? SPIN + 'Installing…' : icon.download + 'Install dependencies'}</button>`;
+    items.push([p, b]);
+  }
+  const hs = hcSummary(s);
+  if (hs && hs.bad) items.push([`The health check found ${plural(hs.bad, 'problem')}`, btn('See details', 'data-push="logs"')]);
+  if (!s.worktree_of) for (const w of S.wtc[s.folder]?.list || []) {
+    if (w.missing) items.push([`${w.branch}’s folder is gone`, btn('Clean up', `data-wtprune="${f}"`)]);
+    else if (w.merged && w.dirty === 0 && (w.ahead || w.behind)) items.push([`${w.branch} is merged into ${w.base || s.git?.branch || 'the project'}`, btn('Remove', `data-wtremove="${esc(w.id)}"`)]);
+  }
+  if (!items.length) return '';
+  return `<section class="attn" aria-label="Needs attention"><h3>Needs attention</h3>${items.map(([t, b]) => `<div class="attn-i">${icon.alertCircle}<span>${esc(t)}</span>${b}</div>`).join('')}</section>`;
+}
+
+/* the places */
+function errorsLastHour(text, s) {
+  let n = 0, prev = null;
+  for (const r of String(text || '').split('\n').filter(l => l.trim())) {
+    const x = parseLogLine(r, s.runtime === 'app' ? 'app' : 'apache', prev); prev = x.ts;
+    if (x.level === 'error' && (!x.ts || Date.now() - new Date(x.ts) < 3600000)) n++;
+  }
+  return n;
+}
+// A project just made keeps showing its install output ("View log" in the new project wizard) until the person switches to errors
+const INSTALL_LOG = new Set();
+const logKind = (s) => s.installing || INSTALL_LOG.has(s.folder) ? 'site-install' : s.runtime === 'app' ? 'site-app' : 'site-error';
+const logKey = (s) => s.folder + logKind(s);
+function placeSummary(s, id) {
+  const g = S.git[s.folder]?.st, name = s.database || s.env?.database || s.wp_database;
+  switch (id) {
+    case 'settings': return s.served_by === 'valet' ? 'Served by Valet' : s.runtime === 'none' ? 'Not a website' : s.runtime === 'php' ? `PHP ${s.php} · ${s.web_server === 'nginx' ? 'Nginx' : 'Apache'}` : typeOf(s).label + (s.port ? ` · port ${s.port}` : '');
+    case 'database': { if (!name) return 'None yet'; const d = s.db_server === 'mamp' ? null : (S.dbs || []).find(x => x.name === name); return d ? `${name} · ${plural(d.tables, 'table')}` : name; }
+    case 'git': return g ? ([g.files?.length ? plural(g.files.length, 'change') : '', g.ahead ? `↑${g.ahead} to push` : '', g.behind ? `↓${g.behind} to pull` : ''].filter(Boolean).join(' · ') || 'Up to date') : '';
+    case 'logs': { const t = miniLogAt[logKey(s)]; if (!t) return ''; const n = errorsLastHour(t.text, s); return s.runtime === 'app' ? (n ? plural(n, 'error') + ' in the last hour' : 'No errors') : n ? plural(n, 'error') + ' in the last hour' : 'No errors'; }
+    case 'share': { const live = (S.status?.shares || []).find(x => x.folder === s.folder); return live ? live.url.replace(/^https?:\/\//, '') : 'Off'; }
+    case 'worktrees': return plural(wtsOf(mainOf(s).folder).length, 'worktree');
+  }
+  return '';
+}
+function gitSmart(s) {
+  const st = S.git[s.folder]?.st; if (!st || !s.git) return null;
+  if (st.behind > 0) return ['pull', 'Pull', icon.pull];
+  if (!st.detached && (st.ahead > 0 || (!st.upstream && st.has_remote))) return ['push', st.upstream ? 'Push' : 'Publish', icon.up];
+  if (st.files?.length) return ['commit', 'Commit…', icon.commit];
+  return null;
+}
+function gitSmartBtn(s) {
+  const b = gitSmart(s), op = S.git[s.folder]?.op;
+  return b ? `<button class="btn sm primary gsmart" data-gsmart="${b[0]}" data-gfolder="${esc(s.folder)}" ${op ? 'disabled' : ''}>${op ? SPIN : b[2]}${b[1]}</button>` : '';
+}
+function rootBody(s) {
+  const rows = placesOf(s).map(id => `<div class="prow"><button class="place" data-push="${id}" id="place-${id}"><span class="place-i t-${id}" aria-hidden="true">${icon[PLACES[id][1]]}</span><span class="place-l">${PLACES[id][0]}</span><span class="place-s">${esc(placeSummary(s, id))}</span><span class="place-c">${icon.chevronR}</span></button></div>`).join('');
+  return `${attention(s)}<div class="igroup places" role="list" aria-label="Project places">${rows}</div>`;
+}
+
+/* settings: rows read like text ("Label  value ▾") and become the control on click, Enter or focus */
+const OVERRIDABLE = new Set(['domain', 'php', 'docroot', 'db_server', 'kind', 'command', 'port', 'env_vars', 'php_ini', 'xdebug', 'web_server']);
+function provenance(s, f) {
+  if (!s.worktree_of || !OVERRIDABLE.has(f)) return '';
+  const p = mainOf(s), own = (s.overrides || []).includes(f) || (s.overridden && !s.per_field);
+  return own ? `<span class="prov ov">Overridden</span><button class="lnk" data-wtfield="${f}" data-wtact="reset" title="Follow ${esc(p.name)} again">Reset</button>`
+    : `<span class="prov">from ${esc(p.name)}</span><button class="lnk" data-wtfield="${f}" data-wtact="override" title="Use a different value in this worktree only">Override</button>`;
+}
+function srow(s, { f, label, value, ctl, plain, lock }) {
+  const editing = PG.edit === s.folder + '|' + f;
+  const lockWhy = s.served_by === 'valet' ? 'managed by Valet' : s.managed_by ? `set in ${s.managed_by}` : '';
+  let val;
+  if (plain) val = plain;
+  else if (lockWhy || lock) val = `<span class="sv locked">${esc(value)}</span><span class="lk" title="${esc(lockWhy || lock)}">${icon.lock}<span>${esc(lockWhy || lock)}</span></span>`;
+  else if (editing) val = ctl;
+  else val = `<button class="sv" data-edit="${esc(f)}" aria-label="${esc(label)}: ${esc(value)}. Edit"><span>${esc(value || 'Not set')}</span>${icon.caret}</button>`;
+  return `<div class="srow ${editing ? 'editing' : ''}"><span class="sl">${esc(label)}</span><div class="sc">${val}${plain || lockWhy || lock ? '' : provenance(s, f)}</div></div>`;
+}
+function settingsPage(s) {
+  const valet = s.served_by === 'valet', php = s.runtime === 'php', app = s.runtime === 'app', f = esc(s.folder);
+  const detected = TYPES[s.framework?.kind]?.label || 'Not a website';
+  const kinds = [['', `Detected: ${detected}`], ['php', 'PHP'], ['laravel', 'Laravel'], ['wordpress', 'WordPress'], ['static', 'Static HTML'], ['nextjs', 'Next.js'], ['node', 'Node (npm run dev)'], ['command', 'Custom command'], ['docker', 'Docker / any command'], ['other', 'Not a website']];
+  const select = (field, opts, cur0) => `<select class="input sm" data-field="${field}" aria-label="${field}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur0 ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const text = (field, v, ph = '', cls = '') => `<input class="input sm ${cls}" data-field="${field}" value="${esc(v)}" placeholder="${esc(ph)}" spellcheck="false" aria-label="${field}">`;
+  const phpOpts = (S.status?.php || []).map(p => [p.version, `PHP ${p.version} (${p.full})`]);
+  const mampOpt = mampFound() || s.db_server === 'mamp';
+  const iniCount = Object.keys(s.php_ini || {}).length, envCount = Object.keys(s.env_vars || {}).length;
+  const sect = (title, rows, cls = '') => rows.filter(Boolean).length ? `<section class="sg ${cls}"><h3>${title}</h3><div class="igroup">${rows.filter(Boolean).join('')}</div></section>` : '';
+  const general = [
+    srow(s, { f: 'domain', label: 'Address', value: s.domain, ctl: text('domain', s.domain) }),
+    srow(s, { f: 'kind', label: 'Type', value: typeOf(s).label, ctl: select('kind', kinds, s.kind || '') }),
+  ];
+  const phpRows = php ? [
+    srow(s, { f: 'php', label: 'Version', value: `PHP ${s.php}`, ctl: select('php', phpOpts, s.php) }),
+    valet ? '' : srow(s, { f: 'xdebug', label: 'Xdebug', plain: `${UI.toggle(!!s.xdebug, 'data-field="xdebug"', 'Xdebug')}<span class="note">${s.xdebug ? 'Debugging on port 9003' : 'Off'}</span>${provenance(s, 'xdebug')}` }),
+    valet ? '' : srow(s, { f: 'php_ini', label: 'php.ini overrides', plain: `<button class="sv" data-push="ini" id="row-ini"><span>${iniCount ? plural(iniCount, 'override') : 'None'}</span>${icon.chevronR}</button>${provenance(s, 'php_ini')}` }),
+    srow(s, { f: 'docroot', label: 'Web root', value: s.docroot || '(project folder)', ctl: text('docroot', s.docroot, '(project folder)') }),
+    mampOpt ? srow(s, { f: 'db_server', label: 'Database server', value: s.db_server === 'mamp' ? 'MAMP PRO MySQL' : 'LocalSites MySQL', ctl: select('db_server', [['mamp', 'MAMP PRO MySQL'], ['localsites', 'LocalSites MySQL 8.4']], s.db_server) }) : '',
+  ] : [];
+  const cmd = s.type === 'command' || s.type === 'docker';
+  const serverRows = [
+    php && !valet ? srow(s, { f: 'web_server', label: 'Web server', value: s.web_server === 'nginx' ? 'Nginx' : 'Apache', ctl: select('web_server', [['apache', 'Apache (.htaccess works)'], ['nginx', 'Nginx']], s.web_server === 'nginx' ? 'nginx' : 'apache') }) : '',
+    php && s.web_server === 'nginx' ? '<p class="note srow-note">Nginx ignores .htaccess files. Pretty URLs fall back to index.php, like Laravel and WordPress expect.</p>' : '',
+    cmd ? srow(s, { f: 'command', label: 'Command', value: s.command || '', ctl: text('command', s.command || '', s.type === 'docker' ? 'docker compose up' : 'python manage.py runserver {port}', 'mono') }) : '',
+    s.type === 'docker' ? srow(s, { f: 'port', label: 'Port', value: s.port ? String(s.port) : '', ctl: text('port', s.port || '', '8080', 'mono') }) : '',
+    cmd ? `<p class="note srow-note">Runs in the project folder. <code>{port}</code> is replaced; <code>PORT</code> is also set. Listen on 127.0.0.1.</p>` : '',
+    app ? srow(s, { f: 'devserver', label: 'Dev server', plain: `<span class="note">${s.port ? `127.0.0.1:${s.port}` : 'Port assigned when switched on'}${s.framework?.package_manager ? ` · ${esc(s.framework.package_manager)}` : ''}${s.framework?.node_version ? ` · Node ${esc(s.framework.node_version)}` : ''}</span>` }) : '',
+  ];
+  const envRows = !valet && s.runtime !== 'none' ? [
+    s.env?.file ? srow(s, { f: 'env', label: '.env', plain: `<button class="btn sm ghost" data-openwith="editor" data-folder="${f}" data-file=".env">${icon.key}<span>Open ${esc(baseName(s.env.file))}</span></button>` }) : '',
+    app ? srow(s, { f: 'env_vars', label: 'Extra variables', plain: `<button class="btn sm" data-envedit="${f}">${icon.key}<span>Edit${envCount ? ` (${envCount})` : ''}</span></button>${provenance(s, 'env_vars')}` }) : '',
+  ] : [];
+  const danger = valet ? '<p class="note">Served by Laravel Valet: rename or remove it in Valet.</p>'
+    : `<div class="form-row">${UI.btn('Rename…', { ic: 'edit', kind: 'ghost', attrs: `data-projrename="${f}"` })}${UI.btn('Hide', { ic: 'eyeOff', kind: 'ghost', attrs: `data-projhide="${f}"`, title: 'Stop listing and serving it; the folder stays' })}
+      ${UI.btn('Move to Trash…', { ic: 'trash', kind: 'ghost danger', attrs: `data-projtrash="${f}"` })}</div>`;
+  const imported = s.imported_from ? `<p class="note">Was <b>${esc(s.imported_from.name)}</b> in ${s.imported_from.source === 'mamp-pro' ? 'MAMP PRO' : esc(s.imported_from.source)}${s.imported_from.php ? ' · PHP ' + esc(s.imported_from.php) : ''}.</p>` : '';
+  const valetBox = valet ? `<div class="callout">${icon.info}<div>Served by <b>Laravel Valet</b> at ${s.valet_down ? esc(s.domain) : `<a data-openurl="${f}">${esc(s.domain)}</a>`}${s.php ? ` with PHP ${esc(s.php)}` : ''}. Valet keeps managing it.
+      <div style="margin-top:8px"><button class="btn sm" data-takeover="${f}">${icon.login}Serve with LocalSites instead…</button></div></div></div>` : '';
+  const composer = php && s.framework?.php_requirement ? `<p class="note srow-note">composer.json needs PHP <code>${esc(s.framework.php_requirement)}</code>.</p>` : '';
+  return `${valetBox}${imported}${sect('General', general)}${sect('PHP', [...phpRows, composer].filter(Boolean))}${sect('Server', serverRows)}${sect('Environment', envRows)}${sect('Danger zone', [danger], 'danger')}`;
+}
+function iniPage(s) {
+  const e = Object.entries(s.php_ini || {});
+  return `<section class="sg"><h3>php.ini overrides for this project</h3>${e.length ? e.map(([k, v]) => `<div class="srow"><span class="sl mono">${esc(k)}</span><div class="sc"><code>${esc(v)}</code></div></div>`).join('') : '<p class="note">No overrides. Global defaults are in Settings → PHP.</p>'}
+    <div class="form-row" style="margin-top:12px">${UI.btn('Edit overrides…', { ic: 'sliders', attrs: `data-iniedit="${esc(s.folder)}"` })}</div>${provenance(s, 'php_ini') ? `<div class="srow"><span class="sl">Source</span><div class="sc">${provenance(s, 'php_ini')}</div></div>` : ''}</section>`;
+}
+function logsPage(s) {
+  const app = s.runtime === 'app', k = logKey(s);
+  const inst = k === s.folder + 'site-install';
+  return `<div class="st">${app ? 'Dev server output' : inst ? 'Install output' : 'Recent errors'}<span class="spacer"></span>${INSTALL_LOG.has(s.folder) && !s.installing ? `<button class="btn ghost sm" data-instlog="off:${esc(s.folder)}">Show errors</button>` : ''}<button class="btn ghost sm" data-projlog="${esc(s.folder)}">${icon.logs}All logs</button></div>
+    <div class="ml" id="miniLog">${miniLogHTML(miniLogAt[k]?.text, s)}</div>
+    ${s.runtime !== 'none' ? `<div class="st">Health check<span class="spacer"></span><button class="btn ghost sm" data-check="${esc(s.folder)}" ${s.enabled ? '' : 'disabled'}>${icon.doctor}Run</button></div>
+    <div id="siteChecks">${S.checks[s.folder] ? checksTable(S.checks[s.folder], false) : '<p class="note" style="margin:0">Tests DNS, the server, the database connection and HTTPS, like a browser would.</p>'}</div>` : ''}`;
+}
+function worktreesPage(s) {
+  const p = mainOf(s), list = [p, ...wtsOf(p.folder)];
+  const rows = list.map(w => { const st = w === p ? null : wtState(w);
+    return `<button class="wtrow ${w.folder === s.folder ? 'cur' : ''}" data-wtgo="${esc(w.folder)}"><span class="dot ${w.enabled ? 'on' : 'off'}"></span><span class="wl">${esc(w === p ? (p.git?.branch || 'main') : wtLabel(w))}</span><span class="note">${w === p ? 'the project' : st && !st.error ? `↑${st.ahead} ↓${st.behind}${st.dirty ? ` ●${st.dirty}` : ''}` : ''}</span>${icon.chevronR}</button>`; }).join('');
+  return `${wtLine(s)}${wtHints(s)}<div class="wtlist">${rows}</div><div class="form-row" style="margin-top:12px">${UI.btn('New worktree…', { ic: 'plus', attrs: `data-wtnew="${esc(p.folder)}"` })}
+    ${s.worktree_of ? UI.btn('Remove this worktree…', { ic: 'trash', kind: 'ghost danger', attrs: `data-wtremove="${esc(s.folder)}"` }) : ''}</div>`;
+}
+function diffPage(s, file) {
+  const g = S.git[s.folder] || {}, d = g.diff && g.diff.file === file ? g.diff : null;
+  if (!d || (!d.text && !d.err && d.loading !== false)) return '<p class="note">Loading…</p>';
+  if (d.err) return `<p class="note">${esc(d.err)}</p>`;
+  if (!d.text) return '<p class="note">No changes to show.</p>';
+  return `<div class="dfile">${esc(file)}</div><pre class="diff" tabindex="0" aria-label="Changes in ${esc(file)}">${d.text.split('\n').map(l => `<span class="dl ${l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}\n</span>`).join('')}</pre>${d.truncated ? '<p class="note">Shortened: the file has more changes than fit here.</p>' : ''}`;
+}
+async function diffLoad(folder, file) {
+  const g = S.git[folder] ||= {};
+  if (g.diff?.file === file) return;
+  g.diff = { file, loading: true };
+  try { Object.assign(g.diff, await bridge.call('git.diff', { folder, file })); } catch (e) { g.diff.err = e.message; }
+  g.diff.loading = false;
+  if (cur().sel === folder) renderDetail();
+}
+function pageHTML(s, fr) {
+  switch (fr.page) {
+    case 'settings': return settingsPage(s);
+    case 'ini': return iniPage(s);
+    case 'database': return projectDB(s);
+    case 'git': return gitPane(s);
+    case 'diff': diffLoad(s.folder, fr.arg); return diffPage(s, fr.arg);
+    case 'logs': return logsPage(s);
+    case 'share': return sharePane(s);
+    case 'worktrees': return worktreesPage(s);
+  }
+  return '';
+}
+
+/* the pane itself */
 let detailOpen = false, miniLogAt = {};
+function miniLogEnsure(s) {
+  if (s.served_by === 'valet') return;
+  const kind = logKind(s), k = s.folder + kind;
+  if (miniLogAt[k] && Date.now() - miniLogAt[k].at < 4000) return;
+  miniLogAt[k] = { at: Date.now(), text: miniLogAt[k]?.text };
+  act(async () => {
+    const r = await bridge.call('logs', { kind, folder: s.folder, lines: 60 });
+    const text = r.text || (s.runtime === 'app' ? 'No output yet.' : 'No errors logged.'), was = miniLogAt[k]?.text;
+    miniLogAt[k] = { at: Date.now(), text };
+    if (was !== text && cur().sel === s.folder) renderDetail();
+  });
+}
 function renderDetail() {
   const d = $('#detail'), t = cur();
   const s = t.view === 'projects' && t.sel ? site(t.sel) : null;
@@ -1049,29 +1479,36 @@ function renderDetail() {
   }
   d.classList.toggle('open', !!s);
   $('.pm').classList.toggle('has-detail', !!s);
-  if (!s) { d.innerHTML = ''; return; }
-  const pane = s.git && S.dpane === 'git' ? 'git' : 'details';
-  const gs = S.git[s.folder]?.st;
-  const tabs = s.git ? `<div class="ptabs" role="tablist"><button data-dpane="details" class="${pane === 'details' ? 'on' : ''}" role="tab" aria-selected="${pane === 'details'}">Details</button>
-    <button data-dpane="git" class="${pane === 'git' ? 'on' : ''}" role="tab" aria-selected="${pane === 'git'}">${icon.branch}Git${gs && gs.files?.length ? `<span class="badge">${gs.files.length}</span>` : ''}</button></div>` : '';
-  const changed = setHTML(d, `
-    <div class="dh"><button class="icon-btn back-btn" data-cmd="closedetail" title="Back to projects">${icon.back}</button><span class="tbadge">${typeOf(s).icon()}</span><h2 title="${esc(s.folder)}">${esc(s.name)}</h2>
-      <button class="star ${S.favs.has(s.folder) ? 'on' : ''}" data-fav="${esc(s.folder)}" title="Favorite">${icon.star}</button><span style="flex:1"></span>
-      <button class="icon-btn" data-cmd="closedetail" title="Close (Esc)">${icon.x}</button></div>${tabs}
-    <div class="db">${pane === 'git' ? gitPane(s) : detailsPane(s)}</div>`);
-  if (!changed && pane !== 'git' && miniLogAt[s.folder + (s.installing ? 'site-install' : s.runtime === 'app' ? 'site-app' : 'site-error')] && Date.now() - miniLogAt[s.folder + (s.installing ? 'site-install' : s.runtime === 'app' ? 'site-app' : 'site-error')].at < 4000) return;
-  if (pane === 'git') { const g = S.git[s.folder]; if (!g || (!g.busy && Date.now() - g.at > 30000)) gitLoad(s.folder); return; }
-  if (s.served_by !== 'valet') {
-    const kind = s.installing ? 'site-install' : s.runtime === 'app' ? 'site-app' : 'site-error';
-    const k = s.folder + kind, el = $('#miniLog');
-    if (miniLogAt[k] && Date.now() - miniLogAt[k].at < 4000) { if (el) el.innerHTML = miniLogHTML(miniLogAt[k].text, s); return; }
-    act(async () => {
-      const r = await bridge.call('logs', { kind, folder: s.folder, lines: 14 });
-      const text = r.text || (s.runtime === 'app' ? 'No output yet.' : 'No errors logged.');
-      miniLogAt[k] = { at: Date.now(), text };
-      const box = $('#miniLog'); if (box) box.innerHTML = miniLogHTML(text, s);
-    });
+  if (!s) { d.innerHTML = ''; d._html = null; PG.own = ''; PG.stack = []; PG.edit = null; return; }
+  const own = mainOf(s).folder;
+  if (PG.own !== own) { PG.own = own; PG.stack = []; PG.edit = null; PG.dir = 0; } // a project opens on its root; another worktree keeps the place
+  if (PG.edit && !PG.edit.startsWith(s.folder + '|')) PG.edit = null;
+  if (mainOf(s).git && (s.worktree_of || wtsOf(s.folder).length)) wtEnsure(mainOf(s).folder);
+  if (s.git) gitEnsure(s.folder);
+  autoCheck(s.folder);
+  miniLogEnsure(s);
+  let fr = pgTop();
+  if (fr && PLACES[fr.page] && !placesOf(s).includes(fr.page)) { PG.stack = []; fr = null; }
+  const ae = document.activeElement;
+  if (ae && d.contains(ae) && (ae.id === 'gitMsg' || ae.matches?.('input[data-field], select[data-field]'))) return; // never pull a field out from under the typing
+  const cls = PG.dir > 0 ? 'pg-in' : PG.dir < 0 ? 'pg-back' : '';
+  const keep = !cls && ae && d.contains(ae) && ae.matches?.('[data-push]') ? focusKey(ae) : null; // a background refresh keeps keyboard focus where it was
+  const changed = setHTML(d, `<div class="pgwrap">${fr ? subHeader(s, fr) : rootHeader(s)}<div class="db" data-page="${fr ? esc(fr.page) : 'root'}">${fr ? pageHTML(s, fr) : rootBody(s)}</div></div>`);
+  if (!changed) return;
+  PG.dir = 0;
+  if (cls) $('#detail .pgwrap')?.classList.add(cls);
+  const db = $('#detail .db');
+  if (PG.restore) {
+    const r = PG.restore; PG.restore = null;
+    if (db) db.scrollTop = r.scroll;
+    const el = [...d.querySelectorAll('[data-push]')].find(x => focusKey(x) === r.focus);
+    if (el) el.focus({ preventScroll: true });
+  } else if (keep) {
+    const el = [...d.querySelectorAll('[data-push]')].find(x => focusKey(x) === keep);
+    if (el) el.focus({ preventScroll: true });
   }
+  if (PG.focusField) { const f = PG.focusField; PG.focusField = ''; const el = d.querySelector(`[data-field="${f}"]`); if (el) { el.focus(); if (el.select) el.select(); } }
+  if (cls) setTimeout(() => $('#detail .pgwrap')?.classList.remove('pg-in', 'pg-back'), 260);
 }
 // Recent log lines in a project's panel: newest last, one per row with time and level, repeats folded,
 // paths shortened to the project (./) or your home folder (~)
@@ -1109,69 +1546,466 @@ function projectDB(s) {
       <div class="pdb-acts">${missing ? UI.btn('Copy from MAMP PRO', { ic: 'import', kind: 'ghost', attrs: 'data-view="import"' })
         : !mamp ? `${d?.owner ? UI.btn('Connect', { ic: 'plugZap', kind: 'ghost', attrs: `data-mysqlconnect="${esc(name)}"`, title: 'Settings for .env and other apps' }) : ''}${UI.btn('Backups', { ic: 'backup', kind: 'ghost', attrs: `data-dbbackups="${esc(name)}"` })}` : ''}</div></div>`;
 }
-function detailsPane(s) {
-  const valet = s.served_by === 'valet', php = s.runtime === 'php', app = s.runtime === 'app';
-  const phpOpts = (S.status?.php || []).map(p => `<option value="${p.version}" ${p.version === s.php ? 'selected' : ''}>PHP ${p.version} (${p.full})</option>`).join('');
-  const detected = TYPES[s.framework?.kind]?.label || 'Not a website';
-  const kindOpts = [['', `Detected: ${detected}`], ['php', 'PHP'], ['laravel', 'Laravel'], ['wordpress', 'WordPress'], ['static', 'Static HTML'], ['nextjs', 'Next.js'], ['node', 'Node (npm run dev)'], ['command', 'Custom command'], ['docker', 'Docker / any command'], ['other', 'Not a website']]
-    .map(([v, l]) => `<option value="${v}" ${(s.kind || '') === v ? 'selected' : ''}>${l}</option>`).join('');
-  const needsDeps = (s.problems || []).some(p => /not installed \(node_modules|Composer packages/.test(p));
-  const imported = s.imported_from ? `<p class="note">Was <b>${esc(s.imported_from.name)}</b> in ${s.imported_from.source === 'mamp-pro' ? 'MAMP PRO' : esc(s.imported_from.source)}${s.imported_from.php ? ' · PHP ' + esc(s.imported_from.php) : ''}.</p>` : '';
-  const envCount = Object.keys(s.env_vars || {}).length, iniCount = Object.keys(s.php_ini || {}).length;
-  const narrow = $('.pm')?.classList.contains('lt-pm-880'); // chips row instead of a form when space is tight
-  const sel = (field, opts, ic, dis) => `<label class="pchip ${dis ? 'disabled' : ''}">${ic}<select data-field="${field}" ${dis ? 'disabled' : ''} aria-label="${field}">${opts}</select></label>`;
-  const chips = `<div class="pchips">
-      ${valet || s.runtime === 'none' ? `<span class="pchip disabled"><span class="dot ${valet ? 'on' : 'off'}"></span>${valet ? 'Running (Valet)' : 'Not a website'}</span>`
-        : `<label class="pchip" title="${s.enabled ? 'Switch off' : 'Switch on'}"><input type="checkbox" data-field="enabled" ${s.enabled ? 'checked' : ''} aria-label="Running"><span class="dot ${s.enabled ? 'on' : 'off'}"></span>${s.enabled ? 'Running' : 'Off'}</label>`}
-      ${sel('kind', kindOpts, typeOf(s).icon(), valet)}
-      ${php ? sel('php', phpOpts, icon.php, valet) + sel('db_server', `<option value="mamp" ${s.db_server === 'mamp' ? 'selected' : ''}>MAMP PRO MySQL</option><option value="localsites" ${s.db_server === 'localsites' ? 'selected' : ''}>LocalSites MySQL</option>`, icon.db, valet) : ''}
-      ${s.git?.branch ? `<button class="pchip" data-dpane="git">${icon.branch}${esc(s.git.branch)}</button>` : ''}
-      ${s.enabled || valet ? `<button class="pchip" data-openurl="${esc(s.folder)}">${icon.globe}${esc(s.domain)}</button>` : ''}
-    </div>`;
-  const prop = (html) => narrow ? '' : html;
-  return `${narrow ? chips : ''}
-      ${s.problems?.length ? `<div class="callout warn">${icon.alertCircle}<div>${s.problems.map(esc).join('<br>')}
-        ${needsDeps ? `<div style="margin-top:8px"><button class="btn sm" data-install="${esc(s.folder)}" ${s.installing ? 'disabled' : ''}>${s.installing ? '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Installing…' : `${icon.download}Install dependencies`}</button></div>` : ''}</div></div>` : ''}
-      ${valet ? `<div class="callout">${icon.info}<div>Served by <b>Laravel Valet</b> at <a data-openurl="${esc(s.folder)}">${esc(s.domain)}</a>${s.php ? ` with PHP ${esc(s.php)}` : ''}. Valet keeps managing it; LocalSites shows it so all your projects are in one place.
-        <div style="margin-top:8px"><button class="btn sm" data-takeover="${esc(s.folder)}">${icon.login}Serve with LocalSites instead…</button></div></div></div>` : ''}
-      ${prop(`<div class="prop chipped"><label>Status</label><div class="form-row">${valet ? '<span class="note">Running (Valet)</span>' : s.runtime === 'none' ? '<span class="note">Not a website. Set a type to serve it.</span>'
-        : `<label class="switch"><input type="checkbox" data-field="enabled" ${s.enabled ? 'checked' : ''}><span></span></label><span class="note">${s.enabled ? 'Running' : 'Off'}</span>`}</div></div>
-      <div class="prop chipped"><label>Type</label><select class="input" data-field="kind" ${valet ? 'disabled' : ''}>${kindOpts}</select></div>`)}
-      ${s.type === 'command' || s.type === 'docker' ? `<div class="prop"><label>Command</label><input class="input mono" data-field="command" value="${esc(s.command || '')}" placeholder="${s.type === 'docker' ? 'docker compose up' : 'python manage.py runserver {port}'}" spellcheck="false"></div>
-        ${s.type === 'docker' ? `<div class="prop"><label>Port</label><input class="input mono" data-field="port" value="${esc(s.port || '')}" placeholder="8080" inputmode="numeric" spellcheck="false"></div>
-        <p class="note">The command runs in the project folder; the address forwards to this port on 127.0.0.1 (publish it in your compose file, e.g. <code>"127.0.0.1:8080:80"</code>).</p>`
-        : `<p class="note">Runs in the project folder. <code>{port}</code> is replaced; <code>PORT</code> is also set. Listen on 127.0.0.1.</p>`}` : ''}
-      <div class="prop"><label>Address</label><input class="input" data-field="domain" value="${esc(s.domain)}" spellcheck="false" ${valet ? 'disabled' : ''}></div>
-      ${php ? `${prop(`<div class="prop chipped"><label>PHP</label><select class="input" data-field="php" ${valet ? 'disabled' : ''}>${phpOpts}</select></div>`)}
-        ${s.framework?.php_requirement ? `<p class="note">composer.json needs PHP <code>${esc(s.framework.php_requirement)}</code>.</p>` : ''}
-        <div class="prop"><label>Web root</label><input class="input" data-field="docroot" value="${esc(s.docroot)}" placeholder="(project folder)" spellcheck="false" ${valet ? 'disabled' : ''}></div>
-        ${valet ? '' : `<div class="prop"><label>Web server</label><select class="input" data-field="web_server"><option value="apache" ${s.web_server !== 'nginx' ? 'selected' : ''}>Apache (.htaccess works)</option><option value="nginx" ${s.web_server === 'nginx' ? 'selected' : ''}>Nginx</option></select></div>
-        ${s.web_server === 'nginx' ? '<p class="note">Nginx ignores .htaccess files. Pretty URLs fall back to index.php, like Laravel and WordPress expect.</p>' : ''}
-        <div class="prop"><label>Xdebug</label><div class="form-row">${UI.toggle(!!s.xdebug, 'data-field="xdebug"', 'Xdebug')}<span class="note">${s.xdebug ? 'Debugging on port 9003' : 'Off'}</span></div></div>
-        ${s.xdebug ? xdebugHint(s.php) : ''}`}
-        ${prop(`<div class="prop chipped"><label>MySQL</label><select class="input" data-field="db_server" ${valet ? 'disabled' : ''}>
-          <option value="mamp" ${s.db_server === 'mamp' ? 'selected' : ''}>MAMP PRO MySQL</option>
-          <option value="localsites" ${s.db_server === 'localsites' ? 'selected' : ''}>LocalSites MySQL 8.4</option></select></div>`)}` : ''}
-      ${app ? `<div class="prop"><label>Dev server</label><div class="note">${s.port ? `127.0.0.1:${s.port}` : 'Port assigned when switched on'}${s.framework?.package_manager ? ` · ${esc(s.framework.package_manager)}` : ''}${s.framework?.node_version ? ` · Node ${esc(s.framework.node_version)}` : ''}</div></div>` : ''}
-      ${!valet && s.runtime !== 'none' ? `<div class="prop"><label>${app ? 'Environment' : 'Overrides'}</label><div class="form-row">
-        ${app ? `<button class="btn sm" data-envedit="${esc(s.folder)}">${icon.key}Variables${envCount ? `<span class="badge">${envCount}</span>` : ''}</button>` : ''}
-        ${php ? `<button class="btn sm" data-iniedit="${esc(s.folder)}">${icon.sliders}php.ini${iniCount ? `<span class="badge">${iniCount}</span>` : ''}</button>` : ''}</div></div>` : ''}
-      ${imported}${s.managed_by ? `<p class="note">Settings from <code>${esc(s.managed_by)}</code> override these.</p>` : ''}
-      ${s.runtime === 'php' && s.served_by !== 'valet' ? projectDB(s) : ''}
-      ${s.runtime !== 'none' ? sharePane(s) : ''}
-      <div class="st">Open</div>${openSplit(s)}
-      ${s.git ? `<div class="st">Git<span class="spacer"></span><button class="btn ghost sm" data-dpane="git">${icon.branch}Open git</button></div>
-        <div class="kv"><span>Branch</span><span class="form-row" style="gap:8px">${s.git.branch ? branchChip(s.git.branch, `data-dpane="git"`) : '<span class="note">No branch yet</span>'}${S.git[s.folder]?.st?.files?.length ? `<span class="note">${plural(S.git[s.folder].st.files.length, 'change')}</span>` : ''}</span></div>
-        ${s.git.account ? `<div class="kv"><span>Account</span><span class="form-row" style="gap:6px">${hostIcon(s.git.host)}${esc(s.git.account)}${s.git.host && !/\./.test(s.git.host) ? ` <span class="note">(SSH alias ${esc(s.git.host)})</span>` : ''}</span></div>` : ''}
-        ${s.git.repo ? `<div class="kv"><span>Repository</span><span>${esc(s.git.repo)}</span></div>` : ''}` : ''}
-      ${!valet && s.runtime !== 'none' ? `<div class="st">Connection<span class="spacer"></span><button class="btn ghost sm" data-check="${esc(s.folder)}" ${s.enabled ? '' : 'disabled'}>${icon.doctor}Check</button></div>
-      <div id="siteChecks">${S.checks[s.folder] ? checksTable(S.checks[s.folder], false) : '<p class="note" style="margin:0">Tests DNS, the server, the database connection and HTTPS, like a browser would.</p>'}</div>` : ''}
-      ${!valet ? `<div class="st">${app ? 'Dev server output' : s.installing ? 'Install output' : 'Recent errors'}<span class="spacer"></span><button class="btn ghost sm" data-projlog="${esc(s.folder)}">${icon.logs}All logs</button></div>
-      <div class="ml" id="miniLog">${miniLogHTML(miniLogAt[s.folder + (s.installing ? 'site-install' : app ? 'site-app' : 'site-error')]?.text, s)}</div>` : ''}
-      <div class="st">Folder</div><div class="note" style="word-break:break-all">${esc(s.path)}</div>
-      <div class="form-row proj-manage">${valet ? '<span class="note">Served by Laravel Valet: rename or remove it in Valet.</span>' : `${UI.btn('Rename…', { ic: 'edit', kind: 'ghost', attrs: `data-projrename="${esc(s.folder)}"` })}
-        ${UI.btn('Hide', { ic: 'eyeOff', kind: 'ghost', attrs: `data-projhide="${esc(s.folder)}"`, title: 'Stop listing and serving it; the folder stays' })}
-        ${UI.btn('Move to Trash…', { ic: 'trash', kind: 'ghost danger', attrs: `data-projtrash="${esc(s.folder)}"` })}`}</div>`;
+/* --- worktrees inside a project --- */
+// worktree.status for a project, cached for 20 seconds (it runs git)
+function wtEnsure(parent, force = false) {
+  const c = S.wtc[parent] ||= {};
+  if (c.busy || (!force && c.at && Date.now() - c.at < 20000)) return;
+  c.busy = true;
+  bridge.call('worktree.status', { folder: parent }).then(l => { c.list = l || []; c.err = ''; }).catch(e => { c.err = e.message; })
+    .finally(() => { c.busy = false; c.at = Date.now(); const t = cur().sel && site(cur().sel); if (t && mainOf(t).folder === parent) renderDetail(); });
+}
+const wtState = (w) => (S.wtc[mainOf(w).folder]?.list || []).find(x => x.id === w.folder);
+function wtSwitcher(s) {
+  const p = mainOf(s);
+  if (!p.git || p.worktree_of) return '';
+  const wts = wtsOf(p.folder);
+  const btn = (x, label) => `<button data-proj="${esc(x.folder)}" class="${x.folder === s.folder ? 'on' : ''}" role="tab" aria-selected="${x.folder === s.folder}" title="${esc(x.folder === p.folder ? 'The project itself' : 'Worktree ' + label)}">${x.folder === p.folder ? '' : `<span class="dot ${x.enabled ? 'on' : 'off'}"></span>`}<span class="bn">${esc(label)}</span></button>`;
+  return `<div class="wtbar"><div class="seg wtseg" role="tablist" aria-label="Branch">${btn(p, p.git.branch || 'main')}${wts.map(w => btn(w, wtLabel(w))).join('')}
+    <button data-wtnew="${esc(p.folder)}" title="New worktree (B)">${icon.plus}New</button></div></div>`;
+}
+function wtMenu() {
+  const s = cur().sel && site(cur().sel), anchor = $('#detail .wtseg');
+  if (!s || !anchor) return;
+  const p = mainOf(s);
+  menuAt(anchor, [p, ...wtsOf(p.folder)].map(x => `<button data-wtgo="${esc(x.folder)}" class="${x.folder === s.folder ? 'cur' : ''}">${x.folder === s.folder ? icon.check : icon.branch}<span>${esc(x.folder === p.folder ? p.git?.branch || p.name : wtLabel(x))}</span></button>`).join('')
+    + `<hr><button data-wtnew="${esc(p.folder)}">${icon.plus}<span>New worktree…</span></button>`, 'fmenu');
+}
+// One line on a worktree's page: whose settings it uses, and how far it is from the project's branch
+function wtLine(s) {
+  if (!s.worktree_of) return '';
+  const p = mainOf(s), st = wtState(s), editing = S.wtEdit.has(s.folder);
+  const dbn = s.database || s.env?.database || s.wp_database;
+  const facts = [s.runtime === 'php' ? `PHP ${s.php}` : '', s.runtime === 'php' ? `web root ${s.docroot || 'project folder'}` : '', dbn ? `database ${dbn}` : ''].filter(Boolean).join(' · ');
+  const settings = s.overridden ? `<div class="wtline"><span>Has its own settings${facts ? ': ' + esc(facts) : ''}</span>${UI.btn(`Use ${p.name}’s settings again`, { kind: 'ghost', attrs: `data-wtreset="${esc(s.folder)}"` })}</div>`
+    : `<div class="wtline"><span>Uses ${esc(p.name)}’s settings${facts ? ': ' + esc(facts) : ''}</span>${UI.btn(editing ? 'Cancel' : 'Override', { kind: 'ghost', attrs: `data-wtoverride="${esc(s.folder)}"` })}</div>`;
+  const sync = st && !st.error ? `<div class="wtline note">ahead ${st.ahead} · behind ${st.behind}${st.base ? ' vs ' + esc(st.base) : ''} · ${st.dirty} uncommitted</div>` : '';
+  return settings + sync;
+}
+// Gentle hints on the project page: merged branches and worktrees whose folder is gone
+function wtHints(s) {
+  if (s.worktree_of) return '';
+  const list = S.wtc[s.folder]?.list || [];
+  return list.map(w => {
+    if (w.missing) return `<div class="callout">${icon.info}<div>${esc(w.branch)}’s folder is gone. Clean up? ${UI.btn('Clean up', { attrs: `data-wtprune="${esc(s.folder)}"` })}</div></div>`;
+    if (w.merged && w.dirty === 0 && (w.ahead || w.behind)) return `<div class="callout">${icon.info}<div>${esc(w.branch)} is merged into ${esc(w.base || s.git?.branch || 'the project')}. Remove it? ${UI.btn('Remove', { attrs: `data-wtremove="${esc(w.id)}"` })}</div></div>`;
+    return '';
+  }).join('');
+}
+
+const closeDlg = () => $('#keysOverlay').classList.remove('open');
+const SPIN = '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>';
+// New worktree: pick or type a branch, see the address, choose what to copy, watch it get ready
+async function newWorktree(folder, prefill = '') {
+  const p = mainOf(site(folder));
+  if (!p) return;
+  const [br] = await Promise.all([act(() => bridge.call('worktree.branches', { folder: p.folder }), 'New worktree'), act(loadDBs)]);
+  if (!br) return;
+  const byName = new Map();
+  for (const b of br.branches || []) { // one entry per branch name; a local branch wins over its remote copy
+    const o = byName.get(b.name);
+    if (!o || (o.remote && !b.remote)) byName.set(b.name, { ...b, worktree: b.worktree || o?.worktree || '' });
+    else if (b.worktree && !o.worktree) o.worktree = b.worktree;
+  }
+  const opts = [...byName.values()], locals = opts.filter(b => !b.remote);
+  const dbn = p.database || p.env?.database || p.wp_database;
+  const hasDB = !!dbn && p.db_server !== 'mamp' && ((S.dbs || []).some(d => d.name === dbn) || (S.pgdbs || []).some(d => d.name === dbn));
+  const token = String(Date.now());
+  const done = dialog(`<h3>New worktree</h3><p class="note">Check a branch out into its own folder and address, next to ${esc(p.name)}.</p>
+    <div id="wtForm">
+      <label class="c-field"><span>Branch</span><input class="input" id="wtBranch" style="width:100%" placeholder="feature/login" spellcheck="false" autocomplete="off" aria-label="Branch"></label>
+      <div class="wt-list" id="wtList"></div>
+      <div class="note wt-new" id="wtNewBox" hidden>New branch from <select class="input sm" id="wtBase" aria-label="Start from">${locals.map(b => `<option value="${esc(b.name)}" ${b.current || b.name === br.current ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
+      <p class="note" style="margin:8px 0">Address <code id="wtAddr"></code></p>
+      <label class="form-row note"><input type="checkbox" id="wtEnv" ${p.env ? 'checked' : 'disabled'}> Copy .env${p.env ? '' : ' (this project has none)'}</label>
+      <label class="form-row note"><input type="checkbox" id="wtInstall" checked> Install dependencies</label>
+      ${hasDB ? `<div class="note" style="margin-top:8px">Database</div>
+        <label class="form-row note"><input type="radio" name="wtdb" value="share" checked> Share ${esc(dbn)}</label>
+        <label class="form-row note"><input type="radio" name="wtdb" value="copy"> Copy it as a new database</label>` : ''}
+      <p class="note wt-err" id="wtErr" role="alert" hidden></p>
+      <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" id="wtCreate">Create</button></div>
+    </div>`);
+  const box = $('#keysDialog'); box.dataset.wt = token;
+  const inp = $('#wtBranch'), list = $('#wtList'), err = $('#wtErr'), q = (id) => document.getElementById(id);
+  const current = () => byName.get(inp.value.trim());
+  const upd = () => {
+    const v = inp.value.trim(), m = current(), low = v.toLowerCase();
+    const shown = opts.filter(b => !low || b.name.toLowerCase().includes(low)).slice(0, 8);
+    list.innerHTML = v && m && !m.worktree && shown.length === 1 ? '' : shown.map(b => `<button class="wt-opt" data-wtpick="${esc(b.name)}" ${b.worktree ? 'disabled' : ''}>${icon.branch}<span>${esc(b.name)}</span><span class="note">${b.worktree ? 'already open' : b.remote ? 'remote' : b.current ? 'current' : ''}</span></button>`).join('');
+    q('wtNewBox').hidden = !v || !!m;
+    q('wtAddr').textContent = v ? `https://${wtSlug(v)}.${p.domain}` : `https://<branch>.${p.domain}`;
+    err.hidden = true;
+  };
+  inp.oninput = upd;
+  if (prefill) { inp.value = prefill; upd(); }
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } };
+  list.onclick = (e) => { const b = e.target.closest('[data-wtpick]'); if (b && !b.disabled) { inp.value = b.dataset.wtpick; upd(); inp.focus(); } };
+  upd();
+  const fail = (m) => { err.textContent = m; err.hidden = false; };
+  q('wtCreate').onclick = () => create();
+
+  async function create() {
+    const name = inp.value.trim(), m = current();
+    if (!name) return fail('Type a branch name.');
+    if (m?.worktree) return fail(`${name} is already open as a worktree.`);
+    const env = q('wtEnv').checked, install = q('wtInstall').checked, db = document.querySelector('input[name="wtdb"]:checked')?.value || 'share';
+    const params = { folder: p.folder, branch: m ? m.ref : name, copy_env: env, install, database: db };
+    if (!m) params.base = q('wtBase').value;
+    const plan = [['worktree', 'Creating worktree'], ...(env ? [['env', 'Copying .env']] : []), ...(db === 'copy' ? [['database', 'Copying database']] : []), ...(install ? [['install', 'Installing packages']] : []), ['start', 'Starting'], ['ready', 'Ready']];
+    const st = Object.fromEntries(plan.map(([id]) => [id, { s: 'wait', d: '' }]));
+    const live = () => box.dataset.wt === token && $('#keysOverlay').classList.contains('open');
+    let foot = `<button class="btn ghost" data-dlg="cancel">Close</button>`;
+    const draw = (head = `Creating ${name}`) => {
+      if (!live()) return;
+      box.innerHTML = `<h3>${esc(head)}</h3><ul class="wt-steps">${plan.map(([id, label]) => { const x = st[id];
+        return `<li class="${x.s}"><span class="wt-ic">${x.s === 'run' ? SPIN : x.s === 'done' ? icon.check : x.s === 'warn' ? icon.alertCircle : x.s === 'skip' ? '–' : ''}</span><span>${esc(label)}${x.d ? `<span class="note"> · ${esc(x.d)}</span>` : ''}</span></li>`; }).join('')}</ul>
+        <p class="note">You can close this. It keeps working.</p><div class="form-row" style="justify-content:flex-end;margin-top:16px">${foot}</div>`;
+      box.querySelectorAll('[data-dlg]').forEach(b => { b.onclick = closeDlg; });
+      box.querySelector('[data-wtopen]')?.addEventListener('click', (e) => { closeDlg(); openWeb(e.currentTarget.dataset.wtopen); });
+    };
+    await longOp(`Creating worktree ${name}`, async () => {
+    st.worktree.s = 'run'; draw();
+    let res;
+    try { res = await bridge.call('worktree.add', params); } catch (e) {
+      if (live()) { st.worktree = { s: 'warn', d: e.message }; draw('Could not create the worktree'); return null; }
+      return { text: 'New worktree: ' + e.message, kind: 'err' };
+    }
+    S.wtc = {}; S.wtOpen.add(p.folder); saveUI();
+    for (const x of res.steps || []) {
+      if (!st[x.step]) continue;
+      st[x.step] = { s: x.ok ? 'done' : /^skipped|nothing to install/.test(x.detail) ? 'skip' : 'warn', d: x.step === 'worktree' ? '' : x.detail };
+    }
+    st.start.s = 'run'; draw();
+    let w = null;
+    const sawInstall = st.install?.s === 'done'; // the install started in the background
+    for (let i = 0; i < 600; i++) {
+      await act(loadSites); w = site(res.folder);
+      const installing = !!w?.installing;
+      if (sawInstall) st.install.s = installing ? 'run' : 'done';
+      if (w?.enabled) st.start = { s: 'done', d: '' };
+      else if (w) st.start = { s: 'skip', d: `off, like ${p.name}` };
+      if (w && !installing) break;
+      draw(); await new Promise(r => setTimeout(r, 1000));
+    }
+    let on = !!w?.enabled && !!w.url;
+    if (on) {
+      st.ready.s = 'run'; draw();
+      on = !!(await bridge.call('sites.ready', { folder: res.folder, timeout_ms: 20000 }).catch(() => null))?.ready;
+    }
+    st.ready = { s: on ? 'done' : 'skip', d: on ? '' : w?.enabled ? 'not answering yet' : `switch it on to open it` };
+    foot = `<button class="btn ghost" data-dlg="cancel">Done</button>${on ? `<button class="btn primary" data-wtopen="${esc(w.url)}">Open ${esc(w.url)}</button>` : ''}`;
+    draw(`${name} is ready`);
+    await refresh();
+    return live() ? null : { text: `${name} is ready`, action: on ? { label: 'Open', attrs: `data-openurl="${esc(res.folder)}"` } : null };
+    });
+  }
+  return done;
+}
+
+/* ------------------------------------------------------- New project wizard */
+// Step 1: where does the project come from? Step 2: what that needs. Step 3: the steps the service takes
+// (projects.new_status). Closing the dialog keeps the work going as an ordinary progress toast.
+const NP_KINDS = [['laravel', 'Laravel'], ['wordpress', 'WordPress'], ['nextjs', 'Next.js'], ['php', 'PHP'], ['static', 'Static HTML']];
+const NP_PHP_MIN = { laravel: [8, 2], wordpress: [7, 4] };
+const NP_CHOICES = [
+  ['new', 'plus', 'New project', 'Laravel, WordPress, Next.js, PHP or plain HTML.'],
+  ['git', 'branch', 'From Git', 'Clone a repository.'],
+  ['folder', 'folder', `A folder on this ${OS_NAME}`, 'Add a project that already exists.'],
+  ['import', 'import', 'Import from MAMP or Valet', 'Bring projects and databases over.'],
+];
+const NP_URL = /^(https:\/\/[^\s/]+\/\S+|ssh:\/\/\S+|[\w.-]+@[\w.-]+:\S+|\/\S+)$/;
+let NP = null;
+const npFresh = () => ({ open: true, step: 1, choice: 'new', kind: 'laravel', name: '', php: '', phpTouched: false, db: true, dbTouched: false,
+  wpUser: 'admin', wpEmail: '', root: 0, gitUrl: '', branch: '', probe: null, probing: false, folder: '', job: null, jobId: '', err: '', busy: false });
+const npRoots = () => { const st = S.status; return st?.roots?.length ? st.roots : [{ path: st?.sites_root || '', label: 'localhost' }]; };
+const npRootOK = () => npRoots().map((r, i) => [r, i]).filter(([r]) => r.layout !== 'groups');
+const npTilde = (p) => String(p || '').replace(/^\/(?:Users|home)\/[^/]+/, '~');
+const npTLD = () => S.settings?.tld || (S.sites[0]?.domain || '').split('.').pop() || 'test';
+const npVer = (v) => String(v).split('.').map(Number);
+function npDefaultPHP(kind) {
+  const min = NP_PHP_MIN[kind] || [0, 0];
+  const ok = (S.status?.php || []).map(p => p.version).filter(v => { const [a, b] = npVer(v); return a > min[0] || a === min[0] && b >= min[1]; });
+  ok.sort((x, y) => { const a = npVer(x), b = npVer(y); return b[0] - a[0] || b[1] - a[1]; });
+  return ok[0] || '';
+}
+const npUsesPHP = (n) => n.choice === 'new' && ['laravel', 'wordpress', 'php'].includes(n.kind);
+function npKind(kind) { // the type changed: what was not typed by hand follows it
+  NP.kind = kind;
+  if (!NP.phpTouched) NP.php = npDefaultPHP(kind);
+  if (!NP.dbTouched) NP.db = kind === 'laravel' || kind === 'wordpress';
+}
+function npName() { return NP.choice === 'git' ? (NP.name || npRepoName(NP.gitUrl)) : NP.choice === 'folder' ? (NP.name || NP.folder.split('/').filter(Boolean).pop() || '') : NP.name; }
+const npRepoName = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop();
+function npNameProblem() {
+  const n = npName().trim();
+  if (!n || NP.choice === 'folder') return { err: '' };
+  if (NP.choice === 'new' && NP.kind === 'nextjs' && !/^[a-z0-9][a-z0-9._-]*$/.test(n)) return { err: 'For a Next.js project use lowercase letters, digits, dashes and dots.' };
+  if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$/.test(n) || n.endsWith('.')) return { err: 'Use letters, digits, spaces, dots, dashes and underscores.' };
+  const r = npRoots()[NP.root];
+  if (r && S.sites.some(s => s.path === `${r.path}/${n}`)) return { err: `A project called ${n} is already there.` };
+  return { err: '' };
+}
+function npPreview() {
+  const n = npName().trim(), r = npRoots()[NP.root];
+  if (!n || !r) return '';
+  return `${npTilde(r.path)}/${n} → https://${npSlug(n)}.${npTLD()}`;
+}
+const npSlug = (n) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'site';
+function npReady() { // can step 2 go on?
+  if (NP.choice === 'new') return !!NP.name.trim() && !npNameProblem().err && !(NP.kind === 'wordpress' && npWPProblem());
+  if (NP.choice === 'git') return NP_URL.test(NP.gitUrl.trim()) && NP.probe?.ok === true && !npNameProblem().err;
+  if (NP.choice === 'folder') return !!NP.folder.trim().startsWith('/');
+  return false;
+}
+function npWPProblem() {
+  if (!/^[A-Za-z0-9_.-]{1,60}$/.test(NP.wpUser)) return 'The admin username may use letters, digits, dots, dashes and underscores.';
+  if (NP.wpEmail && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(NP.wpEmail)) return 'Enter a valid email address.';
+  return '';
+}
+function npOpen() {
+  NP = npFresh();
+  NP.php = npDefaultPHP('laravel');
+  NP.root = (npRootOK()[0] || [0, 0])[1];
+  const p = dialog('<div id="npBody"></div>');
+  const box = $('#keysDialog'); box.classList.add('np'); box.tabIndex = -1;
+  box.onclick = npClick; box.oninput = npInput; box.onchange = npChange; box.addEventListener('keydown', npKey);
+  p.then(() => npClosed());
+  npRender();
+  return p;
+}
+function npClosed() { const box = $('#keysDialog'); box.classList.remove('np'); box.onclick = null; box.oninput = null; box.onchange = null; box.removeEventListener('keydown', npKey); if (NP) { NP.open = false; clearTimeout(NP.probeT); } }
+function npClose() { closeDlg(); npClosed(); }
+function npSelect(id, list, val, attr) { return `<select class="input" id="${id}" ${attr} aria-label="${esc(id)}">${list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`; }
+function npRender(keep = true) {
+  const box = $('#npBody'); if (!box || !NP || !NP.open) return;
+  const ae = document.activeElement, inBody = !!ae && box.contains(ae) && ae !== box, pos = inBody && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
+  const key = !keep || !inBody ? '' : ae.id ? '#' + ae.id : ae.dataset.np ? `[data-np="${ae.dataset.np}"]` : ae.dataset.npchoice ? `[data-npchoice="${ae.dataset.npchoice}"]` : ae.dataset.npkind ? `[data-npkind="${ae.dataset.npkind}"]` : ae.dataset.npretry ? `[data-npretry="${ae.dataset.npretry}"]` : '';
+  const n = NP, head = (t, sub = '') => `<div class="np-top"><h3>${esc(t)}</h3><span class="note">Step ${n.step} of 3</span></div>${sub ? `<p class="note">${esc(sub)}</p>` : ''}`;
+  let body, foot;
+  if (n.step === 1) {
+    body = `${head('What are you starting from?')}<div class="np-choices" role="radiogroup" aria-label="What are you starting from?">${NP_CHOICES.map(([id, ic, t, d]) =>
+      `<button class="start" role="radio" aria-checked="${n.choice === id}" data-npchoice="${id}"><span class="st-ic">${icon[ic]}</span><span class="st-t">${esc(t)}</span><span class="st-d">${esc(d)}</span></button>`).join('')}</div>`;
+    foot = `<button class="btn ghost" data-np="close">Cancel</button>`;
+  } else if (n.step === 2) {
+    const title = { new: 'New project', git: 'From Git', folder: `A folder on this ${OS_NAME}`, import: 'Import from MAMP or Valet' }[n.choice];
+    body = head(title) + npStep2();
+    foot = `<button class="btn ghost" data-np="back">${icon.back}Back</button>${n.choice === 'import' ? '' : `<button class="btn primary" id="npGo" data-np="create" ${npReady() && !n.busy ? '' : 'disabled'}>${n.choice === 'folder' ? 'Add project' : 'Create project'}</button>`}`;
+  } else {
+    body = head(n.job?.state === 'done' ? `${n.job.folder || npName()} is ready` : n.job?.state === 'failed' ? 'Could not finish' : `Creating ${npName() || 'your project'}`) + npProgress();
+    foot = npFoot();
+  }
+  const html = `${body}<div class="form-row np-foot">${foot}</div>`;
+  if (box._html === html) return;
+  box.innerHTML = html; box._html = html;
+  const def = () => n.step === 1 ? box.querySelector(`[data-npchoice="${n.choice}"]`) : n.step === 2 ? box.querySelector('#npName, #npUrl, #npFolder') : box.querySelector('.btn.primary') || box.querySelector('[data-np="close"]');
+  const el = (key && box.querySelector(key)) || def() || $('#keysDialog');
+  el.focus({ preventScroll: true });
+  if (key && pos && el.setSelectionRange) try { el.setSelectionRange(...pos); } catch (_) { /* not a text field */ }
+}
+function npStep2() {
+  const n = NP, roots = npRootOK(), prob = npNameProblem(), pv = npPreview();
+  const field = (label, ctl, hint = '', tag = 'label') => `<${tag} class="c-field"><span>${esc(label)}</span>${ctl}${hint ? `<span class="hint">${hint}</span>` : ''}</${tag}>`;
+  const rootRow = roots.length > 1 ? field('Projects folder', npSelect('npRoot', roots.map(([r, i]) => [i, `${r.label} (${npTilde(r.path)})`]), n.root, '')) : '';
+  const nameRow = (ph) => `${field('Name', `<input class="input ${prob.err ? 'invalid' : ''}" id="npName" value="${esc(n.name || (n.choice === 'git' ? npRepoName(n.gitUrl) : ''))}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off">`, esc(pv))}${prob.err ? `<p class="note wt-err" role="alert">${esc(prob.err)}</p>` : ''}`;
+  const phpList = (S.status?.php || []).map(p => [p.version, `PHP ${p.version}`]);
+  const dbRow = (locked) => field('Database', `<span class="form-row">${UI.toggle(n.db, `id="npDb" ${locked ? 'disabled' : ''}`, 'Make a database')}<span class="note">${locked ? 'WordPress always has one.' : n.db ? 'A MySQL database and login are made.' : 'No database.'}</span></span>`, '', 'div');
+  let h = '';
+  if (n.choice === 'new') {
+    h += `<div class="np-kinds" role="radiogroup" aria-label="Type">${NP_KINDS.map(([id, l]) => `<button class="np-kind ${n.kind === id ? 'on' : ''}" role="radio" aria-checked="${n.kind === id}" data-npkind="${id}">${(TYPES[id === 'static' ? 'static' : id]?.icon() || '')}<span>${esc(l)}</span></button>`).join('')}</div>`;
+    h += nameRow('shop');
+    if (npUsesPHP(n)) h += field('PHP', phpList.length ? npSelect('npPhp', phpList, n.php, '') : '<span class="note">No PHP installed yet.</span>', n.php ? '' : (NP_PHP_MIN[n.kind] ? `${TYPES[n.kind].label} needs PHP ${NP_PHP_MIN[n.kind].join('.')} or newer.` : ''));
+    h += dbRow(n.kind === 'wordpress');
+    if (n.kind === 'wordpress') {
+      const wp = npWPProblem();
+      h += field('Admin user', `<input class="input" id="npWpUser" value="${esc(n.wpUser)}" spellcheck="false" autocomplete="off">`);
+      h += field('Admin email', `<input class="input" id="npWpEmail" value="${esc(n.wpEmail)}" placeholder="admin@${esc(npSlug(n.name || 'site'))}.${esc(npTLD())}" spellcheck="false" autocomplete="off">`, 'The password is made for you and kept in the keychain.');
+      if (wp) h += `<p class="note wt-err" role="alert">${esc(wp)}</p>`;
+    }
+    h += rootRow;
+  } else if (n.choice === 'git') {
+    const pr = n.probe, line = n.probing ? `${SPIN} Checking the repository…` : !pr ? '' : pr.ok ? `Found: ${pr.branches.length} branch${pr.branches.length === 1 ? '' : 'es'}, default ${esc(pr.default_branch || pr.branches[0] || '')}` : `<span class="wt-err">${esc(pr.needs_auth ? 'Couldn’t access the repo. Check your SSH key or token.' : pr.error || 'Couldn’t reach the repository.')}</span>`;
+    h += field('Repository', `<input class="input mono" id="npUrl" value="${esc(n.gitUrl)}" placeholder="git@github.com:you/shop.git" spellcheck="false" autocomplete="off">`, '');
+    h += `<p class="note np-probe" id="npProbe" role="status">${line}</p>`;
+    if (pr?.ok && pr.branches.length) h += field('Branch', npSelect('npBranch', pr.branches.map(b => [b, b]), n.branch || pr.default_branch || pr.branches[0], ''));
+    h += nameRow('shop');
+    h += dbRow(false);
+    h += field('PHP', '<span class="note">Picked from composer.json after cloning.</span>');
+    h += rootRow;
+  } else if (n.choice === 'folder') {
+    h += field('Folder', `<span class="form-row" style="flex-wrap:nowrap"><input class="input mono" id="npFolder" style="flex:1" value="${esc(n.folder)}" placeholder="/Users/you/code/shop" spellcheck="false" autocomplete="off">${inApp ? `<button class="btn" data-np="pick">Choose…</button>` : ''}</span>`);
+    const known = n.folder && S.sites.find(s => s.path === n.folder.replace(/\/+$/, ''));
+    if (n.folder.startsWith('/')) h += `<p class="note">${known ? `${esc(known.name)} is already a project here (${esc(typeOf(known).label)}).` : `It is added in place and served at <code>https://${esc(npSlug(npName()))}.${esc(npTLD())}</code>. LocalSites finds out whether it is Laravel, WordPress, Next.js, PHP or plain HTML.`}</p>`;
+  } else {
+    const valet = S.sites.filter(s => s.served_by === 'valet');
+    h += `<div class="np-imp">${mampFound() ? `<div class="np-imp-row"><span><b>MAMP PRO</b><span class="note"> PHP versions and databases</span></span><button class="btn sm" data-np="mamp">Open the import</button></div>` : ''}
+      ${valet.slice(0, 8).map(s => `<div class="np-imp-row"><span><b>${esc(s.name)}</b><span class="note"> served by Valet</span></span><button class="btn sm" data-nptake="${esc(s.folder)}">Serve with LocalSites</button></div>`).join('')}
+      ${valet.length > 8 ? `<p class="note">and ${valet.length - 8} more in Projects.</p>` : ''}
+      ${!mampFound() && !valet.length ? `<p class="note">No MAMP or Valet projects were found. You can still look at the import page.</p><div class="np-imp-row"><span></span><button class="btn sm" data-np="mamp">Open the import page</button></div>` : ''}</div>`;
+  }
+  if (n.err) h += `<p class="note wt-err" role="alert">${esc(n.err)}</p>`;
+  return h;
+}
+function npProgress() {
+  const j = NP.job;
+  if (!j) return `<p class="note">${SPIN} Starting…</p>`;
+  const cls = { pending: 'wait', running: 'run', done: 'done', failed: 'err', skipped: 'skip' };
+  const items = j.steps.map(s => `<li class="${cls[s.state] || 'wait'}"><span class="wt-ic">${s.state === 'running' ? SPIN : s.state === 'done' ? icon.check : s.state === 'failed' ? icon.alertCircle : s.state === 'skipped' ? '–' : ''}</span>
+    <span class="np-st">${esc(s.label)}${s.detail ? `<span class="note"> · ${esc(s.detail)}</span>` : ''}</span>${s.state === 'failed' ? `<button class="btn sm" data-npretry="${esc(s.id)}">Retry</button>` : ''}</li>`).join('');
+  let extra = '';
+  if (j.state === 'done' && NP.kind === 'wordpress' && NP.choice === 'new' && j.steps.some(s => s.id === 'wpinstall' && s.state === 'done')) {
+    const user = NP.wpUser || 'admin';
+    extra = `<div class="callout">${icon.info}<div>WordPress admin: <b>${esc(user)}</b><div class="form-row" style="margin-top:6px"><span class="mono np-pw" aria-label="Password hidden">••••••••••••••••</span><button class="btn sm" data-np="copypw">${icon.copy}Copy password</button></div></div></div>`;
+  }
+  if (NP.err) extra += `<p class="note wt-err" role="alert">${esc(NP.err)}</p>`;
+  return `<ul class="wt-steps">${items}</ul>${extra}${j.state === 'running' ? '<p class="note">You can close this. It keeps working.</p>' : ''}`;
+}
+function npFoot() {
+  const j = NP.job, f = j?.folder;
+  const log = f ? `<button class="btn ghost" data-np="viewlog">${icon.logs}View log</button>` : '';
+  const back = `<button class="btn ghost" data-np="back" ${j?.state === 'running' || !j ? 'disabled' : ''}>${icon.back}Back</button>`;
+  if (j?.state === 'done') return `${log}<span class="spacer"></span><button class="btn" data-np="show">Show project</button>${j.url ? `<button class="btn primary" data-np="open">Open ${esc(j.url.replace(/^https?:\/\//, 'https://'))}</button>` : ''}`;
+  return `${back}${log}<span class="spacer"></span><button class="btn ghost" data-np="close">${j?.state === 'running' || !j ? 'Close' : 'Done'}</button>`;
+}
+function npKey(e) {
+  if (!NP?.open) return;
+  if (NP.step === 1 && /^Arrow/.test(e.key)) {
+    const ids = NP_CHOICES.map(c => c[0]), i = ids.indexOf(NP.choice), d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[e.key];
+    const next = Math.max(0, Math.min(ids.length - 1, i + d));
+    e.preventDefault(); NP.choice = ids[next]; npRender(false);
+    $('#npBody').querySelector(`[data-npchoice="${NP.choice}"]`)?.focus();
+  } else if (e.key === 'Enter' && NP.step === 2 && e.target.matches?.('input') && !e.target.closest('.switch') && npReady() && !NP.busy) { e.preventDefault(); npCreate(); }
+}
+function npProbeSoon() {
+  clearTimeout(NP.probeT);
+  const url = NP.gitUrl.trim(); NP.probe = null; NP.branch = ''; NP.probing = false;
+  if (!NP_URL.test(url)) { npRender(); return; }
+  NP.probing = true; NP.probeT = setTimeout(() => npProbe(url), 500);
+  npRender();
+}
+async function npProbe(url) {
+  const n = NP; n.probeSeq = (n.probeSeq || 0) + 1; const seq = n.probeSeq;
+  let r;
+  try { r = await bridge.call('projects.probe_git', { url }); } catch (e) { r = { ok: false, branches: [], error: e.message || String(e) }; }
+  if (NP !== n || n.probeSeq !== seq || n.gitUrl.trim() !== url) return;
+  n.probing = false; n.probe = r;
+  if (r.ok) n.branch = r.default_branch || r.branches[0] || '';
+  npRender();
+}
+function npInput(e) {
+  const t = e.target, n = NP; if (!n) return;
+  if (t.id === 'npName') { n.name = t.value; npRender(); }
+  else if (t.id === 'npUrl') { n.gitUrl = t.value; npProbeSoon(); }
+  else if (t.id === 'npFolder') { n.folder = t.value; npRender(); }
+  else if (t.id === 'npWpUser') { n.wpUser = t.value; npRender(); }
+  else if (t.id === 'npWpEmail') { n.wpEmail = t.value; npRender(); }
+}
+function npChange(e) {
+  const t = e.target, n = NP; if (!n) return;
+  if (t.id === 'npPhp') { n.php = t.value; n.phpTouched = true; }
+  else if (t.id === 'npBranch') n.branch = t.value;
+  else if (t.id === 'npRoot') n.root = +t.value;
+  else if (t.id === 'npDb') { n.db = t.checked; n.dbTouched = true; }
+  npRender();
+}
+async function npClick(e) {
+  const n = NP, t = e.target.closest('[data-np], [data-npchoice], [data-npkind], [data-npretry], [data-nptake]');
+  if (!n || !t) return;
+  const d = t.dataset;
+  if (d.npchoice) { n.choice = d.npchoice; n.step = 2; n.err = ''; if (!n.dbTouched) n.db = n.choice === 'new' && (n.kind === 'laravel' || n.kind === 'wordpress'); return npRender(false); }
+  if (d.npkind) { npKind(d.npkind); return npRender(); }
+  if (d.nptake) { npClose(); return command('takeover', { folder: d.nptake }); }
+  if (d.npretry) return npRetry(d.npretry);
+  switch (d.np) {
+    case 'close': return npClose();
+    case 'back': n.step = n.step === 3 ? 2 : 1; n.err = ''; n.job = null; n.jobId = ''; return npRender(false);
+    case 'pick': { const p = await act(() => window.go.main.App.ChooseFolder()); if (p && NP === n) { n.folder = p; n.name = ''; npRender(); } return; }
+    case 'create': return npCreate();
+    case 'mamp': npClose(); return navigate('import');
+    case 'show': { const f = n.job?.folder; npClose(); await act(loadSites); return navigate('projects', f || null); }
+    case 'open': return openWeb(n.job?.url);
+    case 'viewlog': { const f = n.job?.folder; if (f) npViewLog(f); return; }
+    case 'copypw': {
+      const f = n.job?.folder; if (!f) return;
+      const r = await act(() => bridge.call('projects.wp_admin_password', { folder: f }), 'Copy password');
+      if (r?.password) { await act(() => bridge.copy(r.password), 'Copy password'); toast('Admin password copied'); }
+      return;
+    }
+  }
+}
+function npViewLog(folder) { INSTALL_LOG.add(folder); npClose(); pgOpen(folder, 'logs'); }
+function npRequest() {
+  const n = NP, name = npName().trim(), r = { root_index: n.root, name, database: n.db };
+  if (n.choice === 'new') {
+    r.source = 'empty'; r.kind = n.kind;
+    if (npUsesPHP(n) && n.php) r.php = n.php;
+    if (n.kind === 'wordpress') r.wp_admin = { user: n.wpUser.trim(), email: n.wpEmail.trim() || `admin@${npSlug(name)}.${npTLD()}` };
+  } else if (n.choice === 'git') { r.source = 'git'; r.git_url = n.gitUrl.trim(); r.branch = n.branch; }
+  else { r.source = 'folder'; r.folder_path = n.folder.trim().replace(/\/+$/, ''); r.database = false; delete r.root_index; delete r.name; }
+  return r;
+}
+async function npCreate() {
+  const n = NP; if (!n || n.busy) return;
+  n.busy = true; n.err = ''; npRender();
+  let res;
+  try { res = await bridge.call('projects.new', npRequest()); } catch (e) { n.busy = false; n.err = e.message || String(e); return npRender(); }
+  n.busy = false; n.step = 3; n.job = null; n.jobId = res.id; npRender(false);
+  npWatch(res.id);
+}
+async function npRetry(step) {
+  const n = NP; if (!n?.jobId) return;
+  n.err = '';
+  try { await bridge.call('projects.new_retry', { id: n.jobId, step }); } catch (e) { n.err = e.message || String(e); return npRender(); }
+  if (n.job) { n.job.state = 'running'; n.job.steps = n.job.steps.map(s => s.id === step ? { ...s, state: 'running', detail: '' } : s); }
+  npRender(); npWatch(n.jobId);
+}
+// Follows one job. One progress toast shows while it runs; when the dialog is open it gets the result instead.
+function npWatch(id) {
+  const n = NP, label = `Creating ${npName() || 'project'}`, live = () => NP === n && n.open && n.jobId === id;
+  return longOp(label, async () => {
+    let j = null;
+    for (let i = 0; i < 3600; i++) {
+      try { j = await bridge.call('projects.new_status', { id }); } catch (e) {
+        if (live()) { n.err = e.message || String(e); npRender(); return null; }
+        return { text: `${label}: ${e.message || e}`, kind: 'err' };
+      }
+      if (live()) { n.job = j; npRender(); }
+      if (j.state !== 'running') break;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    await act(loadSites); render();
+    const failed = j?.state !== 'done';
+    if (live()) return null;
+    if (failed) return { text: `${j?.folder || label} could not be finished. The log has the details.`, kind: 'err', action: j?.folder ? { label: 'View log', attrs: `data-npviewlog="${esc(j.folder)}"` } : null };
+    return { text: `${j.folder} is ready`, action: j.url ? { label: 'Open', attrs: `data-openurl="${esc(j.folder)}"` } : null };
+  });
+}
+
+// Remove a worktree: say what would be lost, then ask
+async function removeWorktree(id) {
+  const w = site(id);
+  if (!w) return;
+  const p = mainOf(w);
+  const st = ((await act(() => bridge.call('worktree.status', { folder: p.folder }), 'Remove worktree')) || []).find(x => x.id === id);
+  if (!st) return;
+  const files = st.dirty_files || [], dirty = st.dirty > 0, label = esc(st.branch || wtLabel(w));
+  const asked = dialog(`<h3>Remove the worktree ${label}?</h3>
+    <p class="note">Its folder and address are removed. The branch and its databases stay unless you tick them.</p>
+    ${dirty ? `<div class="callout warn">${icon.alertCircle}<div><b>${plural(st.dirty, 'uncommitted file')}</b> will be lost:<ul class="wt-files">${files.slice(0, 20).map(f => `<li><code>${esc(f)}</code></li>`).join('')}</ul>${st.dirty > 20 ? `<span class="note">and ${st.dirty - 20} more</span>` : ''}</div></div>` : ''}
+    ${st.unpushed > 0 ? `<div class="callout warn">${icon.alertCircle}<div>${plural(st.unpushed, 'commit')} on ${label} ${st.unpushed === 1 ? 'is' : 'are'} not pushed yet.</div></div>` : ''}
+    <label class="form-row note"><input type="checkbox" id="wtDelBranch" ${st.merged ? 'checked' : ''}> Delete the branch ${label} too</label>
+    ${w.worktree_db_copy ? `<label class="form-row note"><input type="checkbox" id="wtDelDb"> Delete its copied database (a backup is made first)</label>` : ''}
+    ${dirty ? `<label class="form-row note"><input type="checkbox" id="wtForce"> I know uncommitted changes will be lost</label>` : ''}
+    <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button>
+      ${dirty ? '<button class="btn danger" id="wtGo" data-dlg="force" disabled>Remove anyway</button>' : '<button class="btn primary" data-dlg="remove">Remove</button>'}</div>`);
+  if (dirty) { const f = document.getElementById('wtForce'), go = document.getElementById('wtGo'); if (f && go) f.onchange = () => { go.disabled = !f.checked; }; }
+  const pick = await asked;
+  const delBranch = !!document.getElementById('wtDelBranch')?.checked, delDb = !!document.getElementById('wtDelDb')?.checked;
+  if (pick !== 'remove' && pick !== 'force') return;
+  const r = await act(() => bridge.call('worktree.remove', { folder: id, force: pick === 'force', delete_branch: delBranch, delete_database: delDb }), 'Remove worktree');
+  if (!r) return;
+  logToast(r); S.wtc = {}; S.wtEdit.delete(id);
+  if (cur().sel === id) cur().sel = p.folder;
+  saveUI(); await refresh();
 }
 
 /* --- PHP details --- */
@@ -1217,9 +2051,9 @@ async function setDefaultApp(kind, id, quiet) {
   render();
 }
 // Open a project in the chosen editor or terminal; ask first when nothing is chosen.
-async function openWith(kind, folder) {
-  const a = prefApp(kind);
-  if (a) return act(() => bridge.call('open', { folder, app: a.id }), 'Open');
+async function openWith(kind, folder, file) {
+  const a = prefApp(kind), extra = file ? { file } : {};
+  if (a) return act(() => bridge.call('open', { folder, app: a.id, ...extra }), 'Open');
   const list = appsOf(kind);
   if (!list.length) return toast(`No ${KIND_NAME[kind]} found on this ${OS_NAME}. Install one, then try again.`, 'warn');
   const saved = (S.appDefaults || {})[kind], ask = saved === 'ask';
@@ -1233,14 +2067,14 @@ async function openWith(kind, folder) {
   if (!chosen) return;
   const remember = !!$('#appRemember')?.checked;
   await act(async () => {
-    await bridge.call('open', { folder, app: chosen.id, remember });
+    await bridge.call('open', { folder, app: chosen.id, remember, ...extra });
     if (remember) { S.appDefaults = { ...S.appDefaults, [kind]: chosen.id }; toast(`${chosen.name} is now your ${KIND_NAME[kind]}`); render(); }
   }, 'Open');
 }
 // Split Button: the way you last opened a project is the big button; the arrow lists the others, and
 // picking one makes it the big button next time.
 function openTargets(s) {
-  const live = s.enabled || s.served_by === 'valet', f = esc(s.folder);
+  const live = s.enabled || s.served_by === 'valet' && !s.valet_down, f = esc(s.folder);
   return {
     browser: { ic: icon.globe, label: 'Browser', attrs: `data-openurl="${f}"`, off: !live && 'Switch the project on first' },
     files: { ic: icon.folder, label: FILES_APP.name, attrs: `data-app="${FILES_APP.id}" data-folder="${f}"` },
@@ -1253,13 +2087,13 @@ function openPrimary(s) {
   const T = openTargets(s), want = store.get('openPrimary', '');
   return T[want] && !T[want].off ? want : !T.browser.off ? 'browser' : 'editor';
 }
-function openSplit(s) {
+function openSplit(s, short = false) { // short: "Open" with the app's icon (the header has little room); the tooltip names the app
   const k = openPrimary(s), t = openTargets(s)[k];
-  return `<div class="split" role="group" aria-label="Open"><button class="btn split-main" ${t.attrs} title="Open in ${esc(t.label)}">${t.ic}<span>Open in ${esc(t.label)}</span></button><button class="btn split-caret" data-openmore="${esc(s.folder)}" title="Other ways to open it" aria-haspopup="menu">${icon.caret}</button></div>`;
+  return `<div class="split" role="group" aria-label="Open"><button class="btn split-main" ${t.attrs} title="Open in ${esc(t.label)}" aria-label="Open in ${esc(t.label)}">${t.ic}<span>${short ? 'Open' : `Open in ${esc(t.label)}`}</span></button><button class="btn split-caret" data-openmore="${esc(s.folder)}" title="Other ways to open it" aria-haspopup="menu">${icon.caret}</button></div>`;
 }
 const APP_KINDS = [['editor', 'Editors'], ['terminal', 'Terminals'], ['git', 'Git apps'], ['browser', 'Browsers']];
 function showOpenMenu(anchor, folder) {
-  const s = site(folder), live = s.enabled || s.served_by === 'valet', T = openTargets(s), main = openPrimary(s);
+  const s = site(folder), live = s.enabled || s.served_by === 'valet' && !s.valet_down, T = openTargets(s), main = openPrimary(s);
   const top = `<div class="label2">Open in</div>` + Object.entries(T).map(([k, t]) => `<button data-openuse="${k}" ${t.attrs} ${t.off ? `disabled title="${esc(t.off)}"` : ''}>${t.ic}<span>${esc(t.label)}${t.hint ? ` <span class="note">${esc(t.hint)}</span>` : ''}</span>${k === main ? `<span class="kb">${icon.check}</span>` : ''}</button>`).join('') + '<hr>';
   const groups = APP_KINDS.map(([k, label]) => { const list = appsOf(k); if (!list.length) return '';
     return `<div class="label2">${label}</div>` + list.map(a => {
@@ -1425,16 +2259,146 @@ function sharePane(s) {
 }
 
 
+/* --- git: one smart button, a menu, and safety flows that never lose work --- */
+function gitEnsure(folder) {
+  const g = S.git[folder];
+  if (!g || (!g.busy && Date.now() - (g.at || 0) > 30000)) gitLoad(folder);
+}
+const gitHost = (web = '') => /github\.com/.test(web) ? 'GitHub' : /gitlab/.test(web) ? 'GitLab' : /bitbucket/.test(web) ? 'Bitbucket' : (web.replace(/^https?:\/\//, '').split('/')[0] || 'the web');
+function prUrl(web, branch) {
+  const b = encodeURI(branch);
+  if (/github\.com/.test(web)) return `${web}/compare/${b}?expand=1`;
+  if (/gitlab/.test(web)) return `${web}/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}`;
+  if (/bitbucket/.test(web)) return `${web}/pull-requests/new?source=${encodeURIComponent(branch)}`;
+  return '';
+}
+async function gitBusy(folder, method, fn) {
+  const g = S.git[folder] ||= {};
+  g.op = method; renderDetail();
+  try { return await fn(); }
+  catch (e) { toast(e.message, 'err'); }
+  finally { g.op = ''; }
+}
+async function gitRefresh(folder) { S.wtc = {}; await Promise.all([gitLoad(folder), act(loadSites)]); render(); }
+async function gitPull(folder, stash = false) {
+  const r = await gitBusy(folder, 'git.pull', () => bridge.call('git.pull', { folder, stash }));
+  if (r?.needs_stash) {
+    S.git[folder].op = ''; renderDetail();
+    if (await confirmBox('Stash, pull, then restore?', 'You have uncommitted changes. LocalSites puts them aside, pulls, then restores them.', 'Stash and pull')) return gitPull(folder, true);
+    return;
+  }
+  if (r) toast(r.log || 'Pulled', r.conflicts ? 'warn' : 'ok');
+  return gitRefresh(folder);
+}
+async function gitPush(folder) {
+  const r = await gitBusy(folder, 'git.push', () => bridge.call('git.push', { folder }));
+  if (r?.rejected) {
+    S.git[folder].op = ''; renderDetail();
+    if (await confirmBox('The remote has newer commits. Pull first?', 'Your push was not sent. Pull their commits, then push again.', 'Pull')) return gitPull(folder);
+    return;
+  }
+  if (r) toast(r.log || 'Pushed');
+  return gitRefresh(folder);
+}
+async function gitCommit(folder, andPush) {
+  const g = S.git[folder] ||= {}, files = g.st?.files || [], msg = ($('#gitMsg')?.value ?? g.msg ?? '').trim();
+  const chosen = files.filter(f => !g.unsel?.has(f.path)).map(f => f.path);
+  if (!msg) return toast('Write a message for the commit', 'warn');
+  if (!chosen.length) return toast('Choose at least one file', 'warn');
+  const r = await gitBusy(folder, 'git.commit', () => bridge.call('git.commit', { folder, message: msg, files: chosen.length === files.length ? [] : chosen }));
+  if (!r) return;
+  g.msg = ''; g.unsel = new Set(); toast('Committed');
+  if (andPush) { await gitLoad(folder); return gitPush(folder); }
+  return gitRefresh(folder);
+}
+async function gitSmartRun(folder, kind) {
+  if (kind === 'pull') return gitPull(folder);
+  if (kind === 'push') return gitPush(folder);
+  pgOpen(folder, 'git'); setTimeout(() => $('#gitMsg')?.focus(), 80);
+}
+function gitMenu(anchor, folder) {
+  if (!anchor) return;
+  const st = S.git[folder]?.st;
+  const me = site(folder), p = me ? mainOf(me) : null, wts = p ? wtsOf(p.folder) : [];
+  const wtItems = p ? `<div class="mlabel">${wts.length ? 'Worktrees' : 'Worktree'}</div>${[p, ...wts].map(x => `<button data-proj="${esc(x.folder)}" ${x.folder === folder ? 'aria-current="true"' : ''}>${x.folder === folder ? icon.check : icon.branch}${esc(x === p ? (x.git?.branch || x.name) : x.branch)}${x === p && wts.length ? '<span class="mnote">the project</span>' : ''}</button>`).join('')}
+    <button data-gm="newwt" data-gfolder="${esc(folder)}">${icon.plus}New worktree…</button><hr>` : '';
+  if (!st) { // open at once with what is known; the Git actions follow when the status arrives
+    menuAt(anchor, `${wtItems}<div class="mlabel">Loading Git status…</div>`, 'fmenu');
+    const key = menuKey;
+    Promise.resolve(gitLoad(folder)).then(() => {
+      const a = document.body.contains(anchor) ? anchor : $(`#detail [data-gmenu="${CSS.escape(folder)}"]`); // the pane may have re-rendered
+      if (menuKey === key && $('#menu').classList.contains('open') && S.git[folder]?.st && a) { menuKey = ''; gitMenu(a, folder); }
+    });
+    return;
+  }
+  const web = st.web_url, pr = web && st.upstream && !st.detached ? prUrl(web, st.branch) : '', n = st.files?.length || 0;
+  menuAt(anchor, `${wtItems}<button data-gm="pull" data-gfolder="${esc(folder)}">${icon.pull}Pull</button>
+    <button data-gm="push" data-gfolder="${esc(folder)}" ${st.has_remote ? '' : 'disabled'}>${icon.up}${st.upstream ? 'Push' : 'Publish branch'}</button>
+    <button data-gm="fetch" data-gfolder="${esc(folder)}">${icon.fetch}Fetch</button><hr>
+    <button data-gm="switch" data-gfolder="${esc(folder)}">${icon.branch}Switch branch…</button>
+    <button data-gm="newbranch" data-gfolder="${esc(folder)}">${icon.plus}New branch…</button><hr>
+    <button data-gm="stash" data-gfolder="${esc(folder)}" ${n ? '' : 'disabled'}>Stash changes</button>
+    <button data-gm="pop" data-gfolder="${esc(folder)}" ${st.stashes ? '' : 'disabled'}>Pop stash</button><hr>
+    <button data-gm="copy" data-gtext="${esc(st.branch)}">${icon.copy}Copy branch name</button>
+    ${web ? `<button data-gm="web" data-gtext="${esc(web)}">${hostIcon(web)}Open on ${esc(gitHost(web))}</button>` : ''}
+    ${pr ? `<button data-gm="web" data-gtext="${esc(pr)}">${icon.merge}Open a pull request</button>` : ''}`, 'fmenu');
+}
+async function gitMenuRun(t) {
+  const d = t.dataset, f = d.gfolder; $('#menu').classList.remove('open');
+  switch (d.gm) {
+    case 'pull': return gitPull(f);
+    case 'push': return gitPush(f);
+    case 'fetch': return gitAction(f, 'git.fetch', {}, 'Fetch');
+    case 'switch': return switchBranchDialog(f);
+    case 'newbranch': { const name = await askText('New branch', 'feature/my-change'); if (name) gitAction(f, 'git.branch', { name }, 'New branch'); return; }
+    case 'newwt': return newWorktree(f);
+    case 'stash': return gitAction(f, 'git.stash', {}, 'Stash');
+    case 'pop': return gitAction(f, 'git.stash_pop', {}, 'Restore stash');
+    case 'copy': await act(() => bridge.copy(d.gtext)); return toast('Copied');
+    case 'web': return openWeb(d.gtext);
+  }
+}
+async function switchBranchDialog(folder) {
+  if (!S.git[folder]?.br) await gitLoad(folder);
+  const br = S.git[folder]?.br || [], locals = new Set(br.filter(b => !b.remote).map(b => b.name));
+  const opts = br.filter(b => !(b.remote && locals.has(b.name.replace(/^[^/]+\//, '')) || /\/HEAD$/.test(b.name)));
+  const list = (q) => opts.filter(b => !q || b.name.toLowerCase().includes(q.toLowerCase())).slice(0, 50)
+    .map(b => `<button class="wt-opt" data-gpick="${esc(b.name)}" ${b.current ? 'disabled' : ''}>${icon.branch}<span>${esc(b.name)}</span><span class="note">${b.current ? 'current' : b.remote ? 'remote' : ''}</span></button>`).join('') || '<p class="note">No branch matches.</p>';
+  const done = dialog(`<h3>Switch branch</h3><input class="input" id="gbq" style="width:100%" placeholder="Search branches" spellcheck="false" autocomplete="off" aria-label="Search branches"><div class="wt-list" id="gbl">${list('')}</div>
+    <div class="form-row" style="justify-content:flex-end;margin-top:12px"><button class="btn ghost" data-dlg="cancel">Cancel</button></div><button id="gbpick" data-dlg="" hidden aria-hidden="true" tabindex="-1"></button>`);
+  const q = $('#gbq'); q.focus(); q.oninput = () => { $('#gbl').innerHTML = list(q.value.trim()); };
+  $('#gbl').onclick = (e) => { const b = e.target.closest('[data-gpick]'); if (b && !b.disabled) { const p = $('#gbpick'); p.dataset.dlg = b.dataset.gpick; p.click(); } };
+  const pick = await done;
+  if (pick && pick !== 'cancel') return switchBranch(folder, pick, opts.find(b => b.name === pick)?.remote);
+}
+async function switchBranch(folder, name, remote) {
+  const st = S.git[folder]?.st;
+  if (st?.files?.length) {
+    const short = remote ? name.replace(/^[^/]+\//, '') : name;
+    const c = await dialog(`<h3>You have uncommitted changes</h3><p class="note">Switching to ${esc(name)} would change your files. Choose what to do with your ${plural(st.files.length, 'change')}.</p>
+      <div class="form-row" style="justify-content:flex-end;margin-top:16px;flex-wrap:wrap"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn" data-dlg="wt">Open ${esc(short)} as a worktree instead</button><button class="btn primary" data-dlg="stash">Stash and switch</button></div>`);
+    if (c === 'wt') return newWorktree(folder, short);
+    if (c !== 'stash') return;
+    const ok = await gitBusy(folder, 'git.stash', () => bridge.call('git.stash', { folder, message: 'LocalSites: before switching to ' + name }));
+    if (!ok) return;
+  }
+  return gitAction(folder, 'git.checkout', { name }, 'Switch branch');
+}
+async function gitDiscard(folder, path) {
+  if (!await confirmBox(`Discard changes to ${path.split('/').pop()}?`, 'The file goes back to its last commit. This can’t be undone.', 'Discard')) return;
+  return gitAction(folder, 'git.discard', { files: [path] }, 'Discard');
+}
+
 /* --- git panel --- */
 async function gitLoad(folder) {
   const g = S.git[folder] = { ...(S.git[folder] || {}), busy: true, err: '' };
   try {
-    const [st, br, log] = await Promise.all([bridge.call('git.status', { folder }), bridge.call('git.branches', { folder }), bridge.call('git.log', { folder, lines: 60 })]);
-    Object.assign(g, { st, br, log, at: Date.now() });
+    const [st, br, log, stashes] = await Promise.all([bridge.call('git.status', { folder }), bridge.call('git.branches', { folder }), bridge.call('git.log', { folder, lines: 60 }), bridge.call('git.stash_list', { folder }).catch(() => [])]);
+    Object.assign(g, { st, br, log, stashes: stashes || [], at: Date.now() });
   } catch (e) { g.err = e.message; g.at = Date.now(); }
   g.busy = false;
   if (cur().sel === folder) renderDetail();
-  if (g.st?.web_url?.includes('github.com')) { // pull requests and CI: separate, so a slow GitHub never delays the panel
+  if (g.st?.web_url?.includes('github.com') && pgTop()?.page === 'git') { // pull requests and CI: separate, so a slow GitHub never delays the panel
     g.host = await bridge.call('git.hosting', { folder }).catch(e => ({ problem: e.message }));
     if (cur().sel === folder) renderDetail();
   }
@@ -1444,7 +2408,7 @@ async function gitAction(folder, method, params = {}, label = '') {
   g.op = method; renderDetail();
   try { const r = await bridge.call(method, { folder, ...params }); if (r?.log) toast(r.log); }
   catch (e) { toast((label ? label + ': ' : '') + e.message, 'err'); }
-  g.op = '';
+  g.op = ''; S.wtc = {};
   await Promise.all([gitLoad(folder), act(loadSites)]);
   render();
 }
@@ -1465,9 +2429,10 @@ function branchTree(list, folder, dirty) {
 function gitPane(s) {
   const g = S.git[s.folder];
   if (!g || (!g.st && !g.err)) return '<div class="gskel"><span class="skeleton" style="width:60%"></span><span class="skeleton" style="width:40%"></span><span class="skeleton" style="width:80%"></span></div>';
-  if (g.err && !g.st) return emptyState({ ic: 'branch', title: 'Git is not available here', text: esc(g.err), actions: `<button class="btn sm" data-gitreload="${esc(s.folder)}">${icon.refresh}Try again</button>` });
+  const acct = s.git?.account ? `<p class="note" style="margin:0 0 8px">${hostIcon(s.git.host)} ${esc(s.git.account)}${s.git.host && !/\./.test(s.git.host) ? ` (SSH alias ${esc(s.git.host)})` : ''}${s.git.repo ? ' · ' + esc(s.git.repo) : ''}</p>` : '';
+  if (g.err && !g.st) return acct + emptyState({ ic: 'branch', title: 'Git is not available here', text: esc(g.err), actions: `<button class="btn sm" data-gitreload="${esc(s.folder)}">${icon.refresh}Try again</button>` });
   const st = g.st, files = st.files || [], dirty = files.length > 0, op = g.op || '';
-  const pullWhy = !st.upstream ? 'This branch has no upstream to pull from' : dirty ? `Commit or stash your ${plural(files.length, 'change')} first` : st.behind === 0 ? 'Already up to date' : '';
+  const pullWhy = !st.upstream ? 'This branch has no upstream to pull from' : st.behind === 0 ? 'Already up to date' : '';
   const local = (g.br || []).filter(b => !b.remote), remote = (g.br || []).filter(b => b.remote);
   const head = `<div class="ghead">
       <div class="gtitle">${st.detached ? icon.commit : icon.branch}<code>${esc(st.detached ? 'detached HEAD' : st.branch)}</code>${st.upstream ? `<span class="note">tracks ${esc(st.upstream)}</span>` : '<span class="note">no upstream</span>'}</div>
@@ -1476,19 +2441,28 @@ function gitPane(s) {
       <div class="gacts">
         <button class="btn sm" data-gitop="fetch" data-gfolder="${esc(s.folder)}" ${op ? 'disabled' : ''} title="Download new commits from the remote. Your files are not changed.">${op === 'git.fetch' ? '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>' : icon.fetch}Fetch</button>
         <button class="btn sm" data-gitop="pull" data-gfolder="${esc(s.folder)}" ${op || pullWhy ? 'disabled' : ''} title="${esc(pullWhy || 'Fast-forward to ' + st.upstream + ' (never merges or rewrites)')}">${op === 'git.pull' ? '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>' : icon.pull}Pull${st.behind ? ` ${st.behind}` : ''}</button>
+        <button class="btn sm" data-gitop="push" data-gfolder="${esc(s.folder)}" ${op || !st.has_remote ? 'disabled' : ''} title="${esc(st.has_remote ? (st.upstream ? 'Send your commits to ' + st.upstream : 'Publish this branch to the remote') : 'This project has no remote')}">${op === 'git.push' ? SPIN : icon.up}${st.upstream ? 'Push' : 'Publish'}</button>
         <button class="btn sm" data-gitop="branch" data-gfolder="${esc(s.folder)}" ${op ? 'disabled' : ''}>${icon.plus}Branch</button>
+        ${s.worktree_of ? `<button class="btn sm" data-wtremove="${esc(s.folder)}" ${op ? 'disabled' : ''} title="Remove this worktree's folder and address">Remove worktree</button>`
+          : `<button class="btn sm" data-wtnew="${esc(s.folder)}" ${op ? 'disabled' : ''} title="Check a branch out into its own folder and address">${icon.plus}New worktree</button>`}
         <span class="spacer"></span>
         ${st.web_url ? `<button class="icon-btn" data-openweb="${esc(st.web_url)}" title="Open repository on the web">${hostIcon(st.web_url)}</button>` : ''}
         <button class="icon-btn" data-gitreload="${esc(s.folder)}" title="Refresh">${g.busy ? '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>' : icon.refresh}</button></div>
-      ${st.last_fetch ? `<p class="note" style="margin:6px 0 0">Last fetched ${esc(ago(st.last_fetch))}</p>` : ''}${hostingRow(g.host)}</div>`;
-  const shown = g.allFiles ? files : files.slice(0, 12);
-  const changes = `<div class="st">Changes<span class="n">${files.length || ''}</span></div>${files.length ? `<div class="gfiles">${shown.map(f => { const [ch, cls] = GS[f.status] || ['?', 'unt'];
-      const i = f.path.lastIndexOf('/'); return `<div class="gfile" title="${esc(f.path)}"><span class="gs ${cls}">${ch}</span><span class="gp">${i >= 0 ? `<span class="note">${esc(f.path.slice(0, i + 1))}</span>` : ''}${esc(f.path.slice(i + 1))}</span>${f.staged ? '<span class="note">staged</span>' : ''}</div>`; }).join('')}
-      ${files.length > shown.length ? `<button class="btn ghost sm" data-gitall="${esc(s.folder)}">Show all ${files.length}</button>` : ''}</div>`
+      ${st.last_fetch ? `<p class="note" style="margin:6px 0 0">Last fetched ${esc(ago(st.last_fetch))}</p>` : ''}${s.git?.account ? `<p class="note" style="margin:6px 0 0">${hostIcon(s.git.host)} ${esc(s.git.account)}${s.git.host && !/\./.test(s.git.host) ? ` (SSH alias ${esc(s.git.host)})` : ''}${s.git.repo ? ' · ' + esc(s.git.repo) : ''}</p>` : ''}${hostingRow(g.host)}</div>`;
+  const shown = g.allFiles ? files : files.slice(0, 12), unsel = g.unsel || (g.unsel = new Set());
+  const nSel = files.filter(f => !unsel.has(f.path)).length;
+  const changes = `<div class="st">Changes<span class="n">${files.length || ''}</span></div>${files.length ? `<div class="gfiles">${shown.map(f => { const [, cls] = GS[f.status] || ['?', 'unt'];
+      const i = f.path.lastIndexOf('/'), p = esc(f.path); return `<div class="gfile" title="${p}"><input type="checkbox" data-gsel="${p}" ${unsel.has(f.path) ? '' : 'checked'} aria-label="Include ${p}"><span class="gs ${cls}">${esc(f.code || '?')}</span><span class="gp">${i >= 0 ? `<span class="note">${esc(f.path.slice(0, i + 1))}</span>` : ''}${esc(f.path.slice(i + 1))}</span>${f.staged ? '<span class="note">staged</span>' : ''}
+        <span class="gfa"><button class="icon-btn sm" data-openwith="editor" data-folder="${esc(s.folder)}" data-file="${p}" title="Open in editor" aria-label="Open ${p} in editor">${icon.code}</button>${f.status === 'deleted' ? '' : `<button class="icon-btn sm" data-push="diff" data-parg="${p}" title="View diff" aria-label="View diff of ${p}">${icon.fileDiff}</button>`}<button class="icon-btn sm" data-gdiscard="${p}" title="Discard…" aria-label="Discard changes to ${p}">${icon.trash}</button></span></div>`; }).join('')}
+      ${files.length > shown.length ? `<button class="btn ghost sm" data-gitall="${esc(s.folder)}">Show all ${files.length}</button>` : ''}</div>
+      <div class="gcommit"><textarea class="input" id="gitMsg" rows="3" placeholder="Commit message" aria-label="Commit message" writingsuggestions="false" autocorrect="off" autocapitalize="sentences">${esc(g.msg || '')}</textarea>
+        <div class="form-row"><button class="btn sm primary" data-gcommit="commit" ${op || !nSel ? 'disabled' : ''}>${op === 'git.commit' ? SPIN : icon.commit}Commit</button><button class="btn sm" data-gcommit="push" ${op || !nSel || !st.has_remote ? 'disabled' : ''}>Commit &amp; Push</button><span class="note">${nSel} of ${files.length} selected</span></div></div>`
     : '<p class="note" style="margin:0">Working tree clean. Nothing to commit.</p>'}`;
+  const stashes = `<div class="st">Stashes<span class="n">${(g.stashes || []).length || ''}</span><span class="spacer"></span><button class="btn ghost sm" data-gitop="stash" data-gfolder="${esc(s.folder)}" ${op || !dirty ? 'disabled' : ''}>Stash changes</button><button class="btn ghost sm" data-gitop="pop" data-gfolder="${esc(s.folder)}" ${op || !(g.stashes || []).length ? 'disabled' : ''}>Pop</button></div>
+    ${(g.stashes || []).length ? `<div class="gfiles">${g.stashes.map(x => `<div class="gfile"><span class="gp">${esc(x.message)}</span><span class="note">${esc(x.when)}</span></div>`).join('')}</div>` : '<p class="note" style="margin:0">Nothing stashed.</p>'}`;
   const branches = `<div class="st">Branches<span class="n">${local.length}</span></div><div class="gtree">${branchTree(local, s.folder, dirty) || '<p class="note">No local branches</p>'}</div>
     ${remote.length ? `<details class="gdir remote"><summary>${icon.chevronR}${icon.globe}<span>Remote branches</span><span class="n">${remote.length}</span></summary><div class="gkids">${branchTree(remote, s.folder, dirty)}</div></details>` : ''}`;
-  return head + changes + branches + (branchGraph(s.folder, g.log || [], st, st.web_url) || '<div class="st">History</div><p class="note">No commits yet</p>');
+  return head + changes + stashes + branches + (branchGraph(s.folder, g.log || [], st, st.web_url) || '<div class="st">History</div><p class="note">No commits yet</p>');
 }
 /* --- Branch Graph. Each branch gets its
    own coloured lane, merges sweep in on curves, refs and tags sit on their commits, and hovering a row slides a
@@ -1638,8 +2612,7 @@ function hostingRow(h) {
 function showBranchMenu(anchor, folder, name, remote) {
   const st = S.git[folder]?.st, dirty = (st?.files || []).length > 0;
   const current = !remote && st?.branch === name;
-  menuAt(anchor, `${current ? `<button disabled>${icon.check}<span>Current branch</span></button>` : `<button data-gswitch="${esc(name)}" data-gfolder="${esc(folder)}" ${dirty ? 'disabled' : ''} title="${dirty ? 'Commit or stash your changes first' : ''}">${icon.branch}<span>${remote ? 'Check out' : 'Switch to'} ${esc(name)}</span></button>`}
-    ${dirty && !current ? `<div class="menu-note">${plural(st.files.length, 'uncommitted change')}: commit or stash them first. LocalSites never discards your work.</div>` : ''}
+  menuAt(anchor, `${current ? `<button disabled>${icon.check}<span>Current branch</span></button>` : `<button data-gswitch="${esc(name)}" data-gfolder="${esc(folder)}">${icon.branch}<span>${remote ? 'Check out' : 'Switch to'} ${esc(name)}</span></button>`}
     <button data-copy="${esc(name)}">${icon.copy}<span>Copy name</span></button>`);
 }
 
@@ -1680,17 +2653,19 @@ async function exportFlow(label, base, call) {
   if (!opt) return;
   const file = await pickSavePath(`${base}-${fileStamp()}${opt.mode === 'full' ? '' : '-' + opt.mode}.sql${opt.gz ? '.gz' : ''}`);
   if (!file) return;
-  toast(`Exporting ${label}…`);
-  const r = await act(() => call({ file, mode: opt.mode, overwrite: true }), 'Export');
-  if (r) toast(`${label} exported to ${baseName(r.file)} (${r.bytes >= 1 << 20 ? (r.bytes / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(r.bytes / 1024)) + ' KB'})`);
+  await longOp(`Exporting ${label}`, async () => {
+    const r = await call({ file, mode: opt.mode, overwrite: true });
+    return { text: `${label} exported to ${baseName(r.file)} (${r.bytes >= 1 << 20 ? (r.bytes / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(r.bytes / 1024)) + ' KB'})` };
+  });
 }
 async function importFlow(label, backedUp, call) {
   const file = await pickOpenPath(); if (!file) return false;
   if (!await confirmBox(`Import ${baseName(file)} into ${label}?`, `${backedUp} Tables in the file replace tables with the same names; other tables stay. Lines that would create or switch to another database are skipped, so everything lands in ${label}.`, 'Import')) return false;
-  toast(`Importing ${baseName(file)}… large files can take a few minutes`);
-  const r = await act(() => call(file), 'Import');
-  if (r) logToast(r);
-  return !!r;
+  const r = await longOp(`Importing ${baseName(file)} (large files can take a few minutes)`, async () => {
+    const out = await call(file), lines = out?.log || [];
+    return { text: lines.join('\n') || 'Imported', kind: lines.some(l => /fail|error|could not|not ready/i.test(l)) ? 'err' : 'ok' };
+  });
+  return r?.kind !== 'err' && !!r;
 }
 const sizeOf = (b) => b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 async function backupsDialog(name) {
@@ -1704,11 +2679,12 @@ async function backupsDialog(name) {
   ov.onmousedown = (e) => { if (e.target === ov) close(); };
   box.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   box.querySelector('[data-r="close"]').onclick = close;
-  box.querySelector('[data-r="now"]').onclick = async () => { const r = await act(() => bridge.call('db.backup', { name }), 'Back up'); if (r) { toast('Backup saved: ' + baseName(r.file)); close(); backupsDialog(name); } };
+  box.querySelector('[data-r="now"]').onclick = async () => { close(); const r = await longOp(`Backing up ${name}`, async () => ({ text: 'Backup saved: ' + baseName((await bridge.call('db.backup', { name })).file) })); if (r?.kind !== 'err') backupsDialog(name); };
   box.querySelectorAll('[data-r="restore"]').forEach(b => { b.onclick = async () => {
     close();
     if (!await confirmBox(`Restore ${name}?`, `${name} is replaced with the backup from ${new Date(list.find(x => x.file === b.dataset.file).time).toLocaleString()}. What is there now is backed up first.`, 'Restore')) return;
-    const r = await act(() => bridge.call('db.restore', { name, file: b.dataset.file }), 'Restore'); if (r) { logToast(r); await loadDBs(); render(); }
+    const r = await longOp(`Restoring ${name}`, async () => { const out = await bridge.call('db.restore', { name, file: b.dataset.file }); return { text: (out?.log || []).join('\n') || `${name} restored` }; });
+    if (r?.kind !== 'err') { await loadDBs(); render(); }
   }; });
   box.querySelector('[data-r="close"]').focus();
 }
@@ -1754,10 +2730,10 @@ async function dbAction(action, kind, name) {
 function viewDatabases() {
   if (S.dbs === null) return emptyState({ ic: '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>', title: 'Starting LocalSites MySQL…', text: 'This takes a few seconds. The very first start sets up MySQL and can take up to a minute.' });
   if (S.dbErr) return emptyState({ ic: 'alertCircle', title: 'MySQL 8.4 is not available', text: esc(S.dbErr), actions: `<button class="btn" data-view="doctor">${icon.doctor}Run Doctor</button>` });
-  if (!S.dbs.length) return emptyState({ fig: 'drawer', ic: 'db', title: 'No databases in LocalSites MySQL', text: 'Your projects can keep using MAMP PRO’s MySQL. Create a database here when a project should have its own, or copy one from MAMP PRO.',
+  if (!S.dbs.length) return emptyState({ fig: 'drawer', ic: 'db', title: 'No databases in LocalSites MySQL', text: mampFound() ? 'Your projects can keep using MAMP PRO’s MySQL. Create a database here when a project should have its own, or copy one from MAMP PRO.' : 'Create a database here when a project should have its own.',
     actions: `<button class="btn primary" data-cmd="newdb">${icon.plus}New database</button>` }) + startCards('Or start from', [
-      { ic: 'import', title: 'Copy from MAMP PRO', text: 'Read-only copy, verified row by row.', attrs: 'data-view="import"' },
-      { ic: 'table', title: 'Browse MAMP PRO data', text: 'Look through your existing databases without changing them.', attrs: 'data-dataconn="mamp-pro"' },
+      ...(mampFound() ? [{ ic: 'import', title: 'Copy from MAMP PRO', text: 'Read-only copy, verified row by row.', attrs: 'data-view="import"' },
+        { ic: 'table', title: 'Browse MAMP PRO data', text: 'Look through your existing databases without changing them.', attrs: 'data-dataconn="mamp-pro"' }] : []),
       { ic: 'plus', title: 'Connect another server', text: 'MySQL or PostgreSQL (also over SSH), or a SQLite file.', attrs: 'data-cmd="dnewconnview"' }]);
   const row = (kind, d) => `<tr class="link" data-${kind === 'pg' ? 'pgopen' : 'dbopen'}="${esc(d.name)}" title="Open in the data browser">
       <td class="c-name"><span class="dbn">${icon.db}<b title="${esc(d.name)}">${esc(d.name)}</b></span></td><td class="num c-tables">${d.tables}</td><td class="num nowrap">${d.size_mb.toFixed(1)} MB</td>
@@ -2412,14 +3388,14 @@ function parseIntent(text) {
   if (found && php && S.status?.php.some(p => p.version === php)) add(`Switch ${found.folder} to PHP ${php}`, 'php', () => updateSite(found.folder, { php }));
   if (found && /\b(start|turn on|switch on|enable|run)\b/.test(q)) add(`Switch on ${found.folder}`, 'power', () => updateSite(found.folder, { enabled: true }));
   if (found && /\b(stop|turn off|switch off|disable)\b/.test(q)) add(`Switch off ${found.folder}`, 'power', () => updateSite(found.folder, { enabled: false }));
-  if (found && /\b(check|broken|down|slow|wrong|working|why|health)\b/.test(q)) add(`Check connection: ${found.folder}`, 'doctor', async () => ({ checks: await bridge.call('sites.check', { folder: found.folder }) }));
+  if (found && /\b(check|broken|down|slow|wrong|working|why|health)\b/.test(q)) add(`Health check: ${found.folder}`, 'doctor', async () => ({ checks: await bridge.call('sites.check', { folder: found.folder }) }));
   if (found && /\b(log|logs|error|errors)\b/.test(q)) add(`Show logs for ${found.folder}`, 'logs', () => { S.log = { kind: 'site-error', folder: found.folder }; navigate('logs'); return { nav: true }; });
   if (found && /\bopen\b/.test(q)) add(`Open ${found.folder} in browser`, 'globe', () => bridge.call('open', { folder: found.folder, app: 'browser' }));
   const dbName = (q.match(/\b(?:database|db)\s+([a-z0-9_]+)/) || [])[1];
   if (dbName && /\b(create|new|make|add)\b/.test(q)) add(`Create database ${dbName}`, 'db', async () => { const r = await bridge.call('db.create', { name: dbName }); S.dbs = null; loadDBs(); return { log: [`Created ${r.database} with its own login ${r.user}`] }; });
   const projName = (q.match(/\b(?:project|site)\s+([a-z0-9_-]+)/) || [])[1];
   if (projName && /\b(create|new|make|add)\b/.test(q) && !site(projName)) add(`Create project ${projName}`, 'compose', async () => { await bridge.call('sites.create', { folder: projName }); await loadSites(); navigate('projects', projName); return { nav: true }; });
-  if (/\b(doctor|health|wrong|diagnos)/.test(q) && !found) add('Run Doctor (full health check)', 'doctor', async () => ({ checks: await bridge.call('doctor') }));
+  if (/\b(doctor|health|wrong|diagnos)/.test(q) && !found) add('Run Doctor', 'doctor', async () => ({ checks: await bridge.call('doctor') }));
   if (/\brestart\b/.test(q) && !found) add('Restart all services', 'refresh', () => command('restart'));
   for (const c of commands().map(c => ({ ...c, s: score(c.label, q) })).filter(c => c.s > 0).sort((a, b) => b.s - a.s).slice(0, 6)) {
     if (!out.some(o => o.label === c.label)) out.push({ label: c.label, icon: c.icon, run: c.run, hint: c.hint });
@@ -2448,6 +3424,7 @@ const UNDO = {
   'tools.adminer': (p) => p.enabled && S.status?.adminer?.enabled ? { label: 'Switch Adminer off', run: () => setAdminer(false) } : null,
   'agents.connect': (p) => (S.agents || []).some(c => c.id === p.id && c.connected) ? { label: 'Disconnect it again', run: () => bridge.call('agents.disconnect', { id: p.id }) } : null,
   'data.readonly': (p) => p.read_only === false ? { label: 'Make the connection read-only again', run: () => bridge.call('data.readonly', { id: p.id, read_only: true }) } : null,
+  'sites.fix_app_url': (p) => ({ label: `Put ${p.folder}’s .env back`, run: () => bridge.call('sites.restore_env', { folder: p.folder }) }),
   'sites.connect_db': (p) => ({ label: `Put ${p.folder}’s .env back`, run: () => bridge.call('sites.restore_env', { folder: p.folder }) }),
   'sites.hide': (p) => ({ label: `Show ${p.folder} again`, run: () => bridge.call('sites.unhide', { folder: p.folder }) }),
 };
@@ -2612,7 +3589,7 @@ function portsTable() {
   const row = (what, addr, use, copy = addr) => `<tr><td class="pt-name">${esc(what)}</td><td><div class="pt-addr"><code title="${esc(addr)}">${esc(addr)}</code>${copy ? `<button class="icon-btn" data-copy="${esc(copy)}" title="Copy ${esc(addr)}">${icon.copy}</button>` : ''}</div></td><td class="note">${esc(use)}</td></tr>`;
   const valet = set.front_door_used === 'valet';
   const rows = [
-    row('Your sites', `https://<name>.${set.tld}`, valet ? 'Ports 443/80 through Laravel Valet, forwarded to Apache or the dev server' : `Built-in front door on ports ${set.https_port}/${set.http_port}`, ''),
+    row('Your projects', `https://<name>.${set.tld}`, valet ? 'Ports 443/80 through Laravel Valet, forwarded to Apache or the dev server' : `Built-in front door on ports ${set.https_port}/${set.http_port}`, ''),
     row('Apache (internal)', `127.0.0.1:${set.apache_port}`, 'Serves PHP projects behind the front door. You never need to open this directly.'),
     ...(st?.nginx?.running ? [row('Nginx (internal)', `127.0.0.1:${set.nginx_port || 8746}`, 'Serves PHP projects that chose Nginx, behind the front door.')] : []),
     row('LocalSites MySQL', `127.0.0.1:${set.mysql_port}`, 'TCP for apps, GUI tools and Docker. Use the socket below for "localhost".'),
@@ -2681,7 +3658,7 @@ function viewServices() {
   const st = S.status; if (!st) return '';
   const since = (p) => p.running && p.since ? 'since ' + new Date(p.since).toLocaleTimeString() : (p.last_error || '');
   const rows = [
-    [st.front_door_running, 'Domains (*.test)', st.front_door === 'valet' ? 'Using Laravel Valet’s nginx; Valet sites keep working' : 'Built-in HTTPS proxy and DNS', ''],
+    [st.front_door_running, 'Domains (*.test)', st.front_door === 'valet' ? 'Using Laravel Valet’s nginx; Valet projects keep working' : 'Built-in HTTPS proxy and DNS', ''],
     [st.apache.running, 'Apache', since(st.apache), st.apache.pid ? 'pid ' + st.apache.pid : ''],
     ...(st.nginx?.running ? [[true, 'Nginx', since(st.nginx), st.nginx.pid ? 'pid ' + st.nginx.pid : '']] : []),
     [st.mysql.running, 'MySQL 8.4 LTS', st.mysql_installed ? (since(st.mysql) || 'Starts when a project or database needs it') : 'Not installed: brew install mysql@8.4', st.mysql.pid ? 'pid ' + st.mysql.pid : ''],
@@ -2736,7 +3713,7 @@ async function pollShareInstall(id) {
     await new Promise(r => setTimeout(r, 2000));
     await act(loadStatus); renderDetail();
     const p = (S.status?.share_providers || []).find(x => x.id === id);
-    if (p && !p.installing) { toast(p.installed ? `${p.name} installed` : `${p.name} could not be installed`, p.installed ? 'ok' : 'err'); return render(); }
+    if (p && !p.installing) { render(); return { text: p.installed ? `${p.name} installed` : `${p.name} could not be installed`, kind: p.installed ? 'ok' : 'err' }; }
   }
 }
 async function pollAddonInstall(id) {
@@ -2744,7 +3721,7 @@ async function pollAddonInstall(id) {
     await new Promise(r => setTimeout(r, 2000));
     await act(loadStatus); if (cur().view === 'services') renderView();
     const a = (S.status?.addons || []).find(x => x.id === id);
-    if (a && !a.installing) { toast(a.installed ? `${a.name} installed. Switch it on when you need it.` : `${a.name} could not be installed; see the log`, a.installed ? 'ok' : 'err'); render(); return; }
+    if (a && !a.installing) { render(); return { text: a.installed ? `${a.name} installed. Switch it on when you need it.` : `${a.name} could not be installed; see the log`, kind: a.installed ? 'ok' : 'err' }; }
   }
 }
 
@@ -3320,7 +4297,7 @@ function agentsPage() {
   const found = shown.filter(c => c.found).sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name)), missing = shown.filter(c => !c.found);
   const on = list.filter(c => c.connected).length;
   return `<h2>AI agents (MCP)</h2><p class="lead">Let Claude, Cursor and other agents list projects, switch PHP versions, read logs and run health checks.
-      Risky actions (stopping services, sharing a site, saving data edits) wait for you to click Approve here. Tools that reveal passwords stay off unless you add <code>--allow-secrets</code>.</p>
+      Risky actions (stopping services, sharing a project, saving data edits) wait for you to click Approve here. Tools that reveal passwords stay off unless you add <code>--allow-secrets</code>.</p>
     ${S.agents ? `<div class="ag-top"><label class="qbox">${icon.search}<input class="input sm" id="agentQ" placeholder="Find an agent app" value="${esc(agentQ)}" spellcheck="false" autocomplete="off" aria-label="Find an agent app"></label>
         <span class="spacer"></span><span class="note">${on ? `${on} connected` : 'None connected yet'} · ${plural(list.filter(c => c.found).length, 'app')} found on this ${OS_NAME}</span></div>
       <div class="ag-list">${found.map(agentRow).join('') || (q ? '' : `<div class="ag-none">${icon.agent}<span>No agent apps found on this ${OS_NAME}. Any MCP client works with the settings below.</span></div>`)}${missing.length ? `<div class="ag-sep">Not installed</div>${missing.map(agentRow).join('')}` : ''}
@@ -3363,6 +4340,17 @@ function doctorPipeline() {
   }));
 }
 
+function terminalRow() {
+  if (!S.terminal) { S.terminal = { installed: [] }; act(async () => { S.terminal = await bridge.call('terminal.status'); renderView(); }); return settingRow('Terminal', '', '<span class="skeleton" style="width:120px"></span>'); }
+  const t = S.terminal, done = t.installed?.length >= 3, line = t.path_line;
+  const sub = done && t.on_path ? 'Ready: <code>php</code> and <code>composer</code> follow each project’s PHP version, and <code>localsites</code> works in any terminal.'
+    : done ? 'Set up. One more step: add this line to <code>~/.zshrc</code>, then open a new terminal.'
+    : 'Make <code>php</code>, <code>composer</code> and <code>localsites</code> work in the terminal, using each project’s PHP version.';
+  const btn = UI.btn(done ? 'Set up again' : 'Set up php, composer and localsites in the terminal', { ic: 'cli', attrs: 'data-cmd="termsetup"' });
+  const copy = done && !t.on_path ? `<pre class="mini" style="margin:8px 0">${esc(line)}</pre><div class="form-row">${UI.btn('Copy', { ic: 'copy', attrs: `data-copy="${esc(line)}"` })}</div>` : '';
+  return settingRow('Terminal', sub, btn) + (copy ? `<div class="setting" style="display:block">${copy}</div>` : '');
+}
+
 function viewSettings() {
   if (S.settingsErr) return `<div class="empty"><h3>Settings could not be loaded</h3><p>${esc(S.settingsErr)}</p><button class="btn" data-cmd="setreload">${icon.refresh}Try again</button></div>`;
   if (!S.settings) { loadSettingsSafe(); return '<div class="pad"><span class="skeleton" style="width:40%"></span></div>'; }
@@ -3371,8 +4359,10 @@ function viewSettings() {
   let page = '';
   if (sec === 'general') {
     page = `<h2>General</h2><p class="lead">Where your projects live and how LocalSites starts.</p>
-      ${settingRow('Start at login', st.start_at_login_supported ? 'Start Apache, PHP and MySQL when you log in, so sites are always ready.' : 'Available on macOS for now.',
+      ${settingRow('Start at login', st.start_at_login_supported ? 'Start Apache, PHP and MySQL when you log in, so projects are always ready.' : 'Available on macOS for now.',
         `<label class="switch"><input type="checkbox" data-setting="start_at_login" ${setVal('start_at_login') ? 'checked' : ''} ${st.start_at_login_supported ? '' : 'disabled'}><span></span></label>`, 'start_at_login')}
+      ${settingRow('Fetch git remotes', 'Every 10 minutes LocalSites runs git fetch for projects that have a remote, so Pull and Push know where you stand. It never pulls or changes your files.',
+        `<label class="switch"><input type="checkbox" data-setting="git_auto_fetch" ${setVal('git_auto_fetch') ? 'checked' : ''}><span></span></label>`, 'git_auto_fetch')}
       ${['editor', 'terminal'].map(k => { const list = appsOf(k), saved = (S.appDefaults || {})[k] || '', ok = saved === 'ask' || list.some(a => a.id === saved);
         return settingRow(k === 'editor' ? 'Code editor' : 'Terminal', list.length ? `Used by the Open buttons, <code>localsites open</code> and AI agents. ${list.length} found on this ${OS_NAME}.` : `None found on this ${OS_NAME}. Install one and it shows up here.`,
           list.length ? `<select class="input" data-prefapp="${k}">${!ok ? `<option value="" selected disabled>${saved ? 'Not installed anymore: choose' : 'Not chosen yet'}</option>` : ''}${list.map(a => `<option value="${a.id}" ${saved === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="ask" ${saved === 'ask' ? 'selected' : ''}>Ask every time</option></select>` : ''); }).join('')}
@@ -3399,7 +4389,7 @@ function viewSettings() {
   } else if (sec === 'domains') {
     const fd = setVal('front_door');
     page = `<h2>Domains & ports</h2><p class="lead">Projects open at <code>https://name.${esc(st.tld)}</code>. Everything listens on 127.0.0.1 only.</p>
-      ${settingRow('Serve addresses with', st.valet_found ? 'Automatic uses Laravel Valet when it is installed, so your Valet sites keep working.' : 'Built-in uses LocalSites’ own HTTPS proxy and DNS.',
+      ${settingRow('Serve addresses with', st.valet_found ? 'Automatic uses Laravel Valet when it is installed, so your Valet projects keep working.' : 'Built-in uses LocalSites’ own HTTPS proxy and DNS.',
         `<select class="input" data-setting="front_door">${[['auto', 'Automatic'], ['valet', 'Laravel Valet'], ['builtin', 'Built-in']].map(([v, l]) => `<option value="${v}" ${fd === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`, 'front_door')}
       ${settingRow('Apache port', 'Internal; the front door forwards to it.', textInput('apache_port', setVal('apache_port'), 'inputmode="numeric"'), 'apache_port')}
       ${settingRow('Nginx port', 'Internal, for projects that use Nginx.', textInput('nginx_port', setVal('nginx_port') || 8746, 'inputmode="numeric"'), 'nginx_port')}
@@ -3409,7 +4399,7 @@ function viewSettings() {
       <p class="note">In use now: ${esc(st.front_door_used === 'valet' ? 'Laravel Valet' : 'Built-in')}.</p>${saveBar()}`;
   } else if (sec === 'php') {
     const vers = S.status?.php || [];
-    page = `<h2>PHP</h2><p class="lead">Defaults for every project. Leave a field empty to use LocalSites’ default, which matches MAMP PRO.</p>
+    page = `<h2>PHP</h2><p class="lead">Defaults for every project. Leave a field empty to use LocalSites’ default${mampFound() ? ', which matches MAMP PRO' : ''}.</p>
       ${settingRow('PHP for new projects', 'Existing projects keep their own version.',
         `<select class="input" data-setting="default_php"><option value="">Newest installed</option>${vers.map(p => `<option value="${p.version}" ${setVal('default_php') === p.version ? 'selected' : ''}>PHP ${p.version} (${p.full})</option>`).join('')}</select>`, 'default_php')}
       ${(st.php_ini_keys || []).map(k => settingRow(k, `Default: <code>${esc(st.php_defaults[k] ?? 'PHP default')}</code>`,
@@ -3453,18 +4443,77 @@ function viewSettings() {
     page = `<h2>Advanced</h2><p class="lead">Files LocalSites keeps, and tools for troubleshooting.</p>
       ${settingRow('Data folder', '', `<code style="word-break:break-all">${esc(st.data_dir)}</code>`)}
       ${settingRow('Logs', '', `<code style="word-break:break-all">${esc(st.logs_dir)}</code>`)}
-      ${settingRow('Health check', 'Runtimes, services, domains, certificates and every running project.', `<button class="btn" data-view="doctor">${icon.doctor}Run Doctor</button>`)}
+      ${settingRow('Doctor', 'Checks runtimes, services, domains, certificates and every running project.', `<button class="btn" data-view="doctor">${icon.doctor}Run Doctor</button>`)}
       ${settingRow('Debug bundle', 'Logs, configs and a health report, with passwords removed.', `<button class="btn" data-cmd="bundle">${icon.bug}Create</button>`)}
-      ${settingRow('Command line', 'Same features as the app, with <code>--json</code> for scripts.', `<button class="btn" data-cmd="clihelp">${icon.cli}Set up</button>`)}`;
+      ${terminalRow()}`;
   }
   return `<div class="settings"><nav aria-label="Settings sections">${nav}</nav><div class="page">${page}</div></div>`;
 }
 
 /* ------------------------------------------------------------------ events */
+// Clicks inside the project pane. Returns true when it handled the click.
+async function paneClick(t, d) {
+  const sel = cur().sel, s = sel && site(sel);
+  if (d.backorigin !== undefined) { restoreOrigin(); return true; }
+  if (d.push) { pgPush(d.push, d.parg || '', t.closest?.('[data-push]')); return true; }
+  if (d.pback !== undefined) { pgPop(); return true; }
+  if (d.ring) { const x = site(d.ring); if (x) updateSite(x.folder, { enabled: !x.enabled }); return true; }
+  if (d.edit && s) { PG.edit = s.folder + '|' + d.edit; PG.focusField = d.edit; renderDetail(); return true; }
+  if (d.gmenu) { gitMenu(t, d.gmenu); return true; }
+  if (d.gm) { gitMenuRun(t); return true; }
+  if (d.gsmart) { gitSmartRun(d.gfolder, d.gsmart); return true; }
+  if (d.gcommit && sel) { gitCommit(sel, d.gcommit === 'push'); return true; }
+  if (d.gdiscard && sel) { gitDiscard(sel, d.gdiscard); return true; }
+  if (d.pmore) { showMoreMenu(t, d.pmore); return true; }
+  if (d.wtfield && s) {
+    const f = d.wtfield;
+    if (d.wtact === 'reset') {
+      const r = await act(() => bridge.call('worktree.reset', { folder: s.folder, field: f }), 'Follow the project');
+      if (r) { logToast(r); S.wtc = {}; await refresh(); }
+      return true;
+    }
+    const now = { domain: s.domain, php: s.php, docroot: s.docroot, db_server: s.db_server, kind: s.kind || '', command: s.command || '', port: s.port || 0, env_vars: s.env_vars || {}, php_ini: s.php_ini || {}, xdebug: !!s.xdebug, web_server: s.web_server || 'apache' };
+    await updateSite(s.folder, { [f]: now[f] });
+    if (!['env_vars', 'php_ini', 'xdebug'].includes(f)) { PG.edit = s.folder + '|' + f; PG.focusField = f; renderDetail(); }
+    return true;
+  }
+  return false;
+}
+function showMoreMenu(anchor, folder) {
+  const s = site(folder); if (!s) return;
+  const valet = s.served_by === 'valet', f = esc(folder);
+  menuAt(anchor, `${valet ? '' : `<button data-pm data-projrename="${f}">${icon.edit}Rename…</button><button data-pm data-projhide="${f}">${icon.eyeOff}Hide</button><button data-pm data-projtrash="${f}">${icon.trash}Move to Trash…</button><hr>`}
+    ${s.runtime !== 'none' && !valet ? `<button data-pm data-check="${f}" ${s.enabled ? '' : 'disabled'}>${icon.doctor}Health check</button>` : ''}
+    ${s.env?.file ? `<button data-pm data-openwith="editor" data-folder="${f}" data-file=".env">${icon.key}Open .env</button>` : ''}
+    <button data-pm data-copy="${esc(s.path)}">${icon.copy}Copy path</button>
+    <button data-pm data-app="${FILES_APP.id}" data-folder="${f}">${icon.folder}Reveal in ${esc(FILES_APP.name)}</button>`, 'fmenu');
+}
+// Places list: arrow keys move between rows (before the project list sees them)
+document.addEventListener('keydown', (e) => {
+  const p = e.target.closest?.('.place'); if (!p || e.metaKey || e.ctrlKey || e.altKey) return;
+  const all = [...document.querySelectorAll('#detail .place')], i = all.indexOf(p);
+  const n = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : -1;
+  if (n >= 0) { e.preventDefault(); e.stopPropagation(); all[Math.max(0, Math.min(all.length - 1, n))].focus(); }
+}, true);
+// Leaving a field without choosing closes it
+document.addEventListener('focusout', (e) => {
+  if (!PG.edit || !e.target.dataset?.field) return;
+  setTimeout(() => { if (PG.edit && !document.activeElement?.dataset?.field) { PG.edit = null; renderDetail(); } }, 0);
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'gitMsg' && cur().sel) (S.git[cur().sel] ||= {}).msg = e.target.value; });
+document.addEventListener('change', (e) => {
+  const p = e.target.dataset?.gsel; if (p === undefined || !cur().sel) return;
+  const g = S.git[cur().sel] ||= {}; g.unsel ||= new Set();
+  if (e.target.checked) g.unsel.delete(p); else g.unsel.add(p);
+  renderDetail();
+});
+// The mouse's back button goes back inside the pane first, like Esc
+document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
+
 const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
-  'projgit', 'storageclean', 'agenton', 'agentoff', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'takeover', 'envedit', 'iniedit',
+  'projgit', 'storageclean', 'agenton', 'agentoff', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
-  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen'];
+  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
 // whatever is underneath (a row, a tab, a button).
 let swallowClick = false;
@@ -3512,6 +4561,8 @@ document.addEventListener('click', async (e) => {
   if (t.id === 'tbNewTab') return navigate('overview', null, { newTab: true });
   if (t.id === 'tbActivity') return showActivityMenu(t);
   if (t.id === 'wsBtn') return showWorkspaceMenu(t);
+  if (d.pm !== undefined) $('#menu').classList.remove('open');
+  if (await paneClick(t, d)) return;
   if (Object.keys(d).some(k => /^rb[a-z]/.test(k) && k !== 'rbnode' && k !== 'rbzone')) return rbClick(t, d);
   if (d.openuse) { store.set('openPrimary', d.openuse); setTimeout(renderDetail); } // Open menu: remember it, then open it below
   // sidebar trees
@@ -3535,23 +4586,22 @@ document.addEventListener('click', async (e) => {
   if (d.fprop) { FM.prop = d.fprop; FM.q = ''; return refreshFilterMenu(); }
   if (d.dprop) { S.props.has(d.dprop) ? S.props.delete(d.dprop) : S.props.add(d.dprop); saveUI(); renderView(); $('#menu').innerHTML = displayMenuHTML(); return; }
   // project panel & git
-  if (d.dpane) { S.dpane = d.dpane; saveUI(); return renderDetail(); }
-  if (d.projgit) { S.dpane = 'git'; saveUI(); return navigate('projects', d.projgit); }
+  if (d.projgit) return pgOpen(d.projgit, 'git');
   if (d.gitreload) return gitLoad(d.gitreload);
   if (d.gitall) { S.git[d.gitall].allFiles = true; return renderDetail(); }
   if (d.gitop) {
     const f = d.gfolder;
     if (d.gitop === 'fetch') return gitAction(f, 'git.fetch', {}, 'Fetch');
-    if (d.gitop === 'pull') return gitAction(f, 'git.pull', {}, 'Pull');
+    if (d.gitop === 'pull') return gitPull(f);
+    if (d.gitop === 'push') return gitPush(f);
+    if (d.gitop === 'stash') return gitAction(f, 'git.stash', {}, 'Stash');
+    if (d.gitop === 'pop') return gitAction(f, 'git.stash_pop', {}, 'Restore stash');
     if (d.gitop === 'branch') { const name = await askText('New branch', 'feature/my-change'); if (name) gitAction(f, 'git.branch', { name }, 'New branch'); return; }
   }
   if (d.gbranch) return showBranchMenu(t, d.gfolder, d.gbranch, !!d.remote);
-  if (d.gswitch) {
-    $('#menu').classList.remove('open');
-    if (!await confirmBox(`Switch to ${d.gswitch}?`, 'Your files change to that branch. Uncommitted work is never touched: switching is refused if there is any.', 'Switch')) return;
-    return gitAction(d.gfolder, 'git.checkout', { name: d.gswitch }, 'Switch branch');
-  }
+  if (d.gswitch) { $('#menu').classList.remove('open'); return switchBranch(d.gfolder, d.gswitch, !!S.git[d.gfolder]?.br?.find(b => b.name === d.gswitch)?.remote); }
   if (d.openweb) return openWeb(d.openweb);
+  if (d.phpswitch) return updateSite(d.phpswitch, { php: d.phpto });
   if (d.takeover) return command('takeover', { folder: d.takeover });
   if (d.envedit) return command('envedit', { folder: d.envedit });
   if (d.iniedit) return command('iniedit', { folder: d.iniedit });
@@ -3571,8 +4621,7 @@ document.addEventListener('click', async (e) => {
   if (d.addoninstall) {
     const a = S.status.addons.find(x => x.id === d.addoninstall);
     if (!await confirmBox(`Install ${a.name}?`, `This runs “${a.install_command}” in the background. ${a.name} is open source (${a.license}). It only runs when you switch it on, and only this Mac can reach it.`, 'Install')) return;
-    const r = await act(() => bridge.call('addons.install', { id: a.id }), 'Install');
-    if (r) { await act(loadStatus); render(); pollAddonInstall(a.id); }
+    await longOp(`Installing ${a.name}`, async () => { await bridge.call('addons.install', { id: a.id }); await act(loadStatus); render(); return pollAddonInstall(a.id); });
     return;
   }
   if (d.addonflush) {
@@ -3613,7 +4662,7 @@ document.addEventListener('click', async (e) => {
     const s = site(d.sharestart), prov = d.shareprovUse, mins = +$('#shareMins').value, pw = SF.open ? '' : $('#sharePw').value.trim();
     if (!pw && !SF.open) return toast('Enter a password, or tick “No password”', 'warn');
     const until = new Date(Date.now() + mins * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (!await confirmBox(`Share ${s.name} on the internet?`, `Anyone with the address can open ${s.domain} until ${until}${pw ? ' (they need the password)' : ', without a password'}. Only this site is reachable; your other sites and databases are not. You can stop it at any time.`, 'Share')) return;
+    if (!await confirmBox(`Share ${s.name} on the internet?`, `Anyone with the address can open ${s.domain} until ${until}${pw ? ' (they need the password)' : ', without a password'}. Only this project is reachable; your other projects and databases are not. You can stop it at any time.`, 'Share')) return;
     t.disabled = true; t.innerHTML = '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Connecting…';
     const r = await act(() => bridge.call('share.start', { folder: s.folder, provider: prov, password: pw, minutes: mins, no_password: SF.open }), 'Share');
     await act(loadStatus); render();
@@ -3628,7 +4677,7 @@ document.addEventListener('click', async (e) => {
   if (d.shareinstall) {
     const p = S.status.share_providers.find(x => x.id === d.shareinstall);
     if (!await confirmBox(`Install ${p.name}?`, `This runs “${p.install_command}” in the background. ${p.name} is free and open source (${p.license}); it only runs while you share a site.`, 'Install')) return;
-    if (await act(() => bridge.call('share.install', { provider: p.id }), 'Install')) { await act(loadStatus); render(); pollShareInstall(p.id); }
+    await longOp(`Installing ${p.name}`, async () => { await bridge.call('share.install', { provider: p.id }); await act(loadStatus); render(); return pollShareInstall(p.id); });
     return;
   }
   if (d.mysqlconnect) return mysqlConnectDialog(d.mysqlconnect);
@@ -3637,13 +4686,27 @@ document.addEventListener('click', async (e) => {
   if (d.addonlog) { S.log = { kind: d.install ? 'addon-install' : 'addon', folder: d.addonlog }; return navigate('logs'); }
   if (d.hidecards) { store.set('hide.' + d.hidecards, true); return renderView(); }
   if (d.agentex) { S.agent.text = d.agentex; S.agent.sel = 0; renderView(); return $('#agentInput')?.focus(); }
+  if (d.svc) return showServiceMenu(t, d.svc);
   if (d.menu !== undefined) { $('#menu').classList.remove('open'); return command(d.menu); }
   if (d.closetab !== undefined) { e.stopPropagation(); return closeTab(+d.closetab); }
   if (d.tab !== undefined) { const v0 = cur().view; S.tab = +d.tab; onEnter(cur().view); saveUI(); render(); if (v0 !== cur().view) animateView(); return; }
-  if (d.view) return navigate(d.view);
-  if (d.proj) return navigate('projects', d.proj);
+  if (d.view) return navigate(d.view, null, { own: true });
+  if (d.wtx) { e.stopPropagation(); S.wtOpen.has(d.wtx) ? S.wtOpen.delete(d.wtx) : S.wtOpen.add(d.wtx); saveUI(); return renderView(); }
+  if (d.wtnew) { $('#menu').classList.remove('open'); return newWorktree(d.wtnew); }
+  if (d.wtgo) { $('#menu').classList.remove('open'); return navigate('projects', d.wtgo); }
+  if (d.wtoverride) { S.wtEdit.has(d.wtoverride) ? S.wtEdit.delete(d.wtoverride) : S.wtEdit.add(d.wtoverride); return renderDetail(); }
+  if (d.wtreset) {
+    const r = await act(() => bridge.call('worktree.reset', { folder: d.wtreset }), 'Use project settings');
+    if (r) { logToast(r); S.wtEdit.delete(d.wtreset); S.wtc = {}; await refresh(); }
+    return;
+  }
+  if (d.wtprune) { const r = await act(() => bridge.call('worktree.prune', { folder: d.wtprune }), 'Clean up'); if (r) { logToast(r); S.wtc = {}; await refresh(); } return; }
+  if (d.wtremove) return removeWorktree(d.wtremove);
+  if (d.proj) { if (t.closest('#menu')) $('#menu').classList.remove('open'); return navigate('projects', d.proj, { own: !!t.closest('#side, #detail, #menu') }); }
+  if (d.npviewlog) return npViewLog(d.npviewlog);
+  if (d.instlog) { const [on, f] = [d.instlog.startsWith('on:'), d.instlog.slice(d.instlog.indexOf(':') + 1)]; if (on) INSTALL_LOG.add(f); else INSTALL_LOG.delete(f); return renderDetail(); }
   if (d.projlog) { S.log = { kind: 'site-error', folder: d.projlog }; return navigate('logs'); }
-  if (d.projcheck) { S.dpane = 'details'; navigate('projects', d.projcheck); return runCheck(d.projcheck); }
+  if (d.projcheck) { pgOpen(d.projcheck, 'logs'); return runCheck(d.projcheck); }
   if (d.sect) { if (d.sect.startsWith('g:')) { S.closed[d.sect] = !S.closed[d.sect]; saveUI(); return renderView(); } return toggleSect(d.sect); }
   if (d.fav) { S.favs.has(d.fav) ? S.favs.delete(d.fav) : S.favs.add(d.fav); saveUI(); return render(); }
   if (d.toggle) { e.stopPropagation(); const s = site(d.toggle); return updateSite(s.folder, { enabled: !s.enabled }); }
@@ -3656,7 +4719,7 @@ document.addEventListener('click', async (e) => {
   if (d.rlfilter) { rlFilter = d.rlfilter; rlOpen = ''; return renderView(); }
   if (d.rlreceipt) { rlReceipt = rlReceipt === d.rlreceipt ? '' : d.rlreceipt; return renderView(); }
   if (d.undo) return undoCall(d.undo);
-  if (d.launchhide) { store.set('hide.launch', true); toast('Hidden. Overview still shows anything that needs fixing.'); return renderView(); }
+  if (d.launchhide) { store.set('hide.launch', true); store.set('show.launch', false); toast('Hidden. Help → Show the setup checklist brings it back.'); return renderView(); }
   if (d.lslevel) { const L = LSV.levels; if (L.has(d.lslevel) && L.size > 1) L.delete(d.lslevel); else L.add(d.lslevel); return lsRedraw(); }
   if (d.lsclear) { LSV.q = ''; lsRedraw(); return $('#logQ')?.focus(); }
   if (d.lspause) { if (LSV.paused) return lsJump(); LSV.paused = true; LSV.shown = LSV.lines.length; return lsRedraw(); }
@@ -3667,7 +4730,7 @@ document.addEventListener('click', async (e) => {
     e.preventDefault();
     await act(() => bridge.call(d.noticeall === 'clear' ? 'notices.clear' : 'notices.read', {}), 'Notifications');
     await loadNotices(); renderStatus();
-    if ($('#menu').classList.contains('open')) $('#menu').innerHTML = noticeMenuHTML();
+    if ($('#menu').classList.contains('open') && $('#menu').classList.contains('notices')) $('#menu').innerHTML = noticeMenuHTML(); // only the notifications menu, never another open menu
     return;
   }
   if (d.quiet !== undefined) {
@@ -3676,7 +4739,7 @@ document.addEventListener('click', async (e) => {
     const r = await act(() => bridge.call('notices.quiet', { minutes }), 'Do Not Disturb');
     if (r) { S.notices = r; toast(minutes ? `Do Not Disturb ${quietLabel(quietUntil())}` : 'Do Not Disturb is off'); }
     renderStatus(); if (cur().view === 'settings') renderView();
-    if ($('#menu').classList.contains('open')) $('#menu').innerHTML = noticeMenuHTML();
+    if ($('#menu').classList.contains('open') && $('#menu').classList.contains('notices')) $('#menu').innerHTML = noticeMenuHTML(); // only the notifications menu, never another open menu
     return;
   }
   if (d.addroot) {
@@ -3722,10 +4785,10 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.mkdefault) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); const [k, id] = d.mkdefault.split(':'); return act(() => setDefaultApp(k, id), 'Save'); }
-  if (d.openwith) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return openWith(d.openwith, d.folder); }
+  if (d.openwith) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return openWith(d.openwith, d.folder, d.file); }
   if (d.app) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return act(() => bridge.call('open', { folder: d.folder, app: d.app }), 'Open'); }
   if (d.row) return navigate('projects', cur().sel === d.row ? null : d.row);
-  if (d.dbbackup) { const r = await act(() => bridge.call('db.backup', { name: d.dbbackup })); if (r) toast('Backup saved:\n' + r.file); return; }
+  if (d.dbbackup) { await longOp(`Backing up ${d.dbbackup}`, async () => ({ text: 'Backup saved:\n' + (await bridge.call('db.backup', { name: d.dbbackup })).file })); return; }
   if (d.dbcopy) {
     const c = await act(() => bridge.call('db.credentials', { name: d.dbcopy }));
     if (c) { await bridge.copy(`DB_HOST=localhost\nDB_NAME=${c.database}\nDB_USER=${c.user}\nDB_PASS=${c.password}\n`); toast(`.env lines for ${c.database} copied`); }
@@ -3763,25 +4826,31 @@ document.addEventListener('click', async (e) => {
   if (d.ptab) { S.ptab = d.ptab; saveUI(); return renderView(); }
   if (d.ptabgo) { S.pf = { type: [d.ptabgo] }; S.ptab = 'all'; saveUI(); return navigate('projects'); }
   if (d.openurl) { e.preventDefault(); e.stopPropagation(); return act(() => bridge.call('open', { folder: d.openurl, app: 'browser' })); }
-  if (d.install) { const r = await act(() => bridge.call('sites.install', { folder: d.install }), 'Install'); if (r) { toast('Installing dependencies…', 'warn'); await act(loadSites); render(); pollInstall(d.install); } return; }
+  if (d.install) return installDeps(d.install);
   if (d.dtable) { if (cur().view !== 'data') navigate('data'); return dataOpenTable(d.dtable); }
   if (d.dtab) { S.data.tab = d.dtab; renderView(); if (d.dtab === 'sql') setTimeout(() => $('#dSQL')?.focus(), 20); return; }
   if (d.sortcol) { if (!await guardEdits()) return; const D2 = S.data; if (D2.order === d.sortcol) D2.desc = !D2.desc; else { D2.order = d.sortcol; D2.desc = false; } D2.page = 0; return dataLoadRows(); }
   if (d.cmd) return command(d.cmd, { anchor: t });
 });
+async function installDeps(f) {
+  const name = site(f)?.name || f;
+  await longOp(`Installing dependencies for ${name}`, async () => { await bridge.call('sites.install', { folder: f }); await act(loadSites); render(); return pollInstall(f); });
+}
+// Waits for a background install; returns the result for longOp
 async function pollInstall(folder) {
   for (let i = 0; i < 600; i++) {
     await new Promise(r => setTimeout(r, 2000));
     await act(loadSites);
     const s = site(folder);
     if (cur().sel === folder) renderDetail();
-    if (!s?.installing) { toast(s?.problems?.length ? `Install finished for ${s.name}; check the log` : `Dependencies installed for ${s?.name}`, s?.problems?.length ? 'warn' : 'ok'); render(); return; }
+    if (!s?.installing) { render(); return { text: s?.problems?.length ? `Install finished for ${s.name}; check the log` : `Dependencies installed for ${s?.name}`, kind: s?.problems?.length ? 'warn' : 'ok' }; }
   }
 }
 async function runCheck(folder) {
   const box = $('#siteChecks'); if (box) box.innerHTML = '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>';
   S.checks[folder] = await act(() => bridge.call('sites.check', { folder })) || [];
-  renderDetail();
+  HC.at[folder] = Date.now();
+  renderDetail(); renderView();
 }
 function rootsDraft() { return JSON.parse(JSON.stringify(setVal('roots') || [])); }
 function setDraft(key, value) {
@@ -3807,7 +4876,8 @@ document.addEventListener('change', async (e) => {
   if (f && sel) {
     let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim();
     if (f === 'port') v = Number(v) || 0;
-    if (site(sel)[f] !== v) updateSite(sel, { [f]: v });
+    PG.edit = null; e.target.blur?.();
+    if (site(sel)[f] !== v) updateSite(sel, { [f]: v }); else renderDetail();
     return;
   }
   if (e.target.id === 'logSrc') { const [k, f2] = e.target.value.split('|'); S.log = { kind: k, folder: f2 }; loadLog(); }
@@ -3869,6 +4939,17 @@ function menuAt(anchor, html, cls = '') {
   m.classList.add('open');
 }
 
+// Overview > Services: what you can do with a service. Restart, stop and start act on all services (that is
+// what the service API offers); the logs open for that service.
+function showServiceMenu(anchor, id) {
+  const st = S.status; if (!st) return;
+  const on = id.startsWith('php-') ? st.php.some(p => 'php-' + p.version === id && p.running) : { domains: st.front_door_running, apache: st.apache.running, mysql: st.mysql.running }[id] ?? true;
+  const one = id === 'apache' || id === 'mysql' || id.startsWith('php-'), name = id.startsWith('php-') ? 'PHP ' + id.slice(4) : { apache: 'Apache', mysql: 'MySQL', domains: 'domains' }[id] || id;
+  menuAt(anchor, `${one ? `<button data-menu="${on ? 'restartsvc' : 'startsvc1'}-${id}">${on ? icon.refresh : icon.play}${on ? 'Restart' : 'Start'} ${esc(name)}</button>`
+    : `<button data-menu="restart">${icon.refresh}Restart services</button>`}
+    ${on ? `<button data-menu="stop">${icon.stop}Stop all services</button>` : one ? '' : `<button data-menu="startsvc">${icon.play}Start services</button>`}<hr>
+    <button data-menu="svclog-${id}">${icon.logs}View logs</button>`);
+}
 function showWorkspaceMenu(anchor) {
   menuAt(anchor, `<button data-menu="goto-settings">${icon.settings}Settings</button><button data-menu="goto-doctor">${icon.doctor}Doctor</button>
     <button data-menu="newproject">${icon.compose}New project</button><hr>
@@ -3883,6 +4964,7 @@ function showHelpMenu(anchor) {
     <button data-menu="bundle">${icon.flare}Send debug bundle</button>
     <button data-menu="keys">${icon.keyboard}Keyboard shortcuts<span class="kb">${MOD}/</span></button>
     <button data-menu="goto-doctor">${icon.status}LocalSites status<span class="kb">${fails === null ? '' : fails ? `<span class="bad">${fails} problem${fails > 1 ? 's' : ''}</span>` : '<span class="ok">All good</span>'}</span></button>
+    <button data-menu="launchshow">${icon.listChecks}Show the setup checklist</button>
     <button data-menu="clihelp">${icon.cli}Command-line tool</button>
     <button data-menu="goto-settings">${icon.settings}Settings<span class="kb">G then ,</span></button>
     ${latest ? `<div class="label2">What's new</div><div class="timeline">${latest.items.slice(0, 3).map(i => `<button data-menu="whatsnew" title="${esc(i)}"><span>${esc(i.split(/[:;,(]/)[0].trim())}</span></button>`).join('')}
@@ -3893,15 +4975,15 @@ function showDocs() {
   return dialog(`<h3>Getting started</h3><div class="note" style="line-height:1.7">
     <p><b>Projects</b>: every folder in your projects folder is a project. Switch one on and open <code>https://folder.test</code>.</p>
     <p><b>PHP</b>: pick a version per project in its panel. Global php.ini defaults are in Settings → PHP.</p>
-    <p><b>Databases</b>: each database gets its own login. Copy MAMP PRO databases in Import, then <b>Connect</b> projects there.</p>
-    <p><b>Problems</b>: run Doctor, or Check in a project’s panel. Send a debug bundle when reporting an issue.</p>
+    <p><b>Databases</b>: each database gets its own login. Create a database in Databases, then <b>Connect</b> a project to it.</p>
+    <p><b>Problems</b>: run Doctor, or Health check in a project’s panel. Send a debug bundle when reporting an issue.</p>
     <p><b>Keyboard</b>: ${MOD}K palette, ${MOD}T tabs, G then a letter to jump, ${MOD}/ all shortcuts.</p>
     <p><b>AI agents</b>: Settings → AI agents (MCP) shows how to connect Claude or Cursor.</p></div>
     <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn primary" data-dlg="ok">Done</button></div>`);
 }
 /* --- notification center: everything LocalSites showed, with Do Not Disturb --- */
 const NOTICE_KINDS = { agent: ['AI agent requests', 'agent'], crash: ['Services that stopped', 'alertCircle'], install: ['Finished installs', 'download2'],
-  setup: ['Setup finished', 'wrench'], share: ['Shares ending', 'globe'], update: ['Updates', 'sparkles'], problem: ['Problems', 'bug'] };
+  setup: ['Setup finished', 'wrench'], share: ['Shares ending', 'globe'], site: ['Projects ready after switching on', 'globe'], update: ['Updates', 'sparkles'], problem: ['Problems', 'bug'] };
 const quietUntil = () => S.notices?.quiet_until ? new Date(S.notices.quiet_until) : null;
 function quietLabel(d) {
   if (!d) return '';
@@ -3956,6 +5038,7 @@ function openNotice(open) {
   if (what === 'view') { const [view, sec] = arg.split('/'); if (sec) S.setSec = sec; return navigate(view); }
   if (what === 'proj') return site(arg) ? navigate('projects', arg) : navigate('projects');
   if (what === 'approval') return navigate('overview');
+  if (what === 'site') return act(() => bridge.call('open', { folder: arg, app: 'browser' }));
   if (what === 'log') { if (['apache', 'mysql', 'nginx'].includes(arg)) S.log = { ...S.log, kind: arg, folder: '' }; return navigate('logs'); }
 }
 async function noticeClicked(id) {
@@ -3975,6 +5058,8 @@ function showActivityMenu(anchor) {
 
 async function command(cmd, opts = {}) {
   if (cmd.startsWith('goto-')) return navigate(cmd.slice(5));
+  if (cmd.startsWith('restartsvc-') || cmd.startsWith('startsvc1-')) { const sv = cmd.slice(cmd.indexOf('-') + 1); toast(`${cmd[0] === 'r' ? 'Restarting' : 'Starting'} ${sv.replace('php-', 'PHP ')}…`, 'warn'); logToast(await act(() => bridge.call('services.restart', { service: sv }))); return refresh(); }
+  if (cmd.startsWith('svclog-')) { const id = cmd.slice(7); if (id === 'apache' || id === 'mysql') S.log = { ...S.log, kind: id, folder: '' }; return navigate('logs'); }
   switch (cmd) {
     case 'filtermenu': return showFilterMenu(opts.anchor?.closest?.('.vtabs, .fchips') ? opts.anchor : $('[data-cmd="filtermenu"]'));
     case 'displaymenu': return menuAt(opts.anchor || $('[data-cmd="displaymenu"]'), displayMenuHTML(), 'fmenu');
@@ -3998,8 +5083,13 @@ async function command(cmd, opts = {}) {
     case 'dhistory': return showSQLHistory(opts.anchor);
     case 'takeover': {
       const s = site(opts.folder);
-      if (!await confirmBox(`Serve ${s.name} with LocalSites?`, `Valet stops serving ${s.domain} (valet unlink / unpark for this folder only), and LocalSites switches it on at the same address with its own PHP. Other Valet sites keep working. Undo: switch it off here and run “valet link” in the folder.`, 'Take over')) return;
+      if (!await confirmBox(`Serve ${s.name} with LocalSites?`, `Valet stops serving ${s.domain} (valet unlink / unpark for this folder only), and LocalSites switches it on at the same address with its own PHP. Other Valet projects keep working. Undo: switch it off here and run “valet link” in the folder.`, 'Take over')) return;
       const r = await act(() => bridge.call('sites.takeover', { folder: s.folder }), 'Take over');
+      if (r) { S.sites = r.sites; logToast(r); render(); }
+      return;
+    }
+    case 'fixappurl': {
+      const r = await act(() => bridge.call('sites.fix_app_url', { folder: opts.anchor.dataset.folder }), 'Fix APP_URL');
       if (r) { S.sites = r.sites; logToast(r); render(); }
       return;
     }
@@ -4008,9 +5098,7 @@ async function command(cmd, opts = {}) {
     case 'keys': return showKeys();
     case 'helpmenu': return showHelpMenu(document.querySelector('.help'));
     case 'docs': return showDocs();
-    case 'clihelp': return dialog(`<h3>Command-line tool</h3><p class="note">Run this once in Terminal to use <code>localsites</code> anywhere:</p>
-      <pre class="mini">sudo ln -sf "${esc(S.exe)}" /usr/local/bin/localsites</pre><p class="note">Then try <code>localsites status</code>, <code>localsites sites</code> or <code>localsites help</code>. Add <code>--json</code> for scripts.</p>
-      <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-copy="sudo ln -sf &quot;${esc(S.exe)}&quot; /usr/local/bin/localsites">${icon.copy}Copy</button><button class="btn primary" data-dlg="ok">Done</button></div>`);
+    case 'clihelp': S.setSec = 'advanced'; return navigate('settings'); // Settings → Advanced → Terminal sets up localsites, php and composer
     case 'openproblems': S.setSec = 'problems'; return navigate('settings');
     case 'whatsnew': S.seenVersion = S.version?.version || ''; saveUI(); S.setSec = 'updates'; return navigate('settings');
     case 'clearfilter': S.filter = ''; S.pf = {}; S.ptab = 'all'; saveUI(); return render();
@@ -4098,21 +5186,17 @@ async function command(cmd, opts = {}) {
     case 'passmenu': return menuAt($('#statusbar [data-cmd="passmenu"]'), passMenuHTML(), 'wide passes');
     case 'reconnect': try { await bridge.call('status'); offlineBack(); } catch (_) { S.offlineNext = Date.now() + 5000; renderOffline(); toast('Still not answering. If it stays this way, quit and open LocalSites again.', 'warn'); } return;
     case 'restart': { toast('Restarting services…', 'warn'); logToast(await act(() => bridge.call('restart'))); return refresh(); }
+    case 'launchshow': store.set('hide.launch', false); store.set('show.launch', true); navigate('overview'); return renderView();
+    case 'startsvc': { toast('Starting services…', 'warn'); logToast(await act(() => bridge.call('apply'))); return refresh(); }
     case 'stop': {
-      if (!await confirmBox('Stop all services?', 'Your sites go offline until you start them again.', 'Stop')) return;
+      if (!await confirmBox('Stop all services?', 'Your projects go offline until you start them again.', 'Stop')) return;
       logToast(await act(() => bridge.call('stop'))); return refresh();
     }
     case 'closedetail': return navigate('projects', null);
     case 'togglesidebar': return toggleSidebar();
     case 'reloadlog': return loadLog();
     case 'logauto': S.logAuto = !S.logAuto; return renderHead();
-    case 'newproject': {
-      const name = await askText('New project', 'Folder name, e.g. shop');
-      if (!name) return;
-      const s = await act(() => bridge.call('sites.create', { folder: name }), 'New project');
-      if (s) { await act(loadSites); toast(`Created ${s.folder}. Switch it on to open https://${s.domain}`); navigate('projects', s.folder); }
-      return;
-    }
+    case 'newproject': return npOpen();
     case 'pgnew': {
       const name = await askText('New PostgreSQL database', 'app_dev', 'Create'); if (!name) return;
       const r = await act(() => bridge.call('pg.create', { name }), 'Create'); if (r) { logToast(r); await loadDBs(); render(); } return;
@@ -4139,6 +5223,7 @@ async function command(cmd, opts = {}) {
       if (!opts.quiet && cur().view !== 'doctor') toast(fails ? `Doctor found ${fails} problem(s)` : 'Doctor: all good', fails ? 'err' : 'ok');
       return render();
     }
+    case 'termsetup': { const r = await act(() => bridge.call('terminal.setup'), 'Terminal setup'); if (r) { S.terminal = await bridge.call('terminal.status'); renderView(); } return; }
     case 'bundle': { const r = await act(() => bridge.call('debug.bundle')); if (r) toast('Debug bundle saved (passwords removed):\n' + r.file); return; }
     case 'agentsend': return agentRun(S.agent.sel);
     case 'mysqlconnect': return mysqlConnectDialog('');
@@ -4212,12 +5297,16 @@ async function command(cmd, opts = {}) {
     }
     case 'impcopy': {
       S.imp.running = true;
-      for (const name of [...S.imp.chosen]) {
-        S.imp.reports[name] = { running: true }; renderView();
-        try { S.imp.reports[name] = await bridge.call('import.database', { source: S.imp.source, user: S.imp.user, password: S.imp.password, name }); }
-        catch (e) { S.imp.reports[name] = { error: e.message }; }
-        S.imp.chosen.delete(name); renderView();
-      }
+      await longOp('Copying databases', async () => {
+        let n = 0, bad = 0;
+        for (const name of [...S.imp.chosen]) {
+          S.imp.reports[name] = { running: true }; renderView();
+          try { S.imp.reports[name] = await bridge.call('import.database', { source: S.imp.source, user: S.imp.user, password: S.imp.password, name }); n++; }
+          catch (e) { S.imp.reports[name] = { error: e.message }; bad++; }
+          S.imp.chosen.delete(name); renderView();
+        }
+        return { text: bad ? `Copied ${plural(n, 'database')}; ${bad} failed (see the list)` : `Copied ${plural(n, 'database')}`, kind: bad ? 'err' : 'ok' };
+      });
       S.imp.running = false; await loadDBs(); render(); return;
     }
   }
@@ -4234,7 +5323,7 @@ document.addEventListener('keydown', (e) => {
   if (mod && e.key === '/') { e.preventDefault(); return showKeys(); }
   if (mod && k === 't') { e.preventDefault(); return navigate('overview', null, { newTab: true }); }
   if (mod && k === 'w') { e.preventDefault(); return closeTab(S.tab); }
-  if (mod && e.key === '[') { e.preventDefault(); return goHistory(-1); }
+  if (mod && e.key === '[') { e.preventDefault(); if (backNav()) return; return goHistory(-1); }
   if (mod && e.key === ']') { e.preventDefault(); return goHistory(1); }
   if (mod && e.key === '\\') { e.preventDefault(); return toggleSidebar(); }
   if (mod && /^[1-9]$/.test(e.key) && S.tabs[+e.key - 1]) { e.preventDefault(); S.tab = +e.key - 1; onEnter(cur().view); saveUI(); return render(); }
@@ -4261,10 +5350,13 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target.id === 'logQ' && e.key === 'Escape' && LSV.q) { e.preventDefault(); LSV.q = ''; return lsRedraw(); }
   if (e.key === 'Escape' && S.sidePeek) { S.sidePeek = false; $('#body').classList.remove('peek'); return; }
+  if (e.key === 'Escape' && cur().view === 'projects' && cur().sel && (PG.edit || PG.stack.length)) { e.preventDefault(); $('#menu').classList.remove('open'); return void backNav(); }
   if (e.key === 'Escape') { $('#menu').classList.remove('open'); if (typing) e.target.blur(); else if (cur().sel) navigate('projects', null); return; }
+  if (e.key === 'Enter' && e.target.matches?.('.row[data-row]')) { e.preventDefault(); return navigate('projects', cur().sel === e.target.dataset.row ? null : e.target.dataset.row); }
   if (typing) { if (e.key === 'Enter' && e.target.dataset.field) e.target.blur(); return; }
   if (mod || e.altKey) return;
   if (e.key === '?') return showKeys();
+  if (e.key === 'G' && cur().view === 'projects' && cur().sel && $('#detail [data-gmenu]')) { e.preventDefault(); return $('#detail [data-gmenu]').click(); } // same as B; works on worktree pages too
   if (gPending && Date.now() - gPending < 1200) {
     gPending = 0;
     const v = Object.entries(VIEWS).find(([, d]) => d.key === k);
@@ -4280,37 +5372,83 @@ document.addEventListener('keydown', (e) => {
   if (k === 'j' || e.key === 'ArrowDown') { e.preventDefault(); selectRow(list[Math.min(list.length - 1, i + 1)]?.folder); }
   else if (k === 'k' || e.key === 'ArrowUp') { e.preventDefault(); selectRow(list[Math.max(0, i - 1)]?.folder); }
   else if (cur().sel && k === 'e' && site(cur().sel).runtime !== 'none' && !site(cur().sel).served_by) updateSite(cur().sel, { enabled: !site(cur().sel).enabled });
+  else if (cur().sel && k === 'b' && $('#detail .gl-b')) { e.preventDefault(); $('#detail .gl-b').click(); }
   else if (cur().sel && k === 'o') act(() => bridge.call('open', { folder: cur().sel, app: 'browser' }));
+  else if (cur().sel && k === 't') openWith('terminal', cur().sel);
 });
-function selectRow(folder) { if (!folder) return; cur().sel = folder; saveUI(); render(); document.querySelector('.row.sel')?.scrollIntoView({ block: 'nearest' }); }
+function selectRow(folder) {
+  if (!folder) return;
+  const inList = !document.activeElement || document.activeElement === document.body || document.activeElement.closest?.('.row');
+  cur().sel = folder; saveUI(); render();
+  const el = document.querySelector('.row.sel');
+  if (inList) el?.focus({ preventScroll: true });
+  el?.scrollIntoView({ block: 'nearest' });
+}
+
 
 /* ---------------------------------------------------------- command palette */
-let pItems = [], pSel = 0;
+let pItems = [], pSel = 0, pDrill = null; // pDrill: { folder, sub } while looking at one project's actions
+// What can be done with one project. n is its name when the action is listed among other projects' (so that
+// "switch on shop" can be found), or '' inside the project's own list.
+function projectActions(s, n) {
+  const A = (pre, post = '') => [pre, n, post].filter(Boolean).join(' ');
+  const live = s.enabled || s.served_by === 'valet' && !s.valet_down, f = s.folder, c = [];
+  const add = (label, ic, run, extra = {}) => c.push({ sect: n ? 'Projects' : s.name, label, icon: ic, run, ...extra });
+  if (s.runtime !== 'none' && !s.served_by) add(A(s.enabled ? 'Switch off' : 'Switch on'), 'power', () => updateSite(f, { enabled: !s.enabled }));
+  if (live) add(A('Open', 'in browser'), 'globe', () => bridge.call('open', { folder: f, app: 'browser' }), { hint: s.domain });
+  add(A('Open', `in ${prefApp('editor')?.name || 'your code editor'}`), 'code', () => openWith('editor', f));
+  add(A('Open', 'in a terminal'), 'terminal', () => openWith('terminal', f));
+  add(A('Open', `in ${FILES_APP.name}`), 'folder', () => bridge.call('open', { folder: f, app: FILES_APP.id }));
+  if (s.env?.file) add(n ? `Open ${n}’s .env` : 'Open .env', 'key', () => openWith('editor', f, '.env'));
+  if (!s.served_by) add(n ? `Show logs for ${n}` : 'Logs', 'logs', () => { S.log = { kind: 'site-error', folder: f }; navigate('logs'); });
+  if (live && s.runtime !== 'none' && !s.served_by) add(A('Health check'), 'doctor', () => { navigate('projects', f); return runCheck(f); });
+  if (s.enabled && s.runtime === 'php') add(n ? `Restart PHP for ${n}` : 'Restart PHP', 'refresh', () => command('restartsvc-php-' + s.php), { hint: `PHP ${s.php} only` });
+  if (s.git) {
+    add(A('Git: Pull'), 'pull', () => gitPull(f));
+    add(A('Git: Push'), 'up', () => gitPush(f));
+    add(A('Git: Commit…'), 'commit', () => gitSmartRun(f, 'commit'));
+    add(A('Git: Switch branch…'), 'branch', () => switchBranchDialog(f));
+  }
+  if ((s.problems || []).some(p => /not installed \(node_modules|Composer packages/.test(p)) && !s.installing)
+    add(A(`Run ${s.runtime === 'app' ? s.framework?.package_manager || 'npm' : 'composer'} install`, n ? 'in' : ''), 'download', () => installDeps(f));
+  if (s.runtime === 'php' && (S.status?.php || []).length > 1 && !s.served_by) add(n ? `Switch ${n} to another PHP version…` : 'Switch PHP…', 'php', () => { pDrill = { folder: f, sub: 'php' }; }, { hint: `PHP ${s.php}`, keep: true });
+  if (s.database) add(A('Open database', `(${s.database})`), 'table', () => openDatabase('localsites', s.database));
+  const shared = (S.status?.shares || []).find(x => x.folder === f);
+  if (shared) add(A('Stop sharing'), 'stop', () => bridge.call('share.stop', { id: shared.id }).then(logToast).then(refresh), { hint: shared.url.replace(/^https?:\/\//, '') });
+  else if (s.enabled && s.runtime !== 'none') add(A('Share', 'on the internet…'), 'globe', () => pgOpen(f, 'share'));
+  if (s.git && !s.worktree_of) add(A('New worktree in', '…'), 'branch', () => newWorktree(f));
+  if (s.worktree_of) add(A('Remove worktree', '…'), 'trash', () => removeWorktree(f));
+  add(A('Show'), 'site', () => navigate('projects', f));
+  add(A('Open', 'in a new tab'), 'plus', () => navigate('projects', f, { newTab: true }));
+  return c;
+}
 function commands() {
+  if (pDrill) {
+    const s = site(pDrill.folder); if (!s) { pDrill = null; return commands(); }
+    const back = { sect: s.name, label: 'Back', icon: 'back', keep: true, run: () => { pDrill = pDrill.sub ? { folder: s.folder } : null; } };
+    if (pDrill.sub === 'php') return [back, ...(S.status?.php || []).filter(p => p.version !== s.php).map(p => ({ sect: s.name, label: `PHP ${p.version}`, icon: 'php', hint: p.full, run: () => updateSite(s.folder, { php: p.version }) }))];
+    return [back, ...projectActions(s, '')];
+  }
   const c = [];
   for (const [k, v] of Object.entries(VIEWS)) c.push({ sect: 'Go to', label: `Go to ${v.title}`, icon: v.icon, hint: `G ${v.key.toUpperCase()}`, run: () => navigate(k) });
   c.push({ sect: 'Projects', label: 'New project…', icon: 'compose', run: () => command('newproject') });
-  for (const s of S.sites) {
-    c.push({ sect: 'Projects', label: s.enabled ? `Switch off ${s.folder}` : `Switch on ${s.folder}`, icon: 'power', run: () => updateSite(s.folder, { enabled: !s.enabled }) });
-    if (s.enabled) c.push({ sect: 'Projects', label: `Open ${s.folder} in browser`, icon: 'globe', hint: s.domain, run: () => bridge.call('open', { folder: s.folder, app: 'browser' }) });
-    c.push({ sect: 'Projects', label: `Open ${s.folder} in ${prefApp('editor')?.name || 'your code editor'}`, icon: 'code', run: () => openWith('editor', s.folder) });
-    c.push({ sect: 'Projects', label: `Show ${s.folder}`, icon: 'site', dot: s.runtime === 'none' ? '' : s.enabled || s.served_by ? 'on' : 'off', hint: s.enabled ? s.domain : typeOf(s).label, run: () => navigate('projects', s.folder) });
-    c.push({ sect: 'Projects', label: `Open ${s.folder} in a new tab`, icon: 'plus', run: () => navigate('projects', s.folder, { newTab: true }) });
-    for (const p of S.status?.php || []) if (p.version !== s.php) c.push({ sect: 'PHP', label: `${s.folder} → PHP ${p.version}`, icon: 'php', run: () => updateSite(s.folder, { php: p.version }) });
-    const live = (S.status?.shares || []).find(x => x.folder === s.folder);
-    if (live) c.push({ sect: 'Share', label: `Stop sharing ${s.folder}`, icon: 'stop', hint: live.url.replace(/^https?:\/\//, ''), run: () => bridge.call('share.stop', { id: live.id }).then(logToast).then(refresh) });
-    else if (s.enabled && s.runtime !== 'none') c.push({ sect: 'Share', label: `Share ${s.folder} on the internet…`, icon: 'globe', run: () => { S.dpane = 'details'; navigate('projects', s.folder); setTimeout(() => $('#detail .share-form, #detail .tunnels')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); } });
-    if (s.database) c.push({ sect: 'Databases', label: `Open ${s.folder}’s database (${s.database})`, icon: 'table', run: () => openDatabase('localsites', s.database) });
-    if (s.enabled) c.push({ sect: 'Debug', label: `Check connection: ${s.folder}`, icon: 'doctor', run: () => { navigate('projects', s.folder); return runCheck(s.folder); } });
-  }
-  c.push({ sect: 'Debug', label: 'Run Doctor (health check)', icon: 'doctor', run: () => { navigate('doctor'); return command('doctor'); } });
+  // One entry per project, which opens its actions; typing a project's name also lists them right here
+  for (const s of S.sites) c.push({ sect: 'Projects', label: `${s.folder}…`, icon: 'site', dot: s.runtime === 'none' ? '' : s.enabled || s.served_by ? 'on' : 'off', hint: s.enabled ? s.domain : typeOf(s).label, keep: true,
+    run: () => { pDrill = { folder: s.folder }; } });
+  const q = ($('#pInput')?.value || '').trim().toLowerCase();
+  const named = q ? S.sites.filter(s => q.split(/\s+/).some(t => t.length >= 3 && s.folder.toLowerCase().includes(t))) : [];
+  if (named.length && named.length <= 3) for (const s of named) c.push(...projectActions(s, s.folder).filter(x => x.label !== `Show ${s.folder}`));
+  c.push({ sect: 'Debug', label: 'Run Doctor', icon: 'doctor', run: () => { navigate('doctor'); return command('doctor'); } });
   c.push({ sect: 'Debug', label: 'Create debug bundle', icon: 'bug', run: () => command('bundle') });
   c.push({ sect: 'Debug', label: 'Copy MCP setup for Claude Code', icon: 'agent', run: async () => { await bridge.copy(`claude mcp add localsites -- "${S.exe}" mcp`); toast('Copied'); } });
   c.push({ sect: 'Services', label: 'Restart all services', icon: 'refresh', run: () => command('restart') });
   c.push({ sect: 'Services', label: 'Stop all services', icon: 'stop', run: () => command('stop') });
+  const mail = (S.status?.addons || []).find(a => a.id === 'mailpit' && a.enabled);
+  if (mail?.ui_url) c.push({ sect: 'Services', label: 'Open Mailpit', icon: 'inbox', hint: 'inbox', run: () => openWeb(mail.ui_url) });
+  for (const [id, label, ic] of SETTING_SECTIONS) c.push({ sect: 'Settings', label: `Settings: ${label}`, icon: ic, run: () => { S.setSec = id; S.setErrors = {}; navigate('settings'); renderView(); } });
   c.push({ sect: 'Databases', label: 'Create database…', icon: 'db', run: () => { navigate('databases'); return command('newdb'); } });
   for (const d of S.dbs || []) c.push({ sect: 'Databases', label: `Open database ${d.name}`, icon: 'table', hint: plural(d.tables, 'table'), run: () => openDatabase('localsites', d.name) });
-  c.push({ sect: 'Databases', label: 'Copy databases from MAMP PRO', icon: 'import', run: () => navigate('import') });
+  if (mampFound()) c.push({ sect: 'Databases', label: 'Copy databases from MAMP PRO', icon: 'import', run: () => navigate('import') });
   c.push({ sect: 'Data', label: 'Browse data (tables, rows, SQL)', icon: 'table', hint: 'G T', run: () => navigate('data') });
   c.push({ sect: 'Data', label: 'New database connection…', icon: 'plus', run: () => { navigate('data'); return command('dnewconn'); } });
   for (const t of S.data.tables.slice(0, 200)) c.push({ sect: 'Data', label: `Open table ${t.name}`, icon: 'table', run: () => { navigate('data'); return dataOpenTable(t.name); } });
@@ -4328,13 +5466,22 @@ function score(label, q) {
 // Launcher: recent commands first, then everything grouped; typing searches every command and project.
 const recentCmds = () => store.get('recentCmds', []);
 function rememberCmd(label) { store.set('recentCmds', [label, ...recentCmds().filter(l => l !== label)].slice(0, 5)); }
-function openPalette() { $('#overlay').classList.add('open'); $('#pInput').value = ''; pSel = 0; paletteRender(); $('#pInput').focus(); }
-function closePalette() { $('#overlay').classList.remove('open'); }
-function runPaletteItem(c) { closePalette(); if (!c) return; rememberCmd(c.label); act(() => c.run()); }
+function openPalette() { $('#overlay').classList.add('open'); $('#pInput').value = ''; pSel = 0; pDrill = null; paletteRender(); $('#pInput').focus(); }
+function closePalette() { $('#overlay').classList.remove('open'); pDrill = null; }
+// An item that only opens a project's actions (or goes back) keeps the launcher open
+function runPaletteItem(c) {
+  if (!c) return closePalette();
+  if (c.keep) { c.run(); $('#pInput').value = ''; pSel = 0; paletteRender(); $('#pInput').focus(); return; }
+  closePalette();
+  if (!pDrill && c.sect !== 'Projects') rememberCmd(c.label);
+  pDrill = null;
+  act(() => c.run());
+}
 function paletteRender() {
   const q = $('#pInput').value.trim().toLowerCase(), all = commands();
   let list;
-  if (q) {
+  if (pDrill) list = q ? all.map(c => ({ ...c, s: score(c.label, q) })).filter(c => c.s > 0).sort((a, b) => b.s - a.s) : all;
+  else if (q) {
     const hits = all.map(c => ({ ...c, s: score(c.label, q) })).filter(c => c.s > 0).sort((a, b) => b.s - a.s).slice(0, 60);
     const order = uniq(hits.map(c => c.sect)); // groups in the order of their best match
     list = order.flatMap(g => hits.filter(c => c.sect === g));
@@ -4353,7 +5500,9 @@ function paletteRender() {
   $('#pList .item.sel')?.scrollIntoView({ block: 'nearest' });
 }
 function paletteKey(e) {
-  if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  const up = () => { pDrill = pDrill.sub ? { folder: pDrill.folder } : null; $('#pInput').value = ''; pSel = 0; paletteRender(); };
+  if (e.key === 'Escape') { e.preventDefault(); pDrill ? up() : closePalette(); }
+  else if (e.key === 'Backspace' && pDrill && !$('#pInput').value) { e.preventDefault(); up(); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); pSel = Math.min(pItems.length - 1, pSel + 1); paletteRender(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); pSel = Math.max(0, pSel - 1); paletteRender(); }
   else if (e.key === 'Enter') { e.preventDefault(); runPaletteItem(pItems[pSel]); }
@@ -4519,7 +5668,7 @@ function renderOffline() {
   let el = $('#offline');
   if (!S.offline) { el?.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'offline'; el.className = 'offline'; el.setAttribute('role', 'status'); $('.panel').prepend(el); }
-  el.innerHTML = `${icon.wifiOff}<div><b>LocalSites’ background service isn’t answering.</b> <span class="note">Your sites may be unreachable too. Not answering for <span data-elapsed="${S.offline}">${fmtClock(Date.now() - S.offline)}</span>; trying again in <span data-remain="${new Date(S.offlineNext).toISOString()}">5s</span>.</span></div>
+  el.innerHTML = `${icon.wifiOff}<div><b>LocalSites’ background service isn’t answering.</b> <span class="note">Your projects may be unreachable too. Not answering for <span data-elapsed="${S.offline}">${fmtClock(Date.now() - S.offline)}</span>; trying again in <span data-remain="${new Date(S.offlineNext).toISOString()}">5s</span>.</span></div>
     <span class="spacer"></span><button class="btn sm" data-cmd="reconnect">${icon.refresh}Try now</button>`;
 }
 async function watchChanges() {

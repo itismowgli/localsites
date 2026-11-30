@@ -66,3 +66,46 @@ func TestApprovalsSignalChanges(t *testing.T) {
 		t.Fatal("ending a request didn't signal")
 	}
 }
+
+func TestCreatorNamesTheAgent(t *testing.T) {
+	if creator("cli", "") != "cli" || creator("mcp", "Claude Code") != "Claude Code" {
+		t.Fatal("the agent app's name wins, else the client id")
+	}
+	for _, m := range []string{"worktree.remove", "worktree.prune"} {
+		if !isDestructive(m) {
+			t.Errorf("%s must ask agents first", m)
+		}
+	}
+	for _, m := range []string{"git.discard", "services.restart"} {
+		if !isDestructive(m) {
+			t.Errorf("%s must ask agents first", m)
+		}
+	}
+	for _, m := range []string{"git.stash", "git.stash_pop", "git.stash_list", "git.pull", "git.diff"} {
+		if isDestructive(m) {
+			t.Errorf("%s must not need approval", m)
+		}
+	}
+	for _, m := range []string{"worktree.status", "worktree.branches", "worktree.add", "worktree.reset"} {
+		if isDestructive(m) {
+			t.Errorf("%s must not need approval", m)
+		}
+	}
+}
+
+// Commits and pushes by agents and scripts wait for the person; the app and a typed CLI don't.
+func TestGitWritesNeedApprovalFromAgents(t *testing.T) {
+	for _, m := range []string{"git.push", "git.commit", "git.discard"} {
+		if !needsApproval(false, m, []byte(`{"folder":"shop"}`)) {
+			t.Errorf("%s from an agent must wait for approval", m)
+		}
+		if needsApproval(true, m, []byte(`{"folder":"shop"}`)) {
+			t.Errorf("%s from the app must not ask", m)
+		}
+	}
+	for _, m := range []string{"git.status", "git.fetch", "git.stash"} {
+		if needsApproval(false, m, []byte(`{"folder":"shop"}`)) {
+			t.Errorf("%s should not need approval", m)
+		}
+	}
+}

@@ -167,3 +167,35 @@ func TestRevokeIsPersonOnly(t *testing.T) {
 		}
 	}
 }
+
+// The WordPress admin password is for the person only; starting a project from an agent waits for approval.
+func TestNewProjectTrust(t *testing.T) {
+	for _, m := range []string{"projects.new", "projects.new_retry"} {
+		if !NeedsApproval("mcp", m, []byte(`{}`)) {
+			t.Errorf("%s runs without asking", m)
+		}
+		if NeedsApproval("app", m, []byte(`{}`)) {
+			t.Errorf("%s asks the app itself", m)
+		}
+	}
+	for _, m := range []string{"projects.probe_git", "projects.new_status"} {
+		if NeedsApproval("mcp", m, []byte(`{}`)) {
+			t.Errorf("%s asks", m)
+		}
+	}
+	if !personOnly("projects.wp_admin_password") {
+		t.Error("the password is not person-only")
+	}
+	s := &Server{E: &engine.Engine{P: paths.Paths{Logs: t.TempDir()}}, token: "tok"}
+	for _, client := range []string{"mcp", "cli-script", ""} {
+		r := httptest.NewRequest("POST", "/call/projects.wp_admin_password", strings.NewReader(`{"folder":"shop"}`))
+		r.SetPathValue("method", "projects.wp_admin_password")
+		r.Header.Set("Authorization", "Bearer tok")
+		r.Header.Set("X-LocalSites-Client", client)
+		w := httptest.NewRecorder()
+		s.handle(w, r)
+		if w.Code == 200 || !strings.Contains(w.Body.String(), "only the person") {
+			t.Errorf("%q read the password: %d %s", client, w.Code, w.Body.String())
+		}
+	}
+}

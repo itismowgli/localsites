@@ -57,7 +57,8 @@ func Run() error {
 			}
 		}
 	}()
-	go func() { // shares about to end, or ended by themselves
+	go e.AutoFetchLoop() // remotes are fetched every 10 minutes (never pulled)
+	go func() {          // shares about to end, or ended by themselves
 		for {
 			time.Sleep(30 * time.Second)
 			e.WatchShares(time.Now())

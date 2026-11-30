@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/runtime"
@@ -229,38 +231,73 @@ func lockVersion(file, name string) string {
 
 var constraintRe = regexp.MustCompile(`^\s*(\^|~|>=|>|=|==)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(\.\*)?\s*$`)
 
+// constraintParts splits a composer constraint into its alternatives ("^7.3|^8.0") and parses each one.
+// Alternatives it can't read are dropped.
+func constraintParts(constraint string) [][]string {
+	var out [][]string
+	for _, part := range regexp.MustCompile(`\s*\|\|?\s*`).Split(constraint, -1) {
+		// "^7.3 <8.0"-style ranges: use the first condition only
+		f := strings.Fields(part)
+		if len(f) == 0 {
+			continue
+		}
+		if m := constraintRe.FindStringSubmatch(f[0]); m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// matchesPart reports whether an "X.Y" PHP version fits one parsed alternative.
+func matchesPart(m []string, version string) bool {
+	major, _ := strconv.Atoi(m[2])
+	minor, _ := strconv.Atoi(m[3])
+	pm := strings.SplitN(version, ".", 2)
+	vMaj, _ := strconv.Atoi(pm[0])
+	vMin := 0
+	if len(pm) > 1 {
+		vMin, _ = strconv.Atoi(pm[1])
+	}
+	switch m[1] {
+	case "^", "~":
+		return vMaj == major && vMin >= minor
+	case ">=", ">":
+		return vMaj > major || (vMaj == major && vMin >= minor)
+	}
+	return vMaj == major && (m[3] == "" || vMin == minor)
+}
+
+// phpSatisfies reports whether a PHP version fits a composer constraint. An empty or unreadable
+// constraint fits everything.
+func phpSatisfies(constraint, version string) bool {
+	parts := constraintParts(constraint)
+	if len(parts) == 0 {
+		return true
+	}
+	for _, m := range parts {
+		if matchesPart(m, version) {
+			return true
+		}
+	}
+	return false
+}
+
 // phpFor picks the newest installed PHP version that satisfies a composer constraint
 // ("^7.1.3", "^7.3|^8.0", ">=5.6.4"). Returns "" when nothing installed fits or it can't tell.
 func phpFor(constraint string) string {
-	if constraint == "" {
-		return ""
+	var versions []string
+	for _, p := range runtime.PHPVersions() {
+		versions = append(versions, p.Version)
 	}
-	installed := runtime.PHPVersions()
+	return pickPHP(constraint, versions)
+}
+
+func pickPHP(constraint string, installed []string) string {
 	best := ""
-	for _, part := range regexp.MustCompile(`\s*\|\|?\s*`).Split(constraint, -1) {
-		// "^7.3 <8.0"-style ranges: use the first condition only
-		part = strings.Fields(part + " ")[0]
-		m := constraintRe.FindStringSubmatch(part)
-		if m == nil {
-			continue
-		}
-		major, _ := strconv.Atoi(m[2])
-		minor, _ := strconv.Atoi(m[3])
-		for _, p := range installed {
-			pm := strings.SplitN(p.Version, ".", 2)
-			vMaj, _ := strconv.Atoi(pm[0])
-			vMin, _ := strconv.Atoi(pm[1])
-			ok := false
-			switch m[1] {
-			case "^", "~":
-				ok = vMaj == major && vMin >= minor
-			case ">=", ">":
-				ok = vMaj > major || (vMaj == major && vMin >= minor)
-			default:
-				ok = vMaj == major && (m[3] == "" || m[5] != "" || vMin == minor)
-			}
-			if ok && (best == "" || versionLess(best, p.Version)) {
-				best = p.Version
+	for _, m := range constraintParts(constraint) {
+		for _, v := range installed {
+			if matchesPart(m, v) && (best == "" || versionLess(best, v)) {
+				best = v
 			}
 		}
 	}
@@ -425,4 +462,37 @@ func detectCached(dir string) Framework {
 	detectCache.m[dir] = detectEntry{sig, fw}
 	detectCache.Unlock()
 	return fw
+}
+
+// valetDownCache: Sites() runs often, so the Valet PHP check is repeated at most every few seconds.
+var valetDownCache struct {
+	sync.Mutex
+	sock string
+	at   time.Time
+	down bool
+}
+
+// valetPHPDown tells whether Valet's PHP-FPM socket refuses connections (Valet then answers 502/404).
+func (e *Engine) valetPHPDown() bool {
+	sock := filepath.Join(e.P.Home, ".config", "valet", "valet.sock")
+	c := &valetDownCache
+	c.Lock()
+	defer c.Unlock()
+	if c.sock != sock || time.Since(c.at) > 5*time.Second {
+		c.sock, c.at, c.down = sock, time.Now(), socketRefused(sock)
+	}
+	return c.down
+}
+
+// socketRefused: the unix socket file exists but nothing accepts connections on it.
+func socketRefused(sock string) bool {
+	if !exists(sock) {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", sock, 200*time.Millisecond)
+	if err != nil {
+		return true
+	}
+	conn.Close()
+	return false
 }

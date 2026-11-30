@@ -71,7 +71,7 @@ missing `SHA256SUMS`; use it after changing the template.
 3. Merge into `master` and push. Start Docker Desktop (the Linux repositories are built in a container).
 4. `make release` (add `SECURITY=1` for a security fix, `BETA=1` for the beta channel). It:
    - pushes the tag `vX.Y.Z`, which starts GitHub building the Linux programs (`.github/workflows/linux-packages.yml`);
-   - builds and zips the Mac app (`ditto`, so the code signature survives);
+   - builds and zips the Mac app (`ditto`, so the code signature and the `Resources/bin/localsites` symlink to the app binary survive);
    - waits for GitHub, downloads the Linux programs and packages them here as `.deb` and `.rpm` (nfpm), the `.rpm`
      signed with the package key from the keychain;
    - builds the signed apt repository (`dist/release/apt`) and dnf metadata (`site/linux/rpm`);

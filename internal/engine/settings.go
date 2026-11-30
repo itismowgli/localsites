@@ -52,13 +52,14 @@ type SettingsView struct {
 	MySQLSocket   string            `json:"mysql_socket"`
 	ValetFound    bool              `json:"valet_found"`
 	FrontDoorUsed string            `json:"front_door_used"`
+	GitAutoFetch  bool              `json:"git_auto_fetch"`
 }
 
 func (e *Engine) Settings() SettingsView {
 	cfg := e.Store.Get()
 	v := SettingsView{Settings: cfg.Settings, Version: version.Version, PHPDefaults: services.PHPDefaults,
 		PHPEffective: e.phpIni(), StartAtLogin: e.startAtLogin(), LoginSupport: loginSupported(),
-		DataDir: e.P.Data, LogsDir: e.P.Logs, BackupsDir: e.P.Backups, MySQLSocket: e.P.Socket("mysql"), FrontDoorUsed: e.Front.Name()}
+		DataDir: e.P.Data, LogsDir: e.P.Logs, BackupsDir: e.P.Backups, MySQLSocket: e.P.Socket("mysql"), FrontDoorUsed: e.Front.Name(), GitAutoFetch: !cfg.Settings.GitNoAutoFetch}
 	_, v.ValetFound = runtime.Valet()
 	for k := range PHPIniKeys {
 		v.PHPIniKeys = append(v.PHPIniKeys, k)
@@ -101,6 +102,7 @@ type SettingsPatch struct {
 	UpdateSkip   *string            `json:"update_skip,omitempty"`
 	UpdateLater  *string            `json:"update_later,omitempty"`
 	ReportMode   *string            `json:"report_mode,omitempty"`
+	GitAutoFetch *bool              `json:"git_auto_fetch,omitempty"`
 }
 
 // onlyUpdates reports whether the patch only changes update settings.
@@ -109,7 +111,7 @@ func (p SettingsPatch) onlyUpdates() bool {
 	var m map[string]json.RawMessage
 	_ = json.Unmarshal(b, &m)
 	for k := range m {
-		if !strings.HasPrefix(k, "update_") && k != "report_mode" {
+		if !strings.HasPrefix(k, "update_") && k != "report_mode" && k != "git_auto_fetch" {
 			return false
 		}
 	}
@@ -253,6 +255,9 @@ func (e *Engine) UpdateSettings(p SettingsPatch) ([]string, error) {
 			}
 		}
 		s.DefaultPHP = *p.DefaultPHP
+	}
+	if p.GitAutoFetch != nil {
+		s.GitNoAutoFetch = !*p.GitAutoFetch
 	}
 	if p.MySQLAlways != nil {
 		s.MySQLAlwaysOn = *p.MySQLAlways

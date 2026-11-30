@@ -7,7 +7,7 @@
 **A free, open-source alternative to MAMP PRO, Laravel Herd and XAMPP for macOS and Linux (beta), with an MCP server for AI coding agents.**
 
 Every project folder gets a real `https://name.test` address. PHP, MySQL, Node, Laravel, WordPress and Next.js
-work out of the box. A 22 MB native app, a CLI and an MCP server share one engine, so you and your AI coding agent
+work out of the box. A 24 MB native app, a CLI and an MCP server share one engine, so you and your AI coding agent
 run the same local stack.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3e3e44.svg)](LICENSE)
@@ -45,7 +45,7 @@ its own database login, and you never type a port number.
 Claude, Cursor, VS Code and Devin Desktop (formerly Windsurf) connect over MCP in one click. Agents can list projects, switch PHP, read logs
 and run health checks, and anything risky waits for you to click Approve.
 
-The app is 22 MB because it uses the system web view. At idle the background service uses about 24 MB of memory and
+The app is 24 MB because it uses the system web view. At idle the background service uses about 24 MB of memory and
 does nothing until something changes. MySQL sleeps when nothing needs it.
 
 ## Features
@@ -65,6 +65,43 @@ does nothing until something changes. MySQL sleeps when nothing needs it.
 | **Your editor, your terminal** | Open any project in the editor or terminal you choose (VS Code, Cursor, Zed, PhpStorm, Sublime, iTerm2, Ghostty, kitty and more). LocalSites asks once and never guesses |
 | **Its database, one click away** | Each project shows the database it uses (from LocalSites, its `.env` or WordPress' `wp-config.php`) and opens it in the data browser in one click |
 | **Rename, hide or trash** | Rename a project folder and its settings and address follow; hide it from LocalSites; or move it to the Trash. Its database is never touched |
+
+### One page for each project
+
+<img src="docs/screenshots/project-page.jpg" alt="A project's page with its header, a Needs attention list with fix buttons, and places for Settings, Database, Git, Logs, Share and Worktrees" width="900">
+
+A project's panel is a fixed header (on/off ring, address with copy, Open menu, branch) over a short list of places:
+Settings, Database, Git, Logs, Share and Worktrees. Each place opens inside the panel, and Esc or the back arrow
+returns to the same row. Anything that takes you elsewhere, such as the command palette or a notification, leaves a
+**Back to** button.
+
+**Needs attention** lists every problem the project has, each with the button that fixes it, and disappears when
+there is none:
+
+- **composer.json asks for a different PHP.** Switch to one that fits
+- **`APP_URL` is `http://` or `localhost`.** Set it to `https://<domain>`. The old `.env` is backed up, and `restore-env` undoes it
+- **Valet serves the project but Valet's PHP isn't running.** Serve it with LocalSites at the same address
+
+The health check runs by itself when you open the page or switch the project on, and waits for the address and
+MySQL before it tests them, so it doesn't report problems that aren't real. **Open** waits until the site answers
+instead of showing "This site can't be reached", and a notification tells you when the project is running. Next.js
+projects whose middleware redirects (next-intl, auth) stay on their `.test` address.
+
+### Start a project, or bring one in
+
+<img src="docs/screenshots/new-project.jpg" alt="The New project window with Laravel, WordPress, Next.js, PHP and static templates, a Git URL field and a folder option" width="900">
+
+Start a Laravel, WordPress, Next.js, PHP or plain HTML project, clone a Git repository (installs packages, makes
+the `.env` and app key, runs migrations), or serve a folder you already have. Each step shows as it runs, a failed
+step can be retried, and you can close the window meanwhile. From the terminal: `localsites new`.
+
+### PHP in the terminal
+
+<img src="docs/screenshots/terminal.jpg" alt="Settings Terminal page showing the PATH line that sets up localsites, php and composer" width="900">
+
+`php` and `composer` in a project folder use that project's PHP version. `localsites use 8.3` changes it,
+`localsites which-php` shows which PHP a folder gets, and neither needs the app to be open. Set up once in
+Settings → Advanced → Terminal. Finding a folder's PHP takes about 13 ms.
 
 ### Sets itself up
 
@@ -97,9 +134,27 @@ open a project in an editor, LocalSites asks which one you use instead of guessi
 
 <img src="docs/screenshots/git.jpg" alt="Git panel showing branch, changed files, branch tree and commit history" width="900">
 
-Branch, changed files, ahead/behind, fetch, fast-forward pull, branch tree, switch and create branches (refused
-when you have uncommitted work), and the open **GitHub pull request and CI status** for your branch. The history
-is a **commit graph**: hover a commit for its message, author, branches, tags and changed lines.
+Branch, changed files, ahead/behind, fetch, fast-forward pull, branch tree, switch and create branches, and the
+open **GitHub pull request and CI status** for your branch. The history is a **commit graph**: hover a commit for
+its message, author, branches, tags and changed lines.
+
+You can also commit chosen files, push or publish a branch, stash and restore, discard changes and read a file's
+diff. The panel shows one button: Pull, Push, Publish or Commit. Pulling with uncommitted changes offers to stash,
+pull and restore them; switching branch with changes offers Stash and switch, or opening the branch as a worktree.
+LocalSites fetches every project's remote every 10 minutes and never pulls (turn it off in Settings → General).
+Agents need your approval to commit or push.
+
+### Every worktree is a site
+
+<img src="docs/screenshots/worktrees.jpg" alt="A project row with its worktrees listed and the branch menu open" width="900">
+
+Each git worktree of a project is served at `https://<branch>.<project>.test` with the project's settings. A
+project's worktrees live inside it: one row with a branch pill, a branch switcher on the project page, and a
+**New worktree** dialog that shows each step and says Ready once the address answers. A worktree gets the project's
+`.env` with its own `APP_URL`, and can check out a remote branch. It shares the project's database, or
+gets a copy of its own with its own login (`--copy-db`). **Remove worktree** lists what would be lost and can delete
+the branch and the database copy, backed up first. `localsites worktree status` shows commits ahead and behind,
+changed files, commits not pushed and whether the branch is merged.
 
 ### Add-ons when you need them
 
@@ -128,7 +183,7 @@ resources and ready-made prompts to diagnose a project.
 
 - Read-only tools run freely
 - **Risky tools wait for you**: stopping services, sharing a site, saving data edits, emptying a cache,
-  exporting or importing a database, editing a project's `.env`, and setting a start command or environment
+  exporting or importing a database, editing a project's `.env`, committing or pushing, starting a project, and setting a start command or environment
   variables show an approval card in the app, with a macOS notification. The card shows the exact tool and its
   settings in plain words; steps that can't be undone need the button held for a moment. Agents can't approve
   themselves, and a request nobody answers in 90 seconds changes nothing
@@ -136,6 +191,7 @@ resources and ready-made prompts to diagnose a project.
   the status bar. Deleting, installing and publishing never get a pass
 - **Every run, listed.** The AI agents page shows each agent session with its status, a live clock and its steps.
   Open one to see every tool it called, with **Undo** where the change can be undone and links to backups
+- **Git tools.** Agents can use `git.diff`, `git.stash`, `git.commit`, `git.push` and more; commit, push and discard wait for you
 - Tools that reveal passwords stay off unless you start the server with `--allow-secrets`. Without it, agents
   see the names of a project's environment variables but not their values
 
@@ -152,7 +208,7 @@ accent colour (a contrast check keeps text readable) and three corner sizes, wor
 ### Notifications
 
 A bell in the status bar keeps everything LocalSites told you for 30 days: services that stopped, finished
-installs, agent requests, shares about to end, updates and problems, sorted into tabs. Agent requests can be
+installs, projects that are running, agent requests, shares about to end, updates and problems, sorted into tabs. Agent requests can be
 answered right there. Do Not Disturb and a switch per kind live
 there and in Settings → Notifications. On macOS, notifications have buttons: **Approve** or **Deny** an agent
 request, **Extend** or **Stop** a share that's about to end, **Open logs** after a crash.
@@ -318,6 +374,9 @@ Everything the app does, from the terminal, with `--json` on every command:
 ```sh
 localsites sites                         # projects, addresses, PHP versions
 localsites on shop                       # https://shop.test
+localsites new shop --type laravel --db  # laravel, wordpress, nextjs, php or static; shows each step
+localsites new app --git git@github.com:me/app.git --branch dev
+localsites new --folder ~/code/old-site  # serve a folder that already exists
 localsites set shop php=8.3 docroot=public
 localsites db create shop                # database + its own login
 localsites db credentials shop --json    # for .env files and scripts
@@ -325,7 +384,19 @@ localsites logs site-error shop
 localsites doctor                        # what's wrong, and how to fix it
 localsites check shop                    # follow one request end to end
 localsites call sites.update '{"folder":"shop","php":"8.5"}'   # any API method
+localsites use 8.3                       # PHP version of the project you are in
+localsites which-php                     # the PHP binary this folder gets
+localsites worktree add shop feature/x   # git worktree served at feature-x.shop.test (--copy-db copies the database)
+localsites worktree status shop          # ahead/behind, changed files, unpushed, merged
+localsites worktree remove <worktree folder> --delete-branch --delete-db
+localsites worktree prune shop           # forget worktrees whose folders you deleted
+localsites shell-setup                   # php, composer and localsites in your terminal
 ```
+
+On a Mac the CLI is inside the app. Open Settings → Advanced → Terminal and choose **Set up**, or run
+`/Applications/LocalSites.app/Contents/Resources/bin/localsites shell-setup`. Add the `export PATH=…` line it prints
+to `~/.zshrc` and open a new terminal: `php` and `composer` then follow each project's PHP version, and `localsites` works everywhere.
+Startup files are never edited for you.
 
 ### Project types
 
@@ -377,7 +448,8 @@ Found a security problem? Please report it privately (see [SECURITY.md](SECURITY
 
 | | |
 |---|---|
-| App size | about 22 MB (system web view, no bundled browser) |
+| App size | about 24 MB, CLI included (system web view, no bundled browser) |
+| `php` and `composer` shims | about 13 ms to find a folder's PHP version |
 | Background service at idle | about 24 MB of memory; it waits for changes instead of polling |
 | MySQL | about 172 MB, starts only when needed, stops after 20 idle minutes |
 | Hidden window | unloads its page after 3 minutes and comes back on the same tabs |

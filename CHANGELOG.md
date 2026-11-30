@@ -4,6 +4,64 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.8.0 (2026-11-29): PHP that follows your project, in the terminal too
+
+### New
+
+- Typing php or composer in a project folder uses that project's PHP version. Run localsites shell-setup once and add the line it prints to your shell startup file
+- localsites use 8.3 sets the PHP version of the project you are in, and localsites which-php shows which PHP a folder gets. Neither needs the app to be open
+- Every git worktree of a project is its own site at branch.project.test, with the project's settings. localsites worktree add shop feature/x makes one, and the project's Git tab has New worktree and Remove worktree
+- A worktree shares the project's database; the .env is copied with its own APP_URL, and Composer packages install in the background
+- The Mac app now carries the localsites command. Settings → Advanced → Terminal sets up localsites, php and composer for your terminal with one PATH line
+- A notification tells you when a project you switched on is running; click it to open the site. Turn it off in Settings → Notifications
+- A project whose .env has an APP_URL that isn't its real address (http://, or localhost) shows it, with a button to set APP_URL to https://<domain>. The old .env is backed up and restore-env undoes it
+- A worktree can copy the project's database (worktree add shop feature/x --copy-db): a copy named shop_feature_x, with its own login, and the worktree's .env points at it. A worktree can also check out a remote branch such as origin/feature-x
+- localsites worktree status shows each worktree's commits ahead and behind, changed files, commits not pushed and whether it is merged. Removing one can delete its branch and its database copy (backed up first), and prune forgets worktrees whose folders you deleted by hand
+- Open a project in your terminal from its row, with the T key, or from the command launcher
+- A project's health check runs by itself when you open its page or switch it on, and shows a green or red chip on the page and in the list
+- The Git page can commit chosen files, push or publish a branch, stash, restore a stash, discard changes and show a file's diff. The panel shows one button: Pull, Push, Publish or Commit. ⇧G opens the Git menu, with a link to open a pull request
+- Pulling with uncommitted changes offers to stash, pull and restore them; a push the remote refuses offers to pull first; switching branch with changes offers Stash and switch or opening the branch as a worktree
+- LocalSites fetches the remote of every project every 10 minutes and never pulls. Turn it off in Settings → General
+- AI agents can use git.push, git.commit, git.stash, git.stash_pop, git.stash_list, git.diff and git.discard; discarding asks the person first. git.pull stashes only when told to
+- Anything that takes you to another place, such as the command palette, a project's All logs or a notification, leaves a Back to button that returns to the exact page you were on
+- New project wizard: start from nothing (Laravel, WordPress, Next.js, PHP or plain HTML), from a Git repository or from a folder you already have. It shows each step, a failed step can be retried, and you can close the window while it works
+- localsites new shop --type laravel makes a project from the terminal, also from a repository (--git <url>) or a folder (--folder <path>), and prints each step
+- AI agents can use projects.probe_git, projects.new, projects.new_status and projects.new_retry; starting a project asks the person first. Only the person can read a WordPress admin password, with Copy password
+
+### Improved
+
+- A project warns when its composer.json asks for a different PHP than it uses, with a button to switch to one that fits
+- A project's worktrees now live inside it: one row with a branch pill that opens them, a branch switcher on the project page, a New worktree dialog that shows each step, and a Remove dialog that lists what would be lost. B opens the switcher
+- Switching a worktree on or off no longer counts as giving it its own settings, so it keeps following its project
+- Creating a worktree now waits until its address answers before it says Ready
+- The command launcher lists one entry per project that opens its actions, and finds Restart PHP, Open Mailpit and every Settings section
+- A project's page has a strip of shortcuts at the top (Logs, Database, .env, php.ini, Share, Terminal, Editor), and rarely changed fields sit under Advanced
+- Imports, exports, backups, restores, installs and new worktrees show one progress notice with the time so far; errors stay until you dismiss them
+- Clearer wording: projects instead of sites, one name for the per-project Health check, and MAMP options only where MAMP is installed
+- Overview: the duplicate services row is gone, and clicking a service offers restart, stop, start and its logs
+- The setup checklist counts only the steps you need, lists the rest as optional, hides once a project runs, and comes back from the Help menu
+- The project list works with a keyboard and screen reader: it is a list of options, status rings have text, and every icon button has a name
+- A project's panel is a fixed header (on/off ring, address with copy, Open menu, a ⋯ menu, branch) over a short list of places: Settings, Database, Git, Logs, Share and Worktrees. Each place opens inside the panel; Esc, the back arrow or ⌘[ returns to the same row
+- Needs attention lists every problem a project has in one place, each with the button that fixes it, and disappears when there is none
+- Project settings read as plain text and turn into a control when you click them. In a worktree each row says it comes from the project, and Override and Reset work one setting at a time
+- AI agents and scripts need your approval to commit or push, like other actions that can't be taken back
+- The Mac app has one engine: the localsites command line tool is part of the app itself, so the app is smaller and the terminal commands start as fast as before
+- php and composer in the terminal start faster: finding a folder's PHP version takes about 13 ms instead of 50
+- The project list is calmer: the ring shows the status, with the reason on hover, and the branch, PHP version and database are one quiet line of text that the action buttons replace on hover
+- The project's More menu (⋯) sits in its title bar, next to Favourite and Close
+- A project that runs but has something to fix says Needs attention, not Error; Error now means it can't run
+- The project's Open button sits next to its status, and Needs attention puts each fix right under its message
+
+### Fixed
+
+- Open in browser right after switching a project on waits until its address works, instead of showing "This site can't be reached"; the switch shows as starting until then
+- Next.js projects whose middleware redirects (next-intl, auth) stay on their .test address instead of sending the browser to localhost and a port it can't reach
+- A project that Valet serves while Valet's PHP isn't running no longer shows as running. It says so, and Serve with LocalSites switches it over at the same address
+- Restart PHP, and restart in the Overview service menu, now restart only that service instead of every service (new services.restart for agents)
+- The health check no longer reports problems that aren't real while LocalSites is starting: it waits for the project's address and for MySQL to be up before testing them
+- The Git and worktree menu opens at once, even before the Git status has loaded, and Shift+G works on a worktree's page too
+- The status ring's dot sits exactly in the middle
+
 ## 1.7.1 (2026-11-24): Back to Overview after an update
 
 ### Improved

@@ -21,10 +21,11 @@ const (
 	KindShare   = "share"
 	KindUpdate  = "update"
 	KindProblem = "problem"
+	KindSite    = "site" // a project switched on is ready
 )
 
 // Kinds in the order Settings lists them.
-var Kinds = []string{KindAgent, KindCrash, KindInstall, KindSetup, KindShare, KindUpdate, KindProblem}
+var Kinds = []string{KindAgent, KindCrash, KindInstall, KindSetup, KindShare, KindSite, KindUpdate, KindProblem}
 
 const (
 	maxNotices = 200

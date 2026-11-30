@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,20 +24,22 @@ type File struct {
 	Path   string `json:"path"`
 	Status string `json:"status"` // modified | added | deleted | renamed | untracked | conflict
 	Staged bool   `json:"staged"`
+	Code   string `json:"code"` // M | A | D | R | ?? | U
 }
 
 // Status of a repository.
 type Status struct {
-	Branch   string `json:"branch"`
-	Detached bool   `json:"detached"`
-	Upstream string `json:"upstream,omitempty"`
-	Ahead    int    `json:"ahead"`
-	Behind   int    `json:"behind"`
-	Files    []File `json:"files"`
-	Stashes  int    `json:"stashes"`
-	Clean    bool   `json:"clean"`
-	WebURL   string `json:"web_url,omitempty"` // https page of the repository (GitHub, GitLab, Bitbucket…)
-	Fetched  string `json:"last_fetch,omitempty"`
+	Branch    string `json:"branch"`
+	Detached  bool   `json:"detached"`
+	Upstream  string `json:"upstream,omitempty"`
+	Ahead     int    `json:"ahead"`
+	Behind    int    `json:"behind"`
+	Files     []File `json:"files"`
+	Stashes   int    `json:"stashes"`
+	Clean     bool   `json:"clean"`
+	WebURL    string `json:"web_url,omitempty"` // https page of the repository (GitHub, GitLab, Bitbucket…)
+	Fetched   string `json:"last_fetch,omitempty"`
+	HasRemote bool   `json:"has_remote"`
 }
 
 // Branch is a local or remote branch.
@@ -68,7 +71,16 @@ type Commit struct {
 
 var ErrNotRepo = errors.New("not a git repository")
 
+// ErrRejected: a push the remote refused because it has newer commits.
+var ErrRejected = errors.New("the remote has newer commits. Pull first")
+
 func run(dir string, timeout time.Duration, args ...string) (string, error) {
+	out, _, err := runX(dir, timeout, args...)
+	return out, err
+}
+
+// runX is run with stdout and stderr kept apart; a failure still carries what git said on both.
+func runX(dir string, timeout time.Duration, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	// A project's own .git/config and hooks can name programs to run (a folder from a zip or a
@@ -82,19 +94,19 @@ func run(dir string, timeout time.Duration, args ...string) (string, error) {
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", errors.New("git took too long (network or a credential prompt?)")
+		return "", "", errors.New("git took too long (network or a credential prompt?)")
 	}
 	if err != nil {
 		msg := strings.TrimSpace(errb.String())
 		if strings.Contains(msg, "not a git repository") {
-			return "", ErrNotRepo
+			return "", msg, ErrNotRepo
 		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", errors.New(friendly(msg))
+		return out.String(), msg, errors.New(friendly(msg))
 	}
-	return out.String(), nil
+	return out.String(), errb.String(), nil
 }
 
 func friendly(msg string) string {
@@ -105,6 +117,8 @@ func friendly(msg string) string {
 		return "the git server refused the SSH key. Check that your SSH agent has the right key for this account"
 	case strings.Contains(msg, "could not read Username") || strings.Contains(msg, "Authentication failed"):
 		return "the git server needs a login. Sign in once in Terminal (or set up an SSH key) and try again"
+	case strings.Contains(msg, "[rejected]") || strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first"):
+		return ErrRejected.Error()
 	case strings.Contains(msg, "Not possible to fast-forward") || strings.Contains(msg, "diverging branches"):
 		return "this branch and the remote have both changed. Pull in your editor or terminal to merge or rebase"
 	}
@@ -148,25 +162,44 @@ func GetStatus(dir string) (Status, error) {
 				p := strings.SplitN(strings.SplitN(line, " ", 10)[9], "\t", 2)
 				path = p[0]
 			}
-			st.Files = append(st.Files, File{Path: path, Status: statusWord(xy), Staged: xy[0] != '.'})
+			st.Files = append(st.Files, File{Path: path, Status: statusWord(xy), Staged: xy[0] != '.', Code: statusCode(statusWord(xy))})
 		case strings.HasPrefix(line, "u "):
 			f := strings.SplitN(line, " ", 11)
-			st.Files = append(st.Files, File{Path: f[len(f)-1], Status: "conflict"})
+			st.Files = append(st.Files, File{Path: f[len(f)-1], Status: "conflict", Code: "U"})
 		case strings.HasPrefix(line, "? "):
-			st.Files = append(st.Files, File{Path: strings.TrimPrefix(line, "? "), Status: "untracked"})
+			st.Files = append(st.Files, File{Path: strings.TrimPrefix(line, "? "), Status: "untracked", Code: "??"})
 		}
 	}
 	st.Clean = len(st.Files) == 0
+	st.HasRemote = remoteFor(dir) != ""
 	if s, err := run(dir, 5*time.Second, "stash", "list"); err == nil && strings.TrimSpace(s) != "" {
 		st.Stashes = len(strings.Split(strings.TrimSpace(s), "\n"))
 	}
 	if u, err := run(dir, 5*time.Second, "config", "--get", "remote.origin.url"); err == nil {
 		st.WebURL = WebURL(strings.TrimSpace(u))
 	}
-	if fi, err := os.Stat(dir + "/.git/FETCH_HEAD"); err == nil {
-		st.Fetched = fi.ModTime().Format(time.RFC3339)
+	if g, err := run(dir, 5*time.Second, "rev-parse", "--git-common-dir"); err == nil {
+		gd := strings.TrimSpace(g)
+		if !filepath.IsAbs(gd) {
+			gd = filepath.Join(dir, gd)
+		}
+		if fi, err := os.Stat(filepath.Join(gd, "FETCH_HEAD")); err == nil {
+			st.Fetched = fi.ModTime().Format(time.RFC3339)
+		}
 	}
 	return st, nil
+}
+
+func statusCode(word string) string {
+	switch word {
+	case "added":
+		return "A"
+	case "deleted":
+		return "D"
+	case "renamed":
+		return "R"
+	}
+	return "M"
 }
 
 func statusWord(xy string) string {
@@ -347,4 +380,161 @@ func CreateBranch(dir, name string) error {
 	}
 	_, err := run(dir, 30*time.Second, "switch", "-c", name)
 	return err
+}
+
+// ValidBranch checks a branch name with git's own rules (and never accepts "@{-1}" or a leading dash).
+func ValidBranch(dir, name string) error {
+	if !branchRe.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".lock") {
+		return errors.New("that isn't a valid branch name")
+	}
+	if _, err := run(dir, 5*time.Second, "check-ref-format", "--branch", name); err != nil {
+		return errors.New("that isn't a valid branch name")
+	}
+	return nil
+}
+
+// WorktreeAdd checks a branch out into a new folder and returns the branch it checked out. A branch that
+// exists is used as it is; a remote ref (origin/feature-x) gets a local branch of the same short name that
+// tracks it; a new branch starts at base (the current commit when base is empty).
+func WorktreeAdd(dir, path, branch, base string) (string, error) {
+	if err := ValidBranch(dir, branch); err != nil {
+		return "", err
+	}
+	if base != "" && (!branchRe.MatchString(base) || strings.Contains(base, "..")) {
+		return "", errors.New("that isn't a valid starting point")
+	}
+	if _, err := run(dir, 10*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		_, err := run(dir, 2*time.Minute, "worktree", "add", path, branch)
+		return branch, err
+	}
+	if remote, short, ok := strings.Cut(branch, "/"); ok && short != "" && remote != "" {
+		if _, err := run(dir, 10*time.Second, "rev-parse", "--verify", "--quiet", "refs/remotes/"+branch); err == nil {
+			if _, err := run(dir, 10*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+short); err == nil {
+				_, err := run(dir, 2*time.Minute, "worktree", "add", path, short)
+				return short, err
+			}
+			_, err := run(dir, 2*time.Minute, "worktree", "add", "--track", "-b", short, path, branch)
+			return short, err
+		}
+	}
+	args := []string{"worktree", "add", "-b", branch, path}
+	if base != "" {
+		args = append(args, base)
+	}
+	_, err := run(dir, 2*time.Minute, args...)
+	return branch, err
+}
+
+// WorktreeRemove deletes a worktree folder. Git refuses when it has changes, unless force is set.
+func WorktreeRemove(dir, path string, force bool) error {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	_, err := run(dir, 2*time.Minute, append(args, path)...)
+	return err
+}
+
+// WorktreePrune forgets the administrative files of worktrees whose folders are gone.
+func WorktreePrune(dir string) error {
+	_, err := run(dir, 30*time.Second, "worktree", "prune")
+	return err
+}
+
+// DeleteBranch deletes a local branch: git branch -d (only when merged), or -D with force.
+func DeleteBranch(dir, branch string, force bool) error {
+	if err := ValidBranch(dir, branch); err != nil {
+		return err
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	_, err := run(dir, 10*time.Second, "branch", flag, "--", branch)
+	return err
+}
+
+// CurrentBranch is the branch checked out in dir ("" when HEAD is detached).
+func CurrentBranch(dir string) string {
+	out, err := run(dir, 5*time.Second, "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// Changed lists the paths with uncommitted changes (staged, unstaged and untracked).
+func Changed(dir string) ([]string, error) {
+	out, err := run(dir, 15*time.Second, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	parts := strings.Split(out, "\x00")
+	for i := 0; i < len(parts); i++ {
+		e := parts[i]
+		if len(e) < 4 {
+			continue
+		}
+		files = append(files, e[3:])
+		if e[0] == 'R' || e[0] == 'C' || e[1] == 'R' || e[1] == 'C' {
+			i++ // the original name follows
+		}
+	}
+	return files, nil
+}
+
+// AheadBehind counts the commits of ref that base lacks (ahead) and the commits of base that ref lacks (behind).
+func AheadBehind(dir, base, ref string) (ahead, behind int, err error) {
+	out, err := run(dir, 10*time.Second, "rev-list", "--left-right", "--count", base+"..."+ref, "--")
+	if err != nil {
+		return 0, 0, err
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return 0, 0, errors.New("unexpected rev-list output")
+	}
+	behind, _ = strconv.Atoi(f[0])
+	ahead, _ = strconv.Atoi(f[1])
+	return ahead, behind, nil
+}
+
+// Unpushed counts the commits of HEAD that its upstream lacks; -1 when there is no upstream.
+func Unpushed(dir string) int {
+	out, err := run(dir, 10*time.Second, "rev-list", "--count", "@{upstream}..HEAD", "--")
+	if err != nil {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// IsAncestor reports whether every commit of ref is already in base.
+func IsAncestor(dir, ref, base string) bool {
+	_, err := run(dir, 10*time.Second, "merge-base", "--is-ancestor", ref, base)
+	return err == nil
+}
+
+// LastCommit is the committer date of HEAD, RFC 3339.
+func LastCommit(dir string) string {
+	out, err := run(dir, 5*time.Second, "log", "-1", "--format=%cI")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// Head is the commit HEAD points at.
+func Head(dir string) (string, error) {
+	out, err := run(dir, 5*time.Second, "rev-parse", "HEAD")
+	return strings.TrimSpace(out), err
+}
+
+// RefExists reports whether a full ref name (refs/heads/x, refs/remotes/origin/x) exists.
+func RefExists(dir, ref string) bool {
+	_, err := run(dir, 10*time.Second, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
 }

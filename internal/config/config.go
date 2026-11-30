@@ -47,6 +47,15 @@ type Site struct {
 	Xdebug   bool              `json:"xdebug,omitempty"`         // step debugging for this project (port 9003)
 	Server   string            `json:"web_server,omitempty"`     // PHP projects: "" or "apache" (default), "nginx"
 
+	// Git worktrees: who made this one and the database made for it. A worktree whose entry has no domain
+	// holds only these (and Database); everything else is inherited from its project.
+	WorktreeCreatedBy string `json:"worktree_created_by,omitempty"` // API client id: app, cli, cli-script, an agent's name
+	WorktreeDBCopy    string `json:"worktree_db_copy,omitempty"`    // database worktree.add copied for it
+	// PerField: this worktree follows its project except for the fields named in Overrides
+	// (the json names of a site update: domain, php, docroot, ...). Older entries without it are full copies.
+	PerField  bool     `json:"per_field,omitempty"`
+	Overrides []string `json:"overrides,omitempty"`
+
 	// Filled at load time, not saved
 	ManagedBy string `json:"-"` // "localsites.yaml" when the project file controls settings
 }
@@ -90,6 +99,8 @@ type Settings struct {
 	UpdateAsked     bool   `json:"update_asked,omitempty"`   // the one-time question has been answered
 	UpdateSkip      string `json:"update_skip,omitempty"`    // a version the person chose to skip
 	UpdateLater     string `json:"update_later,omitempty"`   // a version the person chose to install when they quit
+	// Fetch from each project's remote every 10 minutes (never pulls). On unless turned off.
+	GitNoAutoFetch bool `json:"git_no_auto_fetch,omitempty"`
 	// Problem reports: "off" (default: nothing is sent), "ask" (send after I review), "auto" (send cleaned reports by themselves)
 	ReportMode string `json:"report_mode,omitempty"`
 	// Default apps chosen by the person, by kind ("editor", "terminal"): an app id, or "ask" to choose
@@ -122,6 +133,7 @@ type Config struct {
 
 // Store loads and saves the config file safely across goroutines.
 type Store struct {
+	rev  uint64
 	mu   sync.Mutex
 	file string
 	cfg  Config
@@ -209,7 +221,15 @@ func (s *Store) Update(fn func(*Config) error) error {
 	if err := fn(&s.cfg); err != nil {
 		return err
 	}
+	s.rev++
 	return s.saveLocked()
+}
+
+// Rev changes every time the settings change (for caches built from them).
+func (s *Store) Rev() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rev
 }
 
 func (s *Store) saveLocked() error {

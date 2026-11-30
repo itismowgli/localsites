@@ -105,7 +105,7 @@ const grantMinutes = 10
 var grantable = map[string]bool{
 	"db.import": true, "db.export": true, "pg.import": true, "pg.export": true,
 	"data.query": true, "data.save": true, "data.import": true, "data.export": true, "data.readonly": true,
-	"sites.connect_db": true, "sites.restore_env": true, "sites.install": true, "sites.update": true,
+	"sites.connect_db": true, "sites.restore_env": true, "sites.fix_app_url": true, "sites.install": true, "sites.update": true,
 	"settings.update": true, "restart": true, "stop": true, "addons.flush": true, "share.extend": true,
 }
 

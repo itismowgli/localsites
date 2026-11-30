@@ -265,3 +265,91 @@ func writeFileAtomic(file string, data []byte) error {
 	}
 	return err
 }
+
+// envAppURL is the APP_URL in <project>/.env; ok is false when the file or the key is missing.
+func envAppURL(path string) (string, bool) {
+	_, vals, err := readEnv(filepath.Join(path, ".env"))
+	if err != nil {
+		return "", false
+	}
+	v, ok := vals["APP_URL"]
+	return v, ok
+}
+
+// appURLDiffers: APP_URL is not the site's real address (a trailing slash doesn't count).
+func appURLDiffers(appURL, domain string) bool {
+	return strings.TrimRight(appURL, "/") != "https://"+domain
+}
+
+// setEnvValue gives key a new value in .env text, changing only that line (and keeping its quotes).
+// ok is false when the key isn't there.
+func setEnvValue(data []byte, key, value string) ([]byte, bool) {
+	lines := strings.Split(string(data), "\n")
+	ok := false
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		k, v, has := strings.Cut(strings.TrimPrefix(t, "export "), "=")
+		if !has || strings.TrimSpace(k) != key {
+			continue
+		}
+		eq := strings.Index(line, "=")
+		v = strings.TrimSpace(v)
+		q := ""
+		if len(v) > 0 && (v[0] == '"' || v[0] == '\'') {
+			q = v[:1]
+		}
+		lines[i] = line[:eq+1] + q + value + q
+		if strings.HasSuffix(line, "\r") {
+			lines[i] += "\r"
+		}
+		ok = true
+		break
+	}
+	return []byte(strings.Join(lines, "\n")), ok
+}
+
+// FixAppURL sets APP_URL in a project's .env to the site's real address. The old file is backed up
+// like any other .env change, so restore-env undoes it.
+func (e *Engine) FixAppURL(folder string) ([]string, error) {
+	s, err := e.site(folder)
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(s.Path, ".env")
+	orig, err := os.ReadFile(file)
+	if err != nil {
+		return nil, errors.New("this project has no .env")
+	}
+	want := "https://" + s.Domain
+	out, ok := setEnvValue(orig, "APP_URL", want)
+	if !ok {
+		return nil, errors.New(".env has no APP_URL")
+	}
+	dir := e.envBackupDir(folder)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	backup := filepath.Join(dir, envBackupPrefix+time.Now().Format("20060102-150405"))
+	bf, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_, werr := bf.Write(orig)
+	if cerr := bf.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return nil, werr
+	}
+	if err := writeFileAtomic(file, out); err != nil {
+		return nil, err
+	}
+	log := []string{"APP_URL is now " + want + " (the old .env is backed up)"}
+	if s.Type == KindLaravel && exists(filepath.Join(s.Path, "bootstrap", "cache", "config.php")) {
+		log = append(log, "This project caches its config; run php artisan config:clear so it reads the new APP_URL")
+	}
+	return log, nil
+}

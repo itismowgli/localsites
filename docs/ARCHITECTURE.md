@@ -24,6 +24,35 @@
 | `internal/runtime` | Finds PHP, Apache, MySQL (Homebrew now; static builds and Linux/Windows packages next) |
 | `desktop/` | Wails app: native window using the OS web view; plain HTML/CSS/JS UI, no build step |
 
+## Git worktrees
+
+Every worktree of a project is its own site at `<branch>.<project address>` (id `<project>@<folder>`). It
+inherits the project's settings; its saved entry in `config.json` holds only `worktree_created_by`,
+`worktree_db_copy` and `database` until someone changes a setting on it (`worktree.reset` goes back).
+`Sites()` reads `.git/worktrees` and never starts git; `worktree.status` does.
+
+- `worktree.status {folder}` returns a list of `{id, branch, path, domain, url, enabled, ahead, behind, base, dirty, dirty_files, unpushed, merged, last_commit, created_by, missing, error}`.
+- `worktree.branches {folder}` returns `{current, branches: [{name, ref, remote, current, has_local, worktree, subject, when}]}`.
+- `worktree.add {folder, branch, base, copy_env, install, database}` returns `{log, folder, url, steps: [{step, ok, detail}]}`.
+- `worktree.remove {folder, force, delete_branch, delete_database}`, `worktree.prune {folder}`, `worktree.reset {folder}` return `{log}`.
+
+## API method groups added in 1.8.0
+
+Every one is in the method list (`localsites methods --json`), so the app, the CLI and agents share it.
+
+- `worktree.*`: see above.
+- `git.*` writes: `git.commit`, `git.push`, `git.stash`, `git.stash_pop`, `git.stash_list`, `git.discard`, `git.diff`; `git.pull` takes `stash` and returns `needs_stash` when it needs one. `git.fetch` never changes files. The daemon fetches every switched-on project's remote every 10 minutes (`AutoFetchLoop`, off in Settings → General) and never pulls.
+- `projects.*`: `projects.probe_git`, `projects.new`, `projects.new_status`, `projects.new_retry` (a background job with steps; a failed step can be retried) and `projects.wp_admin_password`.
+- `services.restart {service}`: restarts one service and leaves the others running.
+- `sites.ready {folder, timeout_ms}`: waits until the project's address answers. `sites.fix_app_url {folder}`: sets `APP_URL` to `https://<domain>`; the old `.env` is backed up and `sites.restore_env` undoes it.
+- `terminal.status`, `terminal.setup`: write `php` and `composer` shims that follow each project's PHP version, and a `localsites` link, into LocalSites' bin folder (`internal/terminal`). Startup files are never edited.
+
+The Mac app is also the CLI: `LocalSites.app/Contents/Resources/bin/localsites` is a relative symlink to the app binary, which runs the command line tool (`internal/cli`) when started under that name, before any window code is set up. One engine, no second binary; `localsites shell-setup` (and Settings → Advanced → Terminal) prints the one `export PATH` line to add. `localsites use`, `which-php` and `shell-setup` work without the service running.
+
+### Approvals
+
+A method marked `Destructive` waits in the app for Approve or Deny when an agent or script calls it. A method marked `Approve` is not destructive but runs code or moves data, so agents confirm it too: `git.commit`, `git.push`, `projects.new`, `projects.new_retry`, `sites.fix_app_url`. `git.discard`, `services.restart`, `worktree.remove` and `worktree.prune` are `Destructive`. Only the person can read a WordPress admin password.
+
 ## Decisions
 
 - Go: one static binary per OS, easy process management, no runtime to install.

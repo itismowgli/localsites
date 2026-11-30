@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/localsites/localsites/internal/platform"
@@ -54,6 +56,10 @@ func PHPVersions() []PHP {
 	if phpCache != nil && sig == phpSig {
 		return phpCache
 	}
+	if list, broken, ok := readPHPCache(sig); ok { // another process probed them recently: each probe runs a PHP
+		phpCache, phpBroken, phpSig = list, broken, sig
+		return list
+	}
 	seen := map[string]PHP{}
 	var broken []BrokenPHP
 	for _, prefix := range brewPrefixes {
@@ -93,7 +99,62 @@ func PHPVersions() []PHP {
 	}
 	sort.Slice(list, func(i, j int) bool { return versionLess(list[i].Version, list[j].Version) })
 	phpCache, phpBroken, phpSig = list, broken, sig
+	writePHPCache(sig, list, broken)
 	return list
+}
+
+// The probe above starts every installed PHP (about 100 ms each), which a command that runs on every `php`
+// in a terminal (`localsites which-php`) can't afford. Processes share the result in the user's cache folder;
+// it is used while the installed builds are the same (phpSignature) and for at most six hours.
+type phpCacheFile struct {
+	Sig    string      `json:"sig"`
+	At     time.Time   `json:"at"`
+	List   []PHP       `json:"list"`
+	Broken []BrokenPHP `json:"broken"`
+}
+
+func phpCachePath() string {
+	if testing.Testing() {
+		return ""
+	}
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "LocalSites", "php-versions.json")
+}
+
+func readPHPCache(sig string) ([]PHP, []BrokenPHP, bool) {
+	p := phpCachePath()
+	if p == "" || sig == "" {
+		return nil, nil, false
+	}
+	b, err := os.ReadFile(p)
+	var f phpCacheFile
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Sig != sig || time.Since(f.At) > 6*time.Hour || f.List == nil {
+		return nil, nil, false
+	}
+	for _, v := range f.List { // a build removed since then: probe again
+		if !isExec(v.CLI) || !isExec(v.FPM) {
+			return nil, nil, false
+		}
+	}
+	return f.List, f.Broken, true
+}
+
+func writePHPCache(sig string, list []PHP, broken []BrokenPHP) {
+	p := phpCachePath()
+	if p == "" {
+		return
+	}
+	b, err := json.Marshal(phpCacheFile{Sig: sig, At: time.Now(), List: list, Broken: broken})
+	if err != nil || os.MkdirAll(filepath.Dir(p), 0o755) != nil {
+		return
+	}
+	tmp := p + "." + strconv.Itoa(os.Getpid())
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, p)
+	}
 }
 
 // BrokenPHPVersions lists installed PHP builds that can't start.

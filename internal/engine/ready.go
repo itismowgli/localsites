@@ -11,6 +11,39 @@ import (
 	"time"
 )
 
+// WaitServed waits until url answers through the front door the browser uses (system DNS and trust), so
+// "Open in browser" right after switching a project on doesn't land on "This site can't be reached" while
+// Valet or the built-in front door is still setting the address up. Any HTTP answer counts; after timeout
+// it gives up quietly and the browser opens anyway.
+func WaitServed(url string, timeout time.Duration) bool {
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		req, _ := http.NewRequest(http.MethodHead, url, nil)
+		if res, err := client.Do(req); err == nil {
+			res.Body.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// WaitSiteServed waits (up to timeout, at most 30 seconds) for a project's address to answer. A project that
+// is switched off has no address and is never ready.
+func (e *Engine) WaitSiteServed(folder string, timeout time.Duration) (bool, error) {
+	s, err := e.site(folder)
+	if err != nil {
+		return false, err
+	}
+	if s.URL == "" {
+		return false, nil
+	}
+	if os.Getenv("LOCALSITES_HOME") != "" { // test sandboxes' addresses aren't in the system's DNS
+		return true, nil
+	}
+	return WaitServed(s.URL, min(max(timeout, 0), 30*time.Second)), nil
+}
+
 // waitReady blocks until every PHP pool socket accepts connections and Apache serves each
 // domain from its own virtual host (not the "No site here" default), or the timeout passes.
 func waitReady(apachePort int, sockets, domains []string, timeout time.Duration) error {

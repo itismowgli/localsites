@@ -58,6 +58,12 @@ its own sizing tokens (`--s-*` spacing, `--fs-*` type, `--h-*` heights) near the
 | Code block | `UI.code(text)` | anything the user copies; always has a Copy button |
 | Form field | `UI.field(label, control, hint)` | dialogs; the hint says what happens, in one line |
 | Empty state | `emptyState({...})` + `startCards()` | when a list has nothing yet: what it is, the main action, and a few starting points |
+| Places list | `.places` > `.prow` > `button.place` (`.place-i`, `.place-l`, `.place-s`, `.place-c`) | the short list of places in the project pane; `data-push="<id>"` opens a place as a page inside the pane |
+| Sub-page header | `subHeader(s, fr)` | the top of a drilled-in page: back arrow (`data-pback`), title, close; Esc and ⌘[ do the same |
+| Back pill | `renderBackPill()` | "‹ Back to …" after a jump from the palette, a notification or a chip; returns to the exact origin |
+| Needs attention | `attention(s)` | every problem of a project in one list, each with its fix button; absent when there are none |
+| Long-operation toast | `longOp(label, run)` | imports, backups, installs, new worktrees: one progress toast with the time; errors stay until dismissed |
+| Read-then-edit row | `srow(s, {f, label, value, ctl, plain, lock})` | a project setting shown as text that becomes a control on click; locked rows say why |
 
 ## Rules
 
@@ -73,6 +79,42 @@ its own sizing tokens (`--s-*` spacing, `--fs-*` type, `--h-*` heights) near the
   queries: WebKit re-checks them on every frame of a window resize, which made zooming lag (7 ms → 1 ms per frame
   after removing them). `make lint` rejects them. Cards wrap at 300 px; form fields stack under 600 px.
 - **Accessibility:** every icon-only button has a title (becomes its accessible name); focus ring stays visible.
+
+## Project pane and lists
+
+Learned the hard way while redesigning the project pane; each rule has a test in `tests/ui/ui.spec.js` where it can.
+
+- **Say each fact once.** If the header shows it (branch, PHP version, status), rows below don't repeat it; they
+  say what the header doesn't. The Git row shows "1 change · ↑3 to push" or "Up to date", never the branch again;
+  "PHP 8.5 · Apache" lives in the Settings row only. Before adding a label, check what the pane already shows.
+- **One control per job.** The branch button in the header is also the worktree switcher (its menu lists
+  worktrees first, then Git actions). Don't add a second switcher, bar or chip for the same thing.
+- **One look for icons:** 16 px line icons in `--muted-foreground`, like the sidebar (`.nav a svg`), turning
+  `--text` on hover. No coloured icon tiles, no filled badges behind icons: they clash with the rest of the app.
+- **One density for rows:** list rows are 42 px with full-width `--line-soft` dividers, like the project list
+  (`.row`). Places, settings rows and worktree rows follow it. No card backgrounds around lists inside a pane.
+- **One left edge, one right edge.** Everything in a pane (title, header rows, lists, dividers) starts on the
+  pane's left padding and ends on its right padding. Icon buttons at the right end cancel their inner padding
+  (`margin-right: -6px`) so the icon, not the button box, meets the edge. Rows never add their own side padding
+  inside a padded container. Test: "project pane: … share one left and one right edge" measures it to 2 px.
+- **Drill in, and Back returns exactly.** The project pane is a header, "Needs attention" (only when something is
+  wrong) and a short list of places; a place opens as a page inside the pane with `‹`, Esc, ⌘[ and the mouse back
+  button returning to the same row, focus and scroll. Any jump to another view (palette, notification, a chip on a
+  row) shows a "‹ Back to …" pill that returns to the exact origin. Never send someone somewhere without a way back.
+- **Record where a click came from from the click itself**, not `document.activeElement`: WebKit (the macOS app)
+  doesn't focus buttons on a mouse click, so focus-based "where did I come from" silently breaks there while
+  Chromium tests pass. Re-renders keep focus on the same item (`focusKey`).
+- **Give a component its own class prefix** (`.place-*`, `.wt-*`, `.gl-*`). A short shared name pulls in another
+  component's styles: place labels reused `.pl` from the progress steps and grew a connector line under each row.
+- **Problems sit with their fix:** each item in "Needs attention" has its button next to it (Switch to PHP 8.3,
+  Use https://…, Install). Nothing else in the pane repeats the warning.
+- **Lists show status once and facts quietly.** In the project list the ring is the status (running, off,
+  needs attention, starting), with the reason in its tooltip; no status chips ("Healthy", "Needs attention").
+  The facts are one muted line of plain text joined by dots (`redesign · PHP 8.5 · shop`), no bordered pills;
+  small marks (Valet, the git host icon) stay muted. On hover or keyboard focus the row's actions take that
+  line's place, so nothing shifts.
+- **Text fields in the app:** add `writingsuggestions="false"` to fields where predictions get in the way (commit
+  messages, code, keys). macOS may still show its own Writing Tools button on focused text; that's the system.
 
 ## Website (public pages)
 

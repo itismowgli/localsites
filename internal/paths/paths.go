@@ -19,6 +19,7 @@ type Paths struct {
 	MySQLData string
 	Backups   string
 	CA        string
+	Bin       string // shell shims (php, composer) that follow the project
 }
 
 // Default returns the platform paths. Override the data dir with LOCALSITES_HOME (used by tests).
@@ -53,6 +54,7 @@ func Default() Paths {
 		MySQLData: filepath.Join(data, "mysql"),
 		Backups:   filepath.Join(data, "backups"),
 		CA:        filepath.Join(data, "ca"),
+		Bin:       filepath.Join(data, "bin"),
 	}
 }
 
