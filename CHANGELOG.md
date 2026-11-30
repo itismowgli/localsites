@@ -4,7 +4,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
-## 1.8.0 (2026-11-29): PHP that follows your project, in the terminal too
+## 1.8.0 (2026-11-29): Worktrees in your projects, Git in the app, and new projects from Git
 
 ### New
 

@@ -2,7 +2,7 @@
   {
     "version": "1.8.0",
     "date": "2026-11-29",
-    "title": "PHP that follows your project, in the terminal too",
+    "title": "Worktrees in your projects, Git in the app, and new projects from Git",
     "items": [
       "Typing php or composer in a project folder uses that project's PHP version. Run localsites shell-setup once and add the line it prints to your shell startup file",
       "localsites use 8.3 sets the PHP version of the project you are in, and localsites which-php shows which PHP a folder gets. Neither needs the app to be open",
