@@ -20,7 +20,7 @@ jobs:
   macos:
     if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 45   # includes waiting for a Mac; the tests themselves take about 2 minutes
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -59,10 +59,8 @@ jobs:
         run: make lint
       - name: Unit tests
         run: go test -tags webkit2_41 ./...
-      - name: Engine and CLI compile for macOS and Windows
-        run: |
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/...
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/...
+      - name: Engine and CLI compile for Windows   # macOS needs a Mac to compile (native calls): the macos job does it
+        run: GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/...
       # Building the wails tool takes most of a minute; it only changes with its version
       - uses: actions/cache@v5
         id: wails
