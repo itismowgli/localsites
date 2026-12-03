@@ -51,7 +51,7 @@ func count(t *testing.T, ev *env, q string) int {
 func TestDatabaseToolsMySQL(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	e := ev.e
 	if _, err := e.CreateDatabase("tools"); err != nil {

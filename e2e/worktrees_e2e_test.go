@@ -121,7 +121,7 @@ func TestWorktreeWorkflow(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	ev := setup(t)
 	git := func(dir string, args ...string) string {

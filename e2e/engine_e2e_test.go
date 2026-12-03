@@ -98,13 +98,23 @@ func sweepStaleSandboxes() {
 	}
 }
 
+// missing skips a test whose tools aren't installed, unless LOCALSITES_E2E_REQUIRE is set (CI sets it): then
+// it fails, so a broken install or cache can't quietly turn the end-to-end tests into no tests.
+func missing(t *testing.T, what string) {
+	t.Helper()
+	if os.Getenv("LOCALSITES_E2E_REQUIRE") != "" {
+		t.Fatal(what + " (LOCALSITES_E2E_REQUIRE is set, so this fails instead of skipping)")
+	}
+	t.Skip(what)
+}
+
 func setup(t *testing.T) *env {
 	sweepOnce.Do(sweepStaleSandboxes)
 	if _, _, _, ok := lsruntime.Apache(); !ok {
-		t.Skip("Apache not installed")
+		missing(t, "Apache not installed")
 	}
 	if _, ok := lsruntime.FindPHP("8.5"); !ok {
-		t.Skip("PHP 8.5 not installed")
+		missing(t, "PHP 8.5 not installed")
 	}
 	// Short base path: unix socket paths are limited to ~104 bytes
 	home, err := os.MkdirTemp("", "lse2e")
@@ -342,7 +352,7 @@ func TestSitesEndToEnd(t *testing.T) {
 func TestDatabasesAndImport(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 
 	// A project page that uses its own database login via "localhost" (the pool's default socket)
@@ -590,7 +600,7 @@ func TestSettingsAndEnvConnect(t *testing.T) {
 
 	t.Run("connect a project to its database, then undo", func(t *testing.T) {
 		if _, ok := lsruntime.MySQL(); !ok {
-			t.Skip("MySQL 8.4 not installed")
+			missing(t, "MySQL 8.4 not installed")
 		}
 		if _, err := ev.e.CreateDatabase("shopdb"); err != nil {
 			t.Fatal(err)
@@ -645,7 +655,7 @@ func siteByFolder(e *engine.Engine, folder string) (engine.SiteView, bool) {
 func TestDataBrowser(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	if _, err := ev.e.CreateDatabase("shop"); err != nil { // also starts LocalSites MySQL
 		t.Fatal(err)
@@ -1390,7 +1400,7 @@ func TestAgentApprovals(t *testing.T) {
 func TestRootPassword(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	if _, err := ev.e.CreateDatabase("pwtest"); err != nil {
 		t.Fatal(err)
@@ -1522,7 +1532,7 @@ func TestSiteContextHasNoSecrets(t *testing.T) {
 func TestMySQLFootprint(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	if _, err := ev.e.CreateDatabase("small"); err != nil {
 		t.Fatal(err)
@@ -1567,7 +1577,7 @@ func TestMySQLFootprint(t *testing.T) {
 func TestMySQLSleepsWhenIdle(t *testing.T) {
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	if _, err := ev.e.CreateDatabase("nap"); err != nil { // starts MySQL
 		t.Fatal(err)

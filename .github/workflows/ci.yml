@@ -79,29 +79,26 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # Installing Apache, MySQL and PHP with Homebrew takes over two minutes: keep the installed formulae
-      # (Cellar, their opt links and Homebrew's state) and refresh them once a week
+      # Installing Apache, MySQL and PHP with Homebrew takes over two minutes: keep Homebrew's whole install
+      # (on Linux its programs need Homebrew's own loader and libraries in lib/, so a partial copy can't run)
+      # and refresh it once a week
       - name: Week number (refreshes the Homebrew cache weekly)
         id: week
         run: echo "n=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v5
         id: brew
         with:
-          path: |
-            /home/linuxbrew/.linuxbrew/Cellar
-            /home/linuxbrew/.linuxbrew/opt
-            /home/linuxbrew/.linuxbrew/var/homebrew/linked
-            /home/linuxbrew/.linuxbrew/Library/Taps/shivammathur
-          key: brew-httpd-mysql84-php85-${{ runner.os }}-${{ steps.week.outputs.n }}
+          path: /home/linuxbrew/.linuxbrew
+          key: brew-full-httpd-mysql84-php85-${{ runner.os }}-${{ steps.week.outputs.n }}
       - name: Apache, MySQL 8.4 and PHP from Homebrew
         run: |
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
           if [ "${{ steps.brew.outputs.cache-hit }}" = true ]; then
-            # restored from the cache: relink so bin/ points at the restored kegs, then check they run
-            brew link --overwrite httpd mysql@8.4 >/dev/null 2>&1 || true
-            "$(brew --prefix httpd)/bin/httpd" -v && "$(brew --prefix mysql@8.4)/bin/mysqld" --version && "$(brew --prefix php@8.5)/bin/php" -v && exit 0
-            echo "the cached Homebrew formulae don't run; installing them again"
+            # restored from the cache: use it only if the programs really run
+            if "$(brew --prefix httpd)/bin/httpd" -v && "$(brew --prefix mysql@8.4)/bin/mysqld" --version && "$(brew --prefix php@8.5)/bin/php" -v; then exit 0; fi
+            echo "::warning::the cached Homebrew install doesn't run; installing again"
+            brew reinstall httpd mysql@8.4 shivammathur/php/php@8.5 || true
           fi
           brew install httpd
           # The runner has a system MySQL whose /etc/mysql/my.cnf breaks Homebrew's own post-install step
@@ -111,4 +108,6 @@ jobs:
           brew tap shivammathur/php && (brew trust shivammathur/php || true)
           brew install shivammathur/php/php@8.5
       - name: End-to-end tests
+        env:
+          LOCALSITES_E2E_REQUIRE: "1"   # Apache, PHP 8.5 or MySQL 8.4 missing fails the run instead of skipping tests
         run: go test -tags e2e -count=1 -timeout 20m ./e2e/

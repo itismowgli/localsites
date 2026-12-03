@@ -204,7 +204,7 @@ func TestNewProjectWordPressDownload(t *testing.T) {
 	}
 	ev := setup(t)
 	if _, ok := lsruntime.MySQL(); !ok {
-		t.Skip("MySQL 8.4 not installed")
+		missing(t, "MySQL 8.4 not installed")
 	}
 	id, err := ev.e.NewProject(engine.NewProjectRequest{Source: "empty", Kind: "wordpress", Name: "blog", WPAdmin: &engine.WPAdmin{User: "boss", Email: "boss@example.com"}})
 	if err != nil {
