@@ -93,7 +93,7 @@ jobs:
       - name: Apache, MySQL 8.4 and PHP from Homebrew
         run: |
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
           if [ "${{ steps.brew.outputs.cache-hit }}" = true ]; then
             # restored from the cache: use it only if the programs really run
             if "$(brew --prefix httpd)/bin/httpd" -v && "$(brew --prefix mysql@8.4)/bin/mysqld" --version && "$(brew --prefix php@8.5)/bin/php" -v; then exit 0; fi
