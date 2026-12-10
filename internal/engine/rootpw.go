@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"math/big"
+	"os"
 	"strings"
 	"unicode"
 )
@@ -40,6 +41,9 @@ func (e *Engine) SetRootPassword(pw string) (string, error) {
 		return "", err // still recoverable: the new password is under secretRootNext
 	}
 	_ = e.Secrets.Delete(secretRootNext)
+	if m, ok := e.mysqlSvc(); ok {
+		_ = os.Remove(m.InitFile()) // a first start's leftover would set the old password again on the next start
+	}
 	if e.Data != nil {
 		e.Data.Close() // the data browser reconnects with the new password
 	}

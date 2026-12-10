@@ -75,6 +75,10 @@ func (e *Engine) AutoFetch() int {
 		if !s.Enabled || s.Path == "" || !gitops.IsRepo(s.Path) || !gitops.HasRemote(s.Path) {
 			continue
 		}
+		if gitops.RunsLocalPrograms(s.Path) {
+			log.Printf("git fetch %s: skipped, its git config runs a program", s.Folder)
+			continue
+		}
 		if e.Store.Get().Settings.GitNoAutoFetch {
 			break // turned off while fetching
 		}

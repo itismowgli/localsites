@@ -229,26 +229,46 @@ func lockVersion(file, name string) string {
 	return ""
 }
 
-var constraintRe = regexp.MustCompile(`^\s*(\^|~|>=|>|=|==)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(\.\*)?\s*$`)
+var constraintRe = regexp.MustCompile(`^\s*(\^|~|>=|>|<=|<|==|=)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(\.\*)?\s*$`)
 
-// constraintParts splits a composer constraint into its alternatives ("^7.3|^8.0") and parses each one.
-// Alternatives it can't read are dropped.
-func constraintParts(constraint string) [][]string {
-	var out [][]string
-	for _, part := range regexp.MustCompile(`\s*\|\|?\s*`).Split(constraint, -1) {
-		// "^7.3 <8.0"-style ranges: use the first condition only
-		f := strings.Fields(part)
-		if len(f) == 0 {
-			continue
+var (
+	constraintOrRe = regexp.MustCompile(`\s*\|\|?\s*`)
+	constraintOpRe = regexp.MustCompile(`([<>=^~]+)\s+`)
+	hyphenRe       = regexp.MustCompile(`(\S+)\s+-\s+(\S+)`) // "8.1 - 8.3": from 8.1 up to and including 8.3
+)
+
+// constraintParts splits a composer constraint into its alternatives ("^7.3|^8.0") and parses each one
+// into its conditions (">=8.2 <8.4" or ">=8.2, <8.4" has two, and all must hold). Conditions it can't
+// read are dropped; so are alternatives left with none.
+func constraintParts(constraint string) [][][]string {
+	var out [][][]string
+	for _, part := range constraintOrRe.Split(constraint, -1) {
+		part = hyphenRe.ReplaceAllString(part, ">=$1 <=$2")
+		part = constraintOpRe.ReplaceAllString(strings.ReplaceAll(part, ",", " "), "$1")
+		var conds [][]string
+		for _, f := range strings.Fields(part) {
+			if m := constraintRe.FindStringSubmatch(f); m != nil {
+				conds = append(conds, m)
+			}
 		}
-		if m := constraintRe.FindStringSubmatch(f[0]); m != nil {
-			out = append(out, m)
+		if len(conds) > 0 {
+			out = append(out, conds)
 		}
 	}
 	return out
 }
 
-// matchesPart reports whether an "X.Y" PHP version fits one parsed alternative.
+// matchesAll reports whether an "X.Y" PHP version fits every condition of one alternative.
+func matchesAll(conds [][]string, version string) bool {
+	for _, m := range conds {
+		if !matchesPart(m, version) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesPart reports whether an "X.Y" PHP version fits one parsed condition.
 func matchesPart(m []string, version string) bool {
 	major, _ := strconv.Atoi(m[2])
 	minor, _ := strconv.Atoi(m[3])
@@ -263,6 +283,10 @@ func matchesPart(m []string, version string) bool {
 		return vMaj == major && vMin >= minor
 	case ">=", ">":
 		return vMaj > major || (vMaj == major && vMin >= minor)
+	case "<":
+		return vMaj < major || (vMaj == major && vMin < minor)
+	case "<=":
+		return vMaj < major || (vMaj == major && (m[3] == "" || vMin <= minor))
 	}
 	return vMaj == major && (m[3] == "" || vMin == minor)
 }
@@ -274,8 +298,8 @@ func phpSatisfies(constraint, version string) bool {
 	if len(parts) == 0 {
 		return true
 	}
-	for _, m := range parts {
-		if matchesPart(m, version) {
+	for _, conds := range parts {
+		if matchesAll(conds, version) {
 			return true
 		}
 	}
@@ -294,9 +318,9 @@ func phpFor(constraint string) string {
 
 func pickPHP(constraint string, installed []string) string {
 	best := ""
-	for _, m := range constraintParts(constraint) {
+	for _, conds := range constraintParts(constraint) {
 		for _, v := range installed {
-			if matchesPart(m, v) && (best == "" || versionLess(best, v)) {
+			if matchesAll(conds, v) && (best == "" || versionLess(best, v)) {
 				best = v
 			}
 		}

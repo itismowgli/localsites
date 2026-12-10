@@ -103,6 +103,7 @@ void lsNotifySend(const char *title, const char *body, const char *kind, const c
 	NSString *k = [NSString stringWithUTF8String:kind];
 	NSString *rf = [NSString stringWithUTF8String:ref];
 	UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+	lsNotifyCategories();
 	[center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
 		completionHandler:^(BOOL granted, NSError *error) {
 			if (!granted) return;

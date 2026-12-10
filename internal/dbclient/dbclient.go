@@ -299,8 +299,8 @@ func (m *Manager) Close() {
 	for k, p := range m.pools {
 		p.Close()
 		delete(m.pools, k)
-		closeTunnel(strings.SplitN(k, "|", 2)[0])
 	}
+	closeAllTunnels() // also tunnels Endpoint started without a pool
 }
 
 /* ------------------------------------------------------------------ open */

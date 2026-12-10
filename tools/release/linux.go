@@ -52,7 +52,8 @@ func tag() error {
 	if remote, _ := output("git", "ls-remote", "origin", "refs/heads/master"); !strings.HasPrefix(remote, head) {
 		return errors.New("push this commit to master first (git push origin HEAD:master)")
 	}
-	if existing, _ := output("git", "rev-parse", "-q", "--verify", "refs/tags/"+t); existing != "" && existing != head {
+	existing, _ := output("git", "rev-parse", "-q", "--verify", "refs/tags/"+t+"^{commit}") // the commit, not the tag object
+	if existing != "" && existing != head {
 		return fmt.Errorf("%s already points to another commit", t)
 	}
 	// annotated, carrying the release title, like every release tag (docs/RELEASING.md)
@@ -60,8 +61,10 @@ func tag() error {
 	if !ok {
 		return fmt.Errorf("changelog.json has no entry for %s", version.Version)
 	}
-	if err := run("", nil, "git", "tag", "-f", "-a", t, "-m", releaseTitle(e), head); err != nil {
-		return err
+	if existing == "" { // a retry after a failed push keeps the tag it made
+		if err := run("", nil, "git", "tag", "-a", t, "-m", releaseTitle(e), head); err != nil {
+			return err
+		}
 	}
 	return run("", nil, "git", "push", "origin", "refs/tags/"+t)
 }
@@ -284,10 +287,10 @@ func publish(args []string) error {
 	var files []string
 	for _, pattern := range append(releaseAssets, "SHA256SUMS") {
 		m, _ := filepath.Glob(filepath.Join(*out, pattern))
+		if len(m) == 0 {
+			return errors.New("run make release first: " + *out + " doesn't have the app, the packages, the signed update files and SHA256SUMS")
+		}
 		files = append(files, m...)
-	}
-	if len(files) < 6 {
-		return errors.New("run make release first: " + *out + " doesn't have the app, the packages, the signed update files and SHA256SUMS")
 	}
 	e, ok := entryFor(version.Version)
 	if !ok {
@@ -298,7 +301,24 @@ func publish(args []string) error {
 	if err := os.WriteFile(nf, []byte(releaseNotes(e, true)), 0o644); err != nil {
 		return err
 	}
-	if err := run("", nil, "gh", append([]string{"release", "create", t, "-R", repoOwner, "--verify-tag", "--title", title, "--notes-file", nf}, files...)...); err != nil {
+	if names, err := output("gh", "release", "view", t, "-R", repoOwner, "--json", "assets", "--jq", ".assets[].name"); err == nil {
+		// a rerun after a later step failed: add only what's missing, never replace a published download
+		have := map[string]bool{}
+		for _, n := range strings.Fields(names) {
+			have[n] = true
+		}
+		var missing []string
+		for _, f := range files {
+			if !have[filepath.Base(f)] {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) > 0 {
+			if err := run("", nil, "gh", append([]string{"release", "upload", t, "-R", repoOwner}, missing...)...); err != nil {
+				return err
+			}
+		}
+	} else if err := run("", nil, "gh", append([]string{"release", "create", t, "-R", repoOwner, "--verify-tag", "--title", title, "--notes-file", nf}, files...)...); err != nil {
 		return err
 	}
 	// apt: the linux-repo release holds the current packages and the signed index
@@ -331,9 +351,9 @@ func publish(args []string) error {
 		if err := run("", nil, "git", "commit", "-q", "-m", "linux: dnf repository for "+version.Version); err != nil {
 			return err
 		}
-		if err := run("", nil, "git", "push", "-q", "origin", "HEAD:master"); err != nil {
-			return err
-		}
+	}
+	if err := run("", nil, "git", "push", "-q", "origin", "HEAD:master"); err != nil { // also a commit an earlier run failed to push
+		return err
 	}
 	fmt.Println("Published " + t + ". The website (and the dnf repository) update in a minute.")
 	return nil

@@ -29,6 +29,8 @@ export function SetDragRegions(arg1:Array<any>,arg2:Array<any>):Promise<void>;
 
 export function SetWindowColour(arg1:string):Promise<void>;
 
+export function TakeNotice():Promise<Array<string>>;
+
 export function TitleBarDoubleClick():Promise<void>;
 
 export function ToggleFullscreen():Promise<void>;

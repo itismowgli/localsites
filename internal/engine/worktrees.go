@@ -614,6 +614,12 @@ func (e *Engine) WorktreePrune(folder string) ([]string, error) {
 	return []string{"Forgot " + strings.Join(gone, ", ") + " (the folders were gone)"}, nil
 }
 
+// resetEntry is what a full reset leaves saved: switching on or off is the worktree's own switch, so it is
+// kept (PerField with no overrides follows the project in everything else), and so are the notes.
+func resetEntry(s SiteView) *config.Site {
+	return &config.Site{PerField: true, Enabled: s.Enabled, WorktreeCreatedBy: s.WorktreeCreatedBy, WorktreeDBCopy: s.WorktreeDBCopy, Database: s.WorktreeDBCopy}
+}
+
 // WorktreeReset deletes a worktree's saved settings so it follows its project again. Who made it and the
 // database made for it are kept (the .env still points at that database).
 func (e *Engine) WorktreeReset(folder, field string) ([]string, error) {
@@ -653,11 +659,7 @@ func (e *Engine) WorktreeReset(folder, field string) ([]string, error) {
 		return append([]string{s.Name + " follows its project's " + strings.ReplaceAll(field, "_", " ") + " again"}, e.Apply()...), nil
 	}
 	_ = e.Store.Update(func(c *config.Config) error {
-		if s.WorktreeCreatedBy == "" && s.WorktreeDBCopy == "" {
-			delete(c.Sites, folder)
-		} else {
-			c.Sites[folder] = &config.Site{WorktreeCreatedBy: s.WorktreeCreatedBy, WorktreeDBCopy: s.WorktreeDBCopy, Database: s.WorktreeDBCopy}
-		}
+		c.Sites[folder] = resetEntry(s)
 		return nil
 	})
 	return append([]string{s.Name + " follows its project's settings again"}, e.Apply()...), nil

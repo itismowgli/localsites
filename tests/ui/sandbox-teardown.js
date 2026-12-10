@@ -1,4 +1,4 @@
-const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const fs = require('fs'), path = require('path'), http = require('http');
 
 // Asks the sandbox service to quit over its own socket, as the app does. `localsites quit` from a script
 // would wait for approval in the app (scripts are treated like AI agents), and nobody approves here.
@@ -16,12 +16,18 @@ function quit(home) {
 }
 
 module.exports = async () => {
-  const f = path.join(os.tmpdir(), 'lsui-state.json');
+  const run = process.env.LS_RUN;
+  const f = path.join(run, 'lsui-state.json');
   if (!fs.existsSync(f)) return;
   const { home, devuiPid } = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const sock = path.join(home, 'run', 'api.sock');
   await quit(home);
-  for (let i = 0; i < 150 && fs.existsSync(path.join(home, 'run', 'api.sock')); i++) await new Promise(r => setTimeout(r, 100)); // stopped
+  for (let i = 0; i < 150 && fs.existsSync(sock); i++) await new Promise(r => setTimeout(r, 100)); // stopped
   try { process.kill(devuiPid); } catch (_) { /* gone */ }
+  if (fs.existsSync(sock)) { // still running: keep its home and this run's state, so a later teardown can stop it
+    throw new Error(`the sandbox service did not stop; its folder is kept: ${home}`);
+  }
   if (!process.env.LS_KEEP) fs.rmSync(home, { recursive: true, force: true });
-  fs.rmSync(f, { force: true });
+  fs.rmSync(run, { recursive: true, force: true });
 };
+module.exports.quit = quit; // setup uses it when it fails half way

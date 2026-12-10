@@ -5574,15 +5574,20 @@ document.addEventListener('dblclick', (e) => {
   window.go?.main?.App?.TitleBarDoubleClick?.();
 });
 try { window.runtime?.EventsOn?.('menu', (cmd) => command(cmd)); } catch (_) { /* not in the desktop app */ }
-// A macOS notification (or its Open logs button) was clicked: open what it's about
+// A macOS notification (or its Open logs button) was clicked: open what it's about. The app keeps the press
+// until the page takes it, so one that woke a page unloaded to save memory isn't lost with the event.
+async function takeNotice() {
+  const [kind, ref, action] = (await window.go.main.App.TakeNotice().catch(() => null)) || [];
+  if (!kind) return;
+  if (action === 'logs') return openNotice('log:' + ref);
+  await loadNotices();
+  const n = (S.notices?.notices || []).find(x => (ref && x.ref === ref) || (!ref && x.kind === kind));
+  if (n) return noticeClicked(n.id);
+  openNotice({ agent: 'approval:', share: 'view:projects', update: 'view:settings/updates', problem: 'view:settings/problems', setup: 'view:overview' }[kind] || '');
+}
 try {
-  window.runtime?.EventsOn?.('notice', async (kind, ref, action) => {
-    if (action === 'logs') return openNotice('log:' + ref);
-    await loadNotices();
-    const n = (S.notices?.notices || []).find(x => (ref && x.ref === ref) || (!ref && x.kind === kind));
-    if (n) return noticeClicked(n.id);
-    openNotice({ agent: 'approval:', share: 'view:projects', update: 'view:settings/updates', problem: 'view:settings/problems', setup: 'view:overview' }[kind] || '');
-  });
+  window.runtime?.EventsOn?.('notice', takeNotice);
+  if (window.go?.main?.App?.TakeNotice) takeNotice();
 } catch (_) { /* not in the desktop app */ }
 // Hidden for a few minutes, the app asks the page to unload itself to free memory; it reloads on the same
 // tabs when the window is shown. Never while something is unsaved or in progress.

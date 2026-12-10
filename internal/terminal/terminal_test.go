@@ -1,8 +1,11 @@
 package terminal
 
 import (
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,5 +85,74 @@ func TestStatus(t *testing.T) {
 	}
 	if s := StatusOf(bin, d); len(s.Installed) != 3 {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// The shims run the real shell: a fake localsites answers "bin\nsocket", a fake php prints its arguments.
+func TestShimPassesProjectMySQLSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh shims")
+	}
+	d, err := os.MkdirTemp("", "ls") // short: unix socket paths are limited to about 104 characters
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(d)
+	dir := filepath.Join(d, "a b") // a space, like ~/Library/Application Support
+	os.MkdirAll(dir, 0o755)
+	sock := filepath.Join(dir, "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	php := filepath.Join(dir, "php8")
+	os.WriteFile(php, []byte("#!/bin/sh\nfor a; do echo \"[$a]\"; done\n"), 0o755)
+	cli := filepath.Join(dir, "localsites")
+	os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$1 $2\" = \"which-php --socket\" ] || exit 1\necho \"$FAKE_PHP\"\necho \"$FAKE_SOCK\"\n"), 0o755)
+	bin := filepath.Join(d, "bin")
+	if _, err := Setup(bin, cli); err != nil {
+		t.Fatal(err)
+	}
+	run := func(shim, socket string) string {
+		cmd := exec.Command(filepath.Join(bin, shim), "-v")
+		cmd.Env = append(os.Environ(), "FAKE_PHP="+php, "FAKE_SOCK="+socket)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %s", shim, err, out)
+		}
+		return string(out)
+	}
+	want := "[-d]\n[mysqli.default_socket=" + sock + "]\n[-d]\n[pdo_mysql.default_socket=" + sock + "]\n[-v]\n"
+	if got := run("php", sock); got != want {
+		t.Fatalf("php in a project:\n%s", got)
+	}
+	if got := run("php", ""); got != "[-v]\n" {
+		t.Fatalf("php outside a project must run unchanged:\n%s", got)
+	}
+	if got := run("php", filepath.Join(dir, "gone")); got != "[-v]\n" {
+		t.Fatalf("no socket file, no setting:\n%s", got)
+	}
+	comp := filepath.Join(dir, "composer")
+	os.WriteFile(comp, []byte("x"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if got := run("composer", sock); got != want[:len(want)-5]+"["+comp+"]\n[-v]\n" {
+		t.Fatalf("composer in a project:\n%s", got)
+	}
+}
+
+func TestRefreshOnlyRewritesOldShims(t *testing.T) {
+	d := t.TempDir()
+	cli := fakeCLI(t, d)
+	bin := filepath.Join(d, "bin")
+	Refresh(bin, cli)
+	if _, err := os.Stat(filepath.Join(bin, "php")); err == nil {
+		t.Fatal("Refresh must not create shims for someone who never set them up")
+	}
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(bin, "php"), []byte("old"), 0o755)
+	Refresh(bin, cli)
+	if b, _ := os.ReadFile(filepath.Join(bin, "php")); !strings.Contains(string(b), "which-php --socket") {
+		t.Fatalf("not upgraded: %s", b)
 	}
 }

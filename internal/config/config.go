@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -206,9 +208,23 @@ func (s *Store) Get() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.cfg
+	st := &c.Settings
+	st.Roots, st.Hidden, st.NoticesOff = slices.Clone(st.Roots), slices.Clone(st.Hidden), slices.Clone(st.NoticesOff)
+	st.PHPIni, st.Apps = maps.Clone(st.PHPIni), maps.Clone(st.Apps)
+	if st.Addons != nil {
+		st.Addons = make(map[string]*Addon, len(s.cfg.Settings.Addons))
+		for k, v := range s.cfg.Settings.Addons {
+			if v != nil {
+				cp := *v
+				v = &cp
+			}
+			st.Addons[k] = v
+		}
+	}
 	c.Sites = make(map[string]*Site, len(s.cfg.Sites))
 	for k, v := range s.cfg.Sites {
 		cp := *v
+		cp.EnvVars, cp.PHPIni, cp.Overrides = maps.Clone(v.EnvVars), maps.Clone(v.PHPIni), slices.Clone(v.Overrides)
 		c.Sites[k] = &cp
 	}
 	return c

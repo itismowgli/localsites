@@ -812,7 +812,28 @@ func Less(a, b string) bool {
 	case pb == "":
 		return true
 	}
-	return pa < pb
+	return preLess(pa, pb)
+}
+
+// preLess compares pre-release identifiers semver-style: numbers numerically, and a number before text
+// (beta.9 < beta.10).
+func preLess(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		m, merr := strconv.Atoi(x[i])
+		n, nerr := strconv.Atoi(y[i])
+		switch {
+		case merr == nil && nerr == nil && m != n:
+			return m < n
+		case merr == nil && nerr != nil:
+			return true
+		case merr != nil && nerr == nil:
+			return false
+		case merr != nil && nerr != nil && x[i] != y[i]:
+			return x[i] < y[i]
+		}
+	}
+	return len(x) < len(y)
 }
 
 func splitPre(v string) (string, string) {

@@ -296,6 +296,7 @@ func (e *Engine) PGDuplicate(name, newName string) ([]string, error) {
 		return nil, err
 	}
 	e.Data.CloseConn("localsites-pg") // a template can't have open connections
+	e.Data.CloseConn(PGConnID(name))
 	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=CREATE DATABASE %q TEMPLATE %q", newName, name)); err != nil {
 		return nil, fmt.Errorf("%v (close other apps connected to %s and try again)", err, name)
 	}

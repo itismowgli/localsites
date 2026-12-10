@@ -42,5 +42,19 @@ func noticeAction(kind, ref, action string) {
 	}
 	runtime.WindowShow(a.ctx)
 	runtime.WindowUnminimise(a.ctx)
-	a.emit("notice", kind, ref, action) // the page opens the right place (logs for "logs")
+	// The page opens the right place (logs for "logs"). A page unloaded to save memory is reloaded by
+	// WindowShow and misses the event, so the press also waits for TakeNotice.
+	a.noticeMu.Lock()
+	a.notice = []string{kind, ref, action}
+	a.noticeMu.Unlock()
+	a.emit("notice")
+}
+
+// TakeNotice returns the notification press the page hasn't handled yet (kind, ref, action), once.
+func (a *App) TakeNotice() []string {
+	a.noticeMu.Lock()
+	defer a.noticeMu.Unlock()
+	n := a.notice
+	a.notice = nil
+	return n
 }

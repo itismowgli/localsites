@@ -123,3 +123,15 @@ func TestWorktreeFieldOverrides(t *testing.T) {
 		t.Fatalf("diffFields = %v", d)
 	}
 }
+
+func TestWorktreeResetKeepsOnOff(t *testing.T) {
+	for _, on := range []bool{true, false} { // the project's state is the opposite of the worktree's
+		parent := SiteView{Site: config.Site{Enabled: !on, Domain: "shop.test", PHP: "8.4"}}
+		wt := inheritFrom(parent, "feature/x")
+		wt.Enabled = on
+		got := applyOverrides(inheritFrom(parent, "feature/x"), *resetEntry(SiteView{Site: wt}))
+		if got.Enabled != on || len(got.Overrides) != 0 {
+			t.Fatalf("worktree on=%v after a reset: %+v", on, got)
+		}
+	}
+}

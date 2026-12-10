@@ -101,7 +101,7 @@ func MakeCommit(dir, message string, files []string) (string, error) {
 			return "", err
 		}
 	} else {
-		if _, err := run(dir, 30*time.Second, append([]string{"add", "-A", "--"}, paths...)...); err != nil {
+		if _, err := run(dir, 30*time.Second, append([]string{"--literal-pathspecs", "add", "-A", "--"}, paths...)...); err != nil {
 			return "", err
 		}
 		args = append(args, "--")
@@ -196,12 +196,12 @@ func Discard(dir string, files []string) (string, error) {
 		}
 	}
 	if len(tracked) > 0 {
-		if _, err := run(dir, 30*time.Second, append([]string{"restore", "--source=HEAD", "--staged", "--worktree", "--"}, tracked...)...); err != nil {
+		if _, err := run(dir, 30*time.Second, append([]string{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"}, tracked...)...); err != nil {
 			return "", err
 		}
 	}
 	if len(untracked) > 0 {
-		if _, err := run(dir, 30*time.Second, append([]string{"clean", "-f", "--"}, untracked...)...); err != nil {
+		if _, err := run(dir, 30*time.Second, append([]string{"--literal-pathspecs", "clean", "-f", "--"}, untracked...)...); err != nil {
 			return "", err
 		}
 	}
@@ -234,9 +234,9 @@ func Diff(dir, file string) (DiffResult, error) {
 	}
 	var out string
 	if untracked { // exit status 1 only means "there are differences"
-		out, _, _ = runX(dir, 15*time.Second, "diff", "--no-index", "--no-ext-diff", "--", "/dev/null", paths[0])
-	} else if out, err = run(dir, 15*time.Second, "diff", "HEAD", "--no-ext-diff", "--", paths[0]); err != nil {
-		if out, err = run(dir, 15*time.Second, "diff", "--cached", "--no-ext-diff", "--", paths[0]); err != nil {
+		out, _, _ = runX(dir, 15*time.Second, "--literal-pathspecs", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", paths[0])
+	} else if out, err = run(dir, 15*time.Second, "--literal-pathspecs", "diff", "HEAD", "--no-ext-diff", "--no-textconv", "--", paths[0]); err != nil {
+		if out, err = run(dir, 15*time.Second, "--literal-pathspecs", "diff", "--cached", "--no-ext-diff", "--no-textconv", "--", paths[0]); err != nil {
 			return DiffResult{}, err
 		}
 	}

@@ -140,8 +140,15 @@ func (w *Writer) Commit() (int64, error) {
 	}
 	st, _ := os.Stat(w.tmp)
 	if w.NoReplace {
-		err := os.Link(w.tmp, w.file) // fails if the name exists, unlike rename
-		_ = os.Remove(w.tmp)
+		err := os.Link(w.tmp, w.file)                   // fails if the name exists, unlike rename
+		if err != nil && !errors.Is(err, os.ErrExist) { // exFAT, FAT and SMB can't hard-link
+			if _, serr := os.Lstat(w.file); serr == nil {
+				err = os.ErrExist
+			} else {
+				err = os.Rename(w.tmp, w.file)
+			}
+		}
+		_ = os.Remove(w.tmp) // after a rename this does nothing
 		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return 0, fmt.Errorf("%s already exists", filepath.Base(w.file))
@@ -196,10 +203,25 @@ func ForMySQL(r io.Reader) io.Reader {
 // whole file: psql 17.6+ refuses every backslash command after "\restrict <key>" except
 // "\unrestrict <key>", and the key is random, so the file can't contain it.
 func ForPsql(r io.Reader, key string) io.Reader {
-	return io.MultiReader(strings.NewReader("\\restrict "+key+"\n"), KeepInDatabase(r))
+	inCopy := false // COPY ... FROM stdin rows are data up to "\.", never statements
+	drop := func(head []byte) bool {
+		if inCopy {
+			inCopy = string(bytes.TrimRight(head, "\r\n")) != `\.`
+			return false
+		}
+		if copyStdin.Match(head) { // the whole header: "COPY (SELECT ' FROM stdin;') TO STDOUT;" isn't one
+			inCopy = true
+			return false
+		}
+		return switchDB.Match(head)
+	}
+	return io.MultiReader(strings.NewReader("\\restrict "+key+"\n"), filter(r, drop, nil))
 }
 
-// filter streams r line by line. drop sees the start of each line (up to 256 bytes); rewrite, when
+var copyStdin = regexp.MustCompile(`(?i)^COPY\s.*\sFROM\s+stdin\s*;\s*$`)
+
+// filter streams r line by line. drop sees each line (or its first 1 MB: every pattern is anchored at the
+// start, so a long INSERT costs nothing); rewrite, when
 // given, may change lines that fit in the buffer (long INSERT lines go through untouched).
 func filter(r io.Reader, drop func(head []byte) bool, rewrite func(line []byte) []byte) io.Reader {
 	pr, pw := io.Pipe()
@@ -209,7 +231,7 @@ func filter(r io.Reader, drop func(head []byte) bool, rewrite func(line []byte) 
 		start := true
 		for {
 			line, err := br.ReadSlice('\n')
-			if start && len(line) > 0 && drop(bytes.TrimLeft(line[:min(len(line), 256)], " \t")) {
+			if start && len(line) > 0 && drop(bytes.TrimLeft(line, " \t")) {
 				// drop the whole line
 				for errors.Is(err, bufio.ErrBufferFull) {
 					line, err = br.ReadSlice('\n')

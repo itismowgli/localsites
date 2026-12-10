@@ -1038,7 +1038,7 @@ test('window dragging: empty header areas drag the window, controls stay clickab
 });
 
 test('native drag regions: headers drag, controls and open dialogs never do', async ({ browser }) => {
-  const ctx = await browser.newContext({ storageState: path.join(require('os').tmpdir(), 'lsui-auth.json') });
+  const ctx = await browser.newContext({ storageState: path.join(process.env.LS_RUN, 'lsui-auth.json') });
   const page = await ctx.newPage();
   page.on('pageerror', e => { throw e; });
   await page.addInitScript(() => {

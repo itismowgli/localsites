@@ -87,18 +87,26 @@ func (m MySQL) Initialized() bool { return fileExists(filepath.Join(m.DataDir, "
 
 // Initialize creates the data dir. Returns an init file that sets the root password on first start.
 func (m MySQL) Initialize(rootPassword string) (initFile string, err error) {
+	entries, statErr := os.ReadDir(m.DataDir)
+	fresh := os.IsNotExist(statErr) || (statErr == nil && len(entries) == 0) // nothing of anyone's to lose
 	if err := os.MkdirAll(m.DataDir, 0o700); err != nil {
 		return "", err
 	}
 	out, err := exec.Command(m.Bin("mysqld"), "--defaults-file="+m.CnfFile, "--initialize-insecure").CombinedOutput()
 	if err != nil {
+		if fresh { // a half-made data dir would block the next try; never remove one that held anything
+			_ = os.RemoveAll(m.DataDir)
+		}
 		return "", fmt.Errorf("mysqld --initialize: %v: %s", err, tail(string(out), 5))
 	}
 	// Applied by the server before it accepts any connection, so root is never reachable without a password.
-	initFile = filepath.Join(filepath.Dir(m.CnfFile), "mysql-init.sql")
+	initFile = m.InitFile()
 	sqlText := fmt.Sprintf("ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\n", rootPassword)
 	return initFile, os.WriteFile(initFile, []byte(sqlText), 0o600)
 }
+
+// InitFile is where the first-start init file is kept until MySQL has applied it.
+func (m MySQL) InitFile() string { return filepath.Join(filepath.Dir(m.CnfFile), "mysql-init.sql") }
 
 // Args returns the mysqld command line for the supervisor.
 func (m MySQL) Args(initFile string) []string {

@@ -83,6 +83,9 @@ func resolvePHP(cfg config.Config, dir string, installed []string) (version, pro
 }
 
 func realPath(p string) string {
+	if p == "" {
+		return "" // not the daemon's own folder, which filepath.Abs would give
+	}
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}

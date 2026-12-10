@@ -19,11 +19,20 @@ func TestPHPSatisfies(t *testing.T) {
 		{">=8.1", "8.0", false}, {">=8.1", "9.0", true},
 		{"8.2.*", "8.2", true}, {"8.2.*", "8.3", false},
 		{"", "5.6", true}, {"dev-main", "5.6", true},
+		{">=8.2 <8.4", "8.1", false}, {">=8.2 <8.4", "8.3", true}, {">=8.2 <8.4", "8.4", false},
+		{"8.1 - 8.3", "8.0", false}, {"8.1 - 8.3", "8.3", true}, {"8.1 - 8.3", "8.4", false},
+		{">=8.2, <8.4", "8.4", false}, {">= 8.2 || ^7.4", "7.4", true}, {"<=8.2", "8.3", false},
 	}
 	for _, c := range cases {
 		if got := phpSatisfies(c.c, c.v); got != c.want {
 			t.Errorf("phpSatisfies(%q, %q) = %v, want %v", c.c, c.v, got, c.want)
 		}
+	}
+}
+
+func TestPickPHPUsesEveryCondition(t *testing.T) {
+	if got := pickPHP(">=8.2 <8.4", []string{"8.2", "8.3", "8.4"}); got != "8.3" {
+		t.Errorf("pickPHP = %q, want 8.3", got)
 	}
 }
 

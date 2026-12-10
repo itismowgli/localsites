@@ -20,6 +20,7 @@ import (
 	"github.com/localsites/localsites/internal/paths"
 	"github.com/localsites/localsites/internal/problems"
 	"github.com/localsites/localsites/internal/proc"
+	"github.com/localsites/localsites/internal/terminal"
 	"github.com/localsites/localsites/internal/update"
 )
 
@@ -45,7 +46,8 @@ func Run() error {
 	for _, l := range e.Apply() {
 		log.Print(l)
 	}
-	go watchProcesses(e) // tell the person about crashes and finished installs
+	terminal.Refresh(e.P.Bin, terminal.BundledCLI()) // shims from an older version get the current text
+	go watchProcesses(e)                             // tell the person about crashes and finished installs
 	e.ProblemStore().Collect(e.P.Home)
 	go func() { // LocalSites MySQL sleeps when nothing has needed it for 20 minutes
 		for {

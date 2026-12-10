@@ -4,7 +4,9 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 
-const state = () => JSON.parse(fs.readFileSync(path.join(os.tmpdir(), 'lsui-state.json'), 'utf8'));
+const state = () => JSON.parse(fs.readFileSync(path.join(process.env.LS_RUN, 'lsui-state.json'), 'utf8'));
+// Fixture git ignores the developer's own config (commit.gpgSign would break it)
+const gitIso = () => ({ GIT_CONFIG_GLOBAL: path.join(state().home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' });
 const out = (name) => path.join(state().root, 'docs', 'screenshots', name);
 const call = (page, method, params = {}) => page.evaluate(async ([m, p]) => {
   const r = await fetch('/__call/' + m, { method: 'POST', body: JSON.stringify(p) });
@@ -87,7 +89,7 @@ function demoWorkspace() {
   fs.mkdirSync(path.join(sites, 'dashboard', 'node_modules'), { recursive: true });
   put('docs-site/index.html', '<h1>Docs</h1>');
   // git history (fixed names and dates, so the pictures stay the same)
-  const env = { ...process.env, GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
+  const env = { ...process.env, ...gitIso(), GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
   const git = (dir, ...args) => execFileSync('git', ['-C', path.join(sites, dir), ...args], { env, stdio: 'pipe' });
   for (const dir of ['storefront', 'api', 'journal', 'dashboard']) {
     git(dir, 'init', '-q', '-b', 'main');
@@ -135,7 +137,7 @@ test('set up the demo workspace', async ({ page }) => {
   // the other projects get a database named after them too
   for (const f of ['api', 'journal']) { await call(page, 'db.create', { name: f }); await call(page, 'sites.update', { folder: f, database: f }); }
   // two worktrees on the shop each with a commit
-  const env = { ...process.env, GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
+  const env = { ...process.env, ...gitIso(), GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
   for (const branch of ['feature/search', 'hotfix/cart-total']) await call(page, 'worktree.add', { folder: 'storefront', branch, base: 'main', install: false });
   for (const w of await call(page, 'worktree.status', { folder: 'storefront' })) {
     const hot = w.branch.startsWith('hotfix');
@@ -274,7 +276,7 @@ test('terminal', async ({ page }) => {
 test('new project', async ({ page }) => {
   await stubApps(page);
   const { home } = state(), sites = path.join(home, 'sites');
-  const env = { ...process.env, GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
+  const env = { ...process.env, ...gitIso(), GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen', GIT_COMMITTER_EMAIL: 'maya@example.com' };
   const bare = path.join(home, 'acme', 'marketing-site.git'), work = path.join(home, 'marketing-work');
   fs.mkdirSync(work, { recursive: true }); fs.mkdirSync(path.dirname(bare), { recursive: true });
   const git = (cwd, ...a) => execFileSync('git', a, { cwd, env, stdio: 'ignore' });

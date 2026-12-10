@@ -39,6 +39,8 @@ type PHPAnswer struct {
 	Version string `json:"version"`
 	Bin     string `json:"bin"`
 	Project string `json:"project"` // folder id, "" when the folder is in no project
+	// The project's MySQL socket (MAMP's for a MAMP project), "" outside a project. The shims hand it to PHP.
+	MySQLSocket string `json:"mysql_socket,omitempty"`
 }
 
 // WhichPHP finds the project that holds dir (the deepest one, so a worktree inside a project wins) and its
@@ -47,12 +49,18 @@ func (e *Engine) WhichPHP(dir string) PHPAnswer {
 	dir = realPath(dir)
 	var best SiteView
 	for _, s := range e.sitesCached() {
+		if s.Path == "" { // "" would prefix-match every folder
+			continue
+		}
 		p := realPath(s.Path)
 		if (dir == p || strings.HasPrefix(dir, p+string(filepath.Separator))) && len(p) > len(realPath(best.Path)) {
 			best = s
 		}
 	}
 	a := PHPAnswer{Project: best.Folder}
+	if best.Folder != "" {
+		a.MySQLSocket = e.mysqlSocketFor(best)
+	}
 	if best.Folder != "" && best.PHP != "" {
 		if php, ok := runtime.FindPHP(best.PHP); ok {
 			a.Version, a.Bin = best.PHP, php.CLI

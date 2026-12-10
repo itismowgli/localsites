@@ -42,7 +42,9 @@ func (e *Engine) SiteReady(folder string) {
 			return
 		}
 		if os.Getenv("LOCALSITES_HOME") == "" { // test sandboxes' addresses aren't in the system's DNS
-			WaitServed(s.URL, 20*time.Second)
+			if !WaitServed(s.URL, 20*time.Second) {
+				return
+			}
 		}
 		if s, ok = e.siteByFolder(folder); !ok || !s.Enabled {
 			return

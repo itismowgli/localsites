@@ -21,14 +21,14 @@ func TestWhichPHPIsQuickAndFresh(t *testing.T) {
 	a, b := vs[0].Version, vs[len(vs)-1].Version
 	write(t, filepath.Join(ev.sites, "hello", "src", "deep", "x.php"), "<?php")
 	ev.set("hello", engine.SitePatch{PHP: &a})
-	if got := ev.e.WhichPHP(filepath.Join(ev.sites, "hello", "src", "deep")); got.Project != "hello" || got.Version != a || got.Bin == "" {
+	if got := ev.e.WhichPHP(filepath.Join(ev.sites, "hello", "src", "deep")); got.Project != "hello" || got.Version != a || got.Bin == "" || got.MySQLSocket != ev.e.P.Socket("mysql") {
 		t.Fatalf("nested folder: %+v", got)
 	}
 	ev.set("hello", engine.SitePatch{PHP: &b}) // a settings change rebuilds the list straight away
 	if got := ev.e.WhichPHP(filepath.Join(ev.sites, "hello")); got.Version != b {
 		t.Fatalf("after switching to PHP %s: %+v", b, got)
 	}
-	if got := ev.e.WhichPHP(t.TempDir()); got.Project != "" || got.Bin != "" {
+	if got := ev.e.WhichPHP(t.TempDir()); got.Project != "" || got.Bin != "" || got.MySQLSocket != "" {
 		t.Fatalf("outside every project: %+v", got)
 	}
 }

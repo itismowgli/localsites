@@ -18,7 +18,7 @@ type Cleaner struct {
 
 var (
 	// key = value / key: value where the key looks secret
-	secretPair = regexp.MustCompile(`(?i)\b([A-Z0-9_.-]*(?:password|passwd|pwd|secret|token|key|auth|credential|dsn|salt|cookie|session)[A-Z0-9_.-]*)(\s*[=:]\s*|"\s*:\s*")("[^"]*"|'[^']*'|[^\s,;&"']+)`)
+	secretPair = regexp.MustCompile(`(?i)\b([A-Z0-9_.-]*(?:password|passwd|pwd|secret|token|key|auth|credential|dsn|salt|cookie|session)[A-Z0-9_.-]*)(\s*[=:]\s*|"\s*:\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)`)
 	// Authorization: Bearer xyz
 	bearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	// scheme://user:pass@host

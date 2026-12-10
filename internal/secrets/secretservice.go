@@ -198,21 +198,25 @@ func (l *linuxStore) Get(key string) (string, error) {
 	if !keyRe.MatchString(key) {
 		return "", fmt.Errorf("invalid secret name %q", key)
 	}
-	if ss := l.keyring(); ss != nil {
+	// A value in the file is newer than the keyring's: Set writes there only while the keyring is away.
+	fv, ferr := l.file.Get(key)
+	ss := l.keyring()
+	if ferr == nil {
+		if ss != nil && ss.Set(key, fv) == nil {
+			_ = l.file.Delete(key)
+		}
+		return fv, nil
+	}
+	if ss != nil {
 		v, err := ss.Get(key)
 		if err == nil {
 			return v, nil
 		}
 		if !errors.Is(err, ErrNotFound) {
 			l.drop() // the keyring went away: use the file until it's back
-		} else if fv, ferr := l.file.Get(key); ferr == nil {
-			if ss.Set(key, fv) == nil {
-				_ = l.file.Delete(key)
-			}
-			return fv, nil
 		}
 	}
-	return l.file.Get(key)
+	return "", ferr
 }
 
 func (l *linuxStore) Set(key, value string) error {

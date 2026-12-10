@@ -8,7 +8,7 @@ import (
 
 func TestStore(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	now := time.Now() // Open prunes by the real clock
 	s := Open(dir)
 	s.now = func() time.Time { return now }
 

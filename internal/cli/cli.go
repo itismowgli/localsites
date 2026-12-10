@@ -450,7 +450,7 @@ func run(c *api.Client, a []string) error {
 			if err := need(3, "folders remove <label>"); err != nil {
 				return err
 			}
-			var keep []map[string]string
+			keep := []map[string]string{} // not nil: null would mean "no change"
 			for _, r := range st.Roots {
 				if r["label"] != a[2] {
 					keep = append(keep, r)
@@ -777,6 +777,7 @@ func printReport(b []byte) error {
 		fmt.Printf("\n✓ %s copied and verified in %s. Original untouched; its dump is kept at %s\n", r.Database, r.Duration, r.Backup)
 	} else {
 		fmt.Printf("\n✗ %s: some tables differ (see above). The original is untouched.\n", r.Database)
+		return fmt.Errorf("verification failed for %s", r.Database)
 	}
 	return nil
 }

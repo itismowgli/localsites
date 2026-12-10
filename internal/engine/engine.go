@@ -1026,6 +1026,8 @@ func (e *Engine) EnsureMySQL() error {
 		}
 	} else if err != nil {
 		return errors.New("MySQL root password is missing from the keychain")
+	} else if _, err := os.Stat(m.InitFile()); err == nil {
+		initFile = m.InitFile() // an earlier first start died before applying it: root still has no password
 	}
 	if e.Sup.Status(procMySQL).Running && initFile == "" {
 		return m.WaitReady(pw, 10*time.Second)
@@ -1036,8 +1038,8 @@ func (e *Engine) EnsureMySQL() error {
 		}
 	}
 	err = m.WaitReady(pw, 60*time.Second)
-	if initFile != "" {
-		os.Remove(initFile) // contained the root password; no longer needed
+	if initFile != "" && err == nil {
+		os.Remove(initFile) // contained the root password; kept until MySQL answered, in case the first start died
 	}
 	return err
 }

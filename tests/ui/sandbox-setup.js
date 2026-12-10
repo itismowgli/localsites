@@ -7,9 +7,28 @@ const fs = require('fs'), os = require('os'), path = require('path'), net = requ
 const root = path.resolve(__dirname, '..', '..');
 const freePort = () => new Promise(res => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
+// A failed setup must not leave the sandbox home or the detached devui behind.
 module.exports = async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lsui'));
+  let devui;
+  try {
+    await setup(home, d => { devui = d; });
+  } catch (e) {
+    // the service runs in its own session (detached), so killing devui's group doesn't stop it: ask it to quit
+    const sock = path.join(home, 'run', 'api.sock');
+    await require('./sandbox-teardown').quit(home);
+    for (let i = 0; i < 150 && fs.existsSync(sock); i++) await new Promise(r => setTimeout(r, 100));
+    if (devui?.pid) { try { process.kill(-devui.pid); } catch (_) { /* gone */ } }
+    if (!fs.existsSync(sock)) fs.rmSync(home, { recursive: true, force: true }); // never orphan a running service
+    throw e;
+  }
+};
+
+async function setup(home, started) {
   const sites = path.join(home, 'sites');
+  // The developer's own git settings (signing, hooks, templates) must not reach the app's git calls
+  const gitconfig = path.join(home, 'gitconfig');
+  fs.writeFileSync(gitconfig, '[user]\n\tname = LocalSites Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n');
   const fixture = (rel, content) => { const f = path.join(sites, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
   fixture('hello/index.php', '<?php echo "php=" . PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;');
   fixture('pubapp/public/index.php', '<?php echo "public-ok";');
@@ -40,21 +59,24 @@ module.exports = async () => {
   sentry.unref();
   process.env.LS_SENTRY = `http://127.0.0.1:${sentry.address().port}`;
   const token = require('crypto').randomBytes(24).toString('hex'); // devui answers only this browser cookie
-  const env = { ...process.env, LOCALSITES_REPORT_DSN: `http://testkey@127.0.0.1:${sentry.address().port}/1`, LOCALSITES_UPDATE_FEED: `http://127.0.0.1:${feed.address().port}/releases`, LOCALSITES_HOME: home, LOCALSITES_SECRETS: 'file', LOCALSITES_NO_BREW: '1', LOCALSITES_TRASH_DIR: path.join(home, 'trash'), LOCALSITES_DEVUI_ADDR: `127.0.0.1:${ui}`, LOCALSITES_DEVUI_TOKEN: token,
+  const env = { ...process.env, LOCALSITES_REPORT_DSN: `http://testkey@127.0.0.1:${sentry.address().port}/1`, LOCALSITES_UPDATE_FEED: `http://127.0.0.1:${feed.address().port}/releases`, LOCALSITES_HOME: home, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1', LOCALSITES_SECRETS: 'file', LOCALSITES_NO_BREW: '1', LOCALSITES_TRASH_DIR: path.join(home, 'trash'), LOCALSITES_DEVUI_ADDR: `127.0.0.1:${ui}`, LOCALSITES_DEVUI_TOKEN: token,
     LOCALSITES_LAUNCHAGENTS_DIR: path.join(home, 'launchagents'),
     LOCALSITES_DEVUI_DIR: path.join(root, 'desktop', 'frontend', 'dist') };
   const devui = spawn(path.join(root, 'bin', 'devui'), [path.join(root, 'bin', 'localsites')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  started(devui);
   devui.stderr.on('data', d => process.env.LS_DEBUG && process.stderr.write(d));
 
   const url = `http://127.0.0.1:${ui}`;
-  for (let i = 0; i < 300; i++) {
-    try { const r = await fetch(url + '/__call/status', { method: 'POST', body: '{}', headers: { Cookie: 'lsdevui=' + token } }); if (r.ok) break; } catch (_) { /* not up yet */ }
-    await new Promise(r => setTimeout(r, 200));
+  let ready = false;
+  for (let i = 0; i < 300 && !ready; i++) {
+    try { ready = (await fetch(url + '/__call/status', { method: 'POST', body: '{}', headers: { Cookie: 'lsdevui=' + token }, signal: AbortSignal.timeout(2000) })).ok; } catch (_) { /* not up yet */ }
+    if (!ready) await new Promise(r => setTimeout(r, 200));
   }
+  if (!ready) throw new Error('devui never became ready (run with LS_DEBUG=1 to see its output)');
   process.env.LS_UI_URL = url;
-  fs.writeFileSync(path.join(os.tmpdir(), 'lsui-auth.json'), JSON.stringify({ cookies: [{ name: 'lsdevui', value: token, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Strict' }], origins: [] }));
+  fs.writeFileSync(path.join(process.env.LS_RUN, 'lsui-auth.json'), JSON.stringify({ cookies: [{ name: 'lsdevui', value: token, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Strict' }], origins: [] }));
   process.env.LS_HOME = home;
   process.env.LS_HTTPS_PORT = String(https);
-  fs.writeFileSync(path.join(os.tmpdir(), 'lsui-state.json'), JSON.stringify({ home, devuiPid: devui.pid, root }));
+  fs.writeFileSync(path.join(process.env.LS_RUN, 'lsui-state.json'), JSON.stringify({ home, devuiPid: devui.pid, root }));
   devui.unref();
-};
+}

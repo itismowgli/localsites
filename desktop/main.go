@@ -100,7 +100,8 @@ func main() {
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
 		// after an update installed at night, LocalSites comes back in the menu bar only
-		StartHidden: len(os.Args) > 1 && os.Args[len(os.Args)-1] == "--hidden",
+		// (only where there is a menu bar or tray to bring it back from)
+		StartHidden: len(os.Args) > 1 && os.Args[len(os.Args)-1] == "--hidden" && (goruntime.GOOS == "darwin" || linuxTray()),
 		// macOS: closing the window keeps LocalSites in the menu bar; Quit (⌘Q or the menu bar) ends it.
 		// Linux without a tray: closing the window ends the app window; the sites keep running in the service.
 		// Linux with a tray icon behaves like macOS (closing hides the window, the tray brings it back).

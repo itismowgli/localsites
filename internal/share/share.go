@@ -143,11 +143,14 @@ type Share struct {
 type Manager struct {
 	mu       sync.Mutex
 	shares   map[string]*Share
+	starting map[string]bool // folders whose tunnel is starting
 	LogDir   string
 	OnChange func() // a share started or ended (also when it expires)
 }
 
-func NewManager(logDir string) *Manager { return &Manager{shares: map[string]*Share{}, LogDir: logDir} }
+func NewManager(logDir string) *Manager {
+	return &Manager{shares: map[string]*Share{}, starting: map[string]bool{}, LogDir: logDir}
+}
 
 // List returns running shares, newest first.
 func (m *Manager) List() []Share {
@@ -192,13 +195,19 @@ func (m *Manager) Start(folder string, t Target, providerID, password string, d 
 			return Share{}, errors.New(folder + " is already shared at " + s.URL)
 		}
 	}
+	if m.starting[folder] {
+		m.mu.Unlock()
+		return Share{}, errors.New(folder + " is already being shared")
+	}
+	m.starting[folder] = true // until the tunnel answers or fails: a second Start can't race it
 	m.mu.Unlock()
+	defer func() { m.mu.Lock(); delete(m.starting, folder); m.mu.Unlock() }()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return Share{}, err
 	}
-	s := &Share{ID: strings.ReplaceAll(folder, "/", "-") + "-" + fmt.Sprint(time.Now().Unix()), Folder: folder, Domain: t.Domain,
+	s := &Share{ID: strings.ReplaceAll(folder, "/", "-") + "-" + fmt.Sprint(time.Now().UnixNano()), Folder: folder, Domain: t.Domain,
 		Provider: p.ID, Password: password != "", Started: time.Now(), Expires: time.Now().Add(d), Gateway: ln.Addr().String(), done: make(chan struct{})}
 	s.stats = &counters{}
 	// Cloudflare tunnels and tunnl.gg (behind Cloudflare) set the visitor's address and overwrite a forged one

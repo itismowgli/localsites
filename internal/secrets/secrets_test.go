@@ -76,6 +76,12 @@ func TestLinuxStoreMovesFileSecretsIntoTheKeyring(t *testing.T) {
 	if v, _ := file.Get("db-blog"); v != "pw2" {
 		t.Fatal("fallback write")
 	}
+	// ...and win over the keyring's older copy once it's back
+	_ = l.Set("db-shop", "pw3")
+	kr.down = false
+	if v, _ := l.Get("db-shop"); v != "pw3" {
+		t.Fatalf("after the keyring came back: %q (keyring has %q)", v, kr.m["db-shop"])
+	}
 	if _, err := l.Get("nope!"); err == nil {
 		t.Fatal("invalid key accepted")
 	}

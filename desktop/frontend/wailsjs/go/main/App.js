@@ -58,6 +58,10 @@ export function SetWindowColour(arg1) {
   return window['go']['main']['App']['SetWindowColour'](arg1);
 }
 
+export function TakeNotice() {
+  return window['go']['main']['App']['TakeNotice']();
+}
+
 export function TitleBarDoubleClick() {
   return window['go']['main']['App']['TitleBarDoubleClick']();
 }

@@ -141,6 +141,18 @@ func tunnelFor(c Conn, remotePort int) (string, error) {
 func closeTunnel(id string) {
 	tunnels.Lock()
 	defer tunnels.Unlock()
+	closeTunnelLocked(id)
+}
+
+func closeAllTunnels() {
+	tunnels.Lock()
+	defer tunnels.Unlock()
+	for id := range tunnels.m {
+		closeTunnelLocked(id)
+	}
+}
+
+func closeTunnelLocked(id string) {
 	if t, ok := tunnels.m[id]; ok {
 		_ = t.cmd.Process.Kill()
 		delete(tunnels.m, id)

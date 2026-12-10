@@ -187,9 +187,11 @@ func (e *Engine) RenameSite(folder, newName string) ([]string, error) {
 		return nil
 	})
 	// Logs and .env backups are keyed by the project id
-	if logs, _ := filepath.Glob(filepath.Join(e.P.SiteLogs, fileKey(folder)+"-*")); len(logs) > 0 {
-		for _, f := range logs {
-			_ = os.Rename(f, filepath.Join(e.P.SiteLogs, fileKey(newID)+strings.TrimPrefix(filepath.Base(f), fileKey(folder))))
+	// (exact names: a prefix glob would also catch "shop-archive" when renaming "shop")
+	for _, kind := range []string{"error", "access", "php", "app", "install"} {
+		for _, ext := range []string{".log", ".log.1"} {
+			suffix := "-" + kind + ext
+			_ = os.Rename(filepath.Join(e.P.SiteLogs, fileKey(folder)+suffix), filepath.Join(e.P.SiteLogs, fileKey(newID)+suffix))
 		}
 	}
 	if old := e.envBackupDir(folder); isDir(old) {

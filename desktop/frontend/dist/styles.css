@@ -164,7 +164,7 @@ button.chip.br:hover { background: var(--active); color: var(--text); }
 .star svg { width: 15px; height: 15px; }
 
 /* ---------- lists ---------- */
-.group { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 20px; background: color-mix(in srgb, var(--panel) 90%, var(--text) 3%); border-bottom: 1px solid var(--line-soft); color: var(--text-2); font-weight: 500; font-size: 13px; }
+.group { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 20px; background: color-mix(in srgb, var(--panel) 97%, var(--text) 3%); border-bottom: 1px solid var(--line-soft); color: var(--text-2); font-weight: 500; font-size: 13px; }
 .group .n { color: var(--faint); font-weight: 400; }
 .row { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 20px; border-bottom: 1px solid var(--line-soft); position: relative; }
 .row:hover { background: var(--hover); }

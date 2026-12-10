@@ -19,7 +19,7 @@ func TestCleanRemovesSecretsAndPersonalData(t *testing.T) {
 	stripeKey := "sk_" + "live_51H" + strings.Repeat("x", 47) + "XYZ"
 	in := strings.Join([]string{
 		`DB_PASSWORD=hunter2 APP_KEY=base64:abc`,
-		`{"password": "s3cret", "api_key":"k-123"}`,
+		`{"password": "s3cret two", "api_key":"k-123", "token": 98765}`,
 		`mysql://root:pw123@127.0.0.1:3306/shop`,
 		`Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig`,
 		`GET /login?user=x&token=abc123 from 192.168.1.20`,
@@ -28,7 +28,7 @@ func TestCleanRemovesSecretsAndPersonalData(t *testing.T) {
 		`listening on 127.0.0.1:8744`,
 	}, "\n")
 	out := c.Clean(in)
-	for _, leak := range []string{"hunter2", "base64:abc", "s3cret", "k-123", "pw123", "eyJhbGci", "abc123", "192.168.1.20", "/Users/alice", "alice", "client-portal", "example.com", stripeKey[:11]} {
+	for _, leak := range []string{"hunter2", "base64:abc", "s3cret", "two", "k-123", "98765", "pw123", "eyJhbGci", "abc123", "192.168.1.20", "/Users/alice", "alice", "client-portal", "example.com", stripeKey[:11]} {
 		if strings.Contains(out, leak) {
 			t.Errorf("leaked %q in:\n%s", leak, out)
 		}

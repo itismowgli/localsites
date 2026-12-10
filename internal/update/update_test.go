@@ -26,6 +26,7 @@ func TestLess(t *testing.T) {
 	}{
 		{"0.9.0", "0.10.0", true}, {"0.10.0", "0.9.0", false}, {"1.0.0", "1.0.0", false},
 		{"1.0.0-beta.1", "1.0.0", true}, {"1.0.0", "1.0.0-beta.1", false}, {"1.0.0-beta.1", "1.0.0-beta.2", true}, {"v0.12.0", "0.12.1", true},
+		{"1.0.0-beta.9", "1.0.0-beta.10", true}, {"1.0.0-beta.10", "1.0.0-beta.9", false},
 	} {
 		if got := Less(c.a, c.b); got != c.want {
 			t.Errorf("Less(%s, %s) = %v", c.a, c.b, got)

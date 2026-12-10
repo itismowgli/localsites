@@ -24,13 +24,13 @@ import (
 const cookieName = "lsdevui"
 
 func main() {
-	self, _ := os.Executable()
+	self := ""
 	if len(os.Args) > 1 {
 		self = os.Args[1] // path to the localsites binary used to start the service
 	}
-	c, err := daemon.Ensure(self)
+	c, err := daemon.Ensure(self) // an empty path only works when the service already runs
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("%v (the service is not running: pass the localsites binary, go run ./cmd/devui <path>)", err)
 	}
 	token := os.Getenv("LOCALSITES_DEVUI_TOKEN") // tests set their own
 	if len(token) < 20 {

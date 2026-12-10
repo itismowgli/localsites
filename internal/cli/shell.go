@@ -34,11 +34,15 @@ func projectAt(sites []engine.SiteView, dir string) string {
 // whichPHP prints the PHP binary for a folder. It reads the config directly, so it is fast and works
 // when the service is not running.
 func whichPHP(args []string) error {
-	dir := "."
-	if len(args) > 0 {
-		dir = args[0]
+	dir, withSocket := ".", false
+	for _, a := range args {
+		if a == "--socket" { // for the shims: the PHP binary, then the project's MySQL socket (an empty line outside a project)
+			withSocket = true
+		} else {
+			dir = a
+		}
 	}
-	version, bin, project, err := phpFromService(dir)
+	version, bin, project, sock, err := phpFromService(dir)
 	if err != nil || bin == "" {
 		version, bin, project, err = engine.PHPForDir(paths.Default(), dir)
 	}
@@ -46,8 +50,15 @@ func whichPHP(args []string) error {
 		return err
 	}
 	if jsonOut {
-		b, _ := json.Marshal(map[string]string{"version": version, "bin": bin, "project": project})
+		m := map[string]string{"version": version, "bin": bin, "project": project}
+		if sock != "" {
+			m["mysql_socket"] = sock
+		}
+		b, _ := json.Marshal(m)
 		fmt.Println(string(b))
+	} else if withSocket {
+		fmt.Println(bin)
+		fmt.Println(sock)
 	} else {
 		fmt.Println(bin)
 	}
@@ -56,10 +67,10 @@ func whichPHP(args []string) error {
 
 // phpFromService asks the running service, which knows each project's effective PHP (saved, imported
 // from MAMP, localsites.yaml, composer.json). It never starts the service; bin is "" when dir is in no project.
-func phpFromService(dir string) (version, bin, project string, err error) {
+func phpFromService(dir string) (version, bin, project, sock string, err error) {
 	c, err := api.Dial(paths.Default())
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if abs, e := filepath.Abs(dir); e == nil {
 		dir = abs
@@ -68,26 +79,26 @@ func phpFromService(dir string) (version, bin, project string, err error) {
 	if b, err := c.Call("sites.which_php", map[string]string{"dir": dir}); err == nil {
 		var a engine.PHPAnswer
 		if json.Unmarshal(b, &a) == nil {
-			return a.Version, a.Bin, a.Project, nil
+			return a.Version, a.Bin, a.Project, a.MySQLSocket, nil
 		}
 	}
 	b, err := c.Call("sites.list", nil)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	var sites []engine.SiteView
 	if err := json.Unmarshal(b, &sites); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	project = projectAt(sites, dir)
 	for _, s := range sites {
 		if s.Folder == project && s.PHP != "" {
 			if php, ok := runtime.FindPHP(s.PHP); ok {
-				return s.PHP, php.CLI, project, nil
+				return s.PHP, php.CLI, project, "", nil
 			}
 		}
 	}
-	return "", "", project, nil
+	return "", "", project, "", nil
 }
 
 // shellSetup writes the php and composer shims and a localsites link. It never edits a shell startup file.

@@ -99,7 +99,8 @@ step can be retried, and you can close the window meanwhile. From the terminal: 
 
 <img src="docs/screenshots/terminal.jpg" alt="Settings Terminal page showing the PATH line that sets up localsites, php and composer" width="900">
 
-`php` and `composer` in a project folder use that project's PHP version. `localsites use 8.3` changes it,
+`php` and `composer` in a project folder use that project's PHP version, and `localhost` in its database
+settings reaches that project's MySQL, as it does on the site. `localsites use 8.3` changes it,
 `localsites which-php` shows which PHP a folder gets, and neither needs the app to be open. Set up once in
 Settings → Advanced → Terminal. Finding a folder's PHP takes about 13 ms.
 
@@ -142,6 +143,8 @@ You can also commit chosen files, push or publish a branch, stash and restore, d
 diff. The panel shows one button: Pull, Push, Publish or Commit. Pulling with uncommitted changes offers to stash,
 pull and restore them; switching branch with changes offers Stash and switch, or opening the branch as a worktree.
 LocalSites fetches every project's remote every 10 minutes and never pulls (turn it off in Settings → General).
+It skips a project whose own git settings would run a program on a fetch (a credential helper command or a git
+proxy); fetch it yourself from the Git panel.
 Agents need your approval to commit or push.
 
 ### Every worktree is a site

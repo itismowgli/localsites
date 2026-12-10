@@ -80,6 +80,8 @@ func run(dir string, timeout time.Duration, args ...string) (string, error) {
 }
 
 // runX is run with stdout and stderr kept apart; a failure still carries what git said on both.
+// Policy: explicit user actions run git as in the user's own terminal (their config may name programs);
+// background work with no user action (AutoFetch) must skip repos where RunsLocalPrograms says so.
 func runX(dir string, timeout time.Duration, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -538,3 +540,25 @@ func RefExists(dir, ref string) bool {
 	_, err := run(dir, 10*time.Second, "rev-parse", "--verify", "--quiet", ref)
 	return err == nil
 }
+
+// RunsLocalPrograms reports whether the repo's own git config makes a fetch run a program: core.gitProxy,
+// or a credential helper that is anything but a plain helper name (git runs "!cmd", a path, or a name with
+// arguments through the shell).
+func RunsLocalPrograms(dir string) bool {
+	// --null keeps a value with line breaks whole; scopes local and worktree are the repo's own (and what they
+	// include), the user's global config is theirs
+	out, _ := run(dir, 5*time.Second, "config", "--show-scope", "--null", "--includes", "--get-regexp", `^(credential\..*helper|core\.gitproxy)$`)
+	f := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] != "local" && f[i] != "worktree" {
+			continue
+		}
+		k, v, _ := strings.Cut(f[i+1], "\n")
+		if strings.HasPrefix(k, "core.") || !plainHelper.MatchString(v) {
+			return true
+		}
+	}
+	return false
+}
+
+var plainHelper = regexp.MustCompile(`^[A-Za-z0-9._-]*$`) // osxkeychain, manager, store, "" (clears the list)

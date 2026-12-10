@@ -97,6 +97,8 @@ func (e *Engine) StartShare(folder, provider, password string, minutes int, noPa
 		return share.Share{}, errors.New("switch " + s.Name + " on first")
 	case s.Runtime == "app":
 		t.Backend = fmt.Sprintf("http://127.0.0.1:%d", s.Port)
+	case s.Runtime == "php" && s.Server == "nginx":
+		t.Backend = fmt.Sprintf("http://127.0.0.1:%d", e.nginxPort())
 	case s.Runtime == "php":
 		t.Backend = fmt.Sprintf("https://127.0.0.1:%d", e.Store.Get().Settings.ApachePort)
 		t.RootCAs = e.CA.Pool()

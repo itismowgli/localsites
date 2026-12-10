@@ -24,6 +24,9 @@ type App struct {
 	mu     sync.Mutex
 	client *api.Client
 	life   lifecycle
+
+	noticeMu sync.Mutex
+	notice   []string // the last notification press the page hasn't taken yet: kind, ref, action
 }
 
 func (a *App) startup(ctx context.Context) {

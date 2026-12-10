@@ -335,7 +335,7 @@ func TestWorktreeWorkflow(t *testing.T) {
 	if _, err := ev.e.WorktreeReset("shop@feature-x", ""); err != nil {
 		t.Fatal(err)
 	}
-	if fx, _ = siteIn(ev.e, "shop@feature-x"); fx.Saved || fx.EnvVars["A"] != "" || fx.CreatedBy != "Claude Code" || fx.WorktreeDBCopy != "shop_feature_x" || fx.Database != "shop_feature_x" {
+	if fx, _ = siteIn(ev.e, "shop@feature-x"); fx.Overridden || fx.Enabled || fx.EnvVars["A"] != "" || fx.CreatedBy != "Claude Code" || fx.WorktreeDBCopy != "shop_feature_x" || fx.Database != "shop_feature_x" {
 		t.Fatalf("after reset: %+v", fx)
 	}
 

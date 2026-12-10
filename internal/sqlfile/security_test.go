@@ -52,6 +52,19 @@ func TestForPsql(t *testing.T) {
 	if !strings.HasPrefix(out, "\\restrict KEY\n") || strings.Contains(out, "theirs") || strings.Contains(out, "other") || !strings.Contains(out, "SELECT 1;") {
 		t.Fatalf("got %q", out)
 	}
+	// COPY rows are data, even one that reads like a statement; filtering resumes after "\."
+	in := "COPY public.notes (body, n) FROM stdin;\nuse cases\t5\ndrop database x\t6\n\\.\nUSE other;\n"
+	if out := read(t, ForPsql(strings.NewReader(in), "KEY")); out != "\\restrict KEY\n"+strings.TrimSuffix(in, "USE other;\n") {
+		t.Fatalf("COPY block: %q", out)
+	}
+	long := "COPY public.t (" + strings.Repeat("a_long_column_name, ", 20) + "b) FROM stdin;\nuse x\t1\n\\.\n"
+	if out := read(t, ForPsql(strings.NewReader(long), "KEY")); out != "\\restrict KEY\n"+long {
+		t.Fatalf("long COPY header: %q", out)
+	}
+	notCopy := "COPY (SELECT ' FROM stdin;') TO STDOUT;\nDROP DATABASE other;\n"
+	if out := read(t, ForPsql(strings.NewReader(notCopy), "KEY")); strings.Contains(out, "DROP DATABASE") {
+		t.Fatalf("COPY TO isn't a data block: %q", out)
+	}
 }
 
 // An export never follows a planted link and, unless told to, never replaces a file.
