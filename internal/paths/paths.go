@@ -29,7 +29,9 @@ func Default() Paths {
 	switch runtime.GOOS {
 	case "darwin":
 		data = filepath.Join(home, "Library", "Application Support", "LocalSites")
-		run = filepath.Join(home, "Library", "Caches", "LocalSites", "run")
+		// not ~/Library/Caches: macOS and cleaner apps empty it while the service runs (the sockets
+		// vanish and a second service starts); not Application Support: no spaces in socket paths
+		run = filepath.Join(home, "Library", "LocalSites", "run")
 	case "windows":
 		base := os.Getenv("LOCALAPPDATA")
 		data = filepath.Join(base, "LocalSites")

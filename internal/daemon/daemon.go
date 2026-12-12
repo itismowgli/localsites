@@ -37,6 +37,11 @@ func Run() error {
 		log.SetOutput(logf)
 	}
 	notify.AppFile = filepath.Join(e.P.Data, "app-path") // the app writes its location there (see notify.Send)
+	lock, err := lockData(e.P.Data)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	srv := &api.Server{E: e, Quit: make(chan struct{})}
 	if err := srv.Listen(); err != nil {
 		return err

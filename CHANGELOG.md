@@ -4,6 +4,12 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.8.2 (2026-12-13): One background service at a time
+
+### Fixed
+
+- LocalSites no longer starts a second copy of its service when macOS clears its cache folder, which made Apache and MySQL stop with “stopped unexpectedly”
+
 ## 1.8.1 (2026-12-11): Safer Git, database imports and exports
 
 ### Fixed

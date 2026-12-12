@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.8.2",
+    "date": "2026-12-13",
+    "title": "One background service at a time",
+    "items": [
+      "LocalSites no longer starts a second copy of its service when macOS clears its cache folder, which made Apache and MySQL stop with “stopped unexpectedly”"
+    ],
+    "kinds": [
+      "fixed"
+    ]
+  },
+  {
     "version": "1.8.1",
     "date": "2026-12-11",
     "title": "Safer Git, database imports and exports",
