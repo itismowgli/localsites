@@ -1249,14 +1249,20 @@ type PHPStatus struct {
 	Sites   int  `json:"sites"`
 }
 
-func (e *Engine) Status() Status {
-	cfg := e.Store.Get()
+// phpSiteCount counts, per PHP version, the projects LocalSites runs on it.
+func phpSiteCount(sites []SiteView) map[string]int {
 	count := map[string]int{}
-	for _, s := range e.Sites() {
-		if s.Enabled {
+	for _, s := range sites {
+		if s.Enabled && s.ServedBy == "" && s.Runtime == "php" {
 			count[s.PHP]++
 		}
 	}
+	return count
+}
+
+func (e *Engine) Status() Status {
+	cfg := e.Store.Get()
+	count := phpSiteCount(e.Sites())
 	st := Status{FrontDoor: e.Front.Name(), FrontUp: e.Front.Running(), Apache: e.Sup.Status(procApache), MySQL: e.Sup.Status(procMySQL), Nginx: e.Sup.Status(procNginx),
 		Sources: importers.Sources(), SitesRoot: cfg.Settings.SitesRoot, Roots: cfg.Settings.Roots, CA: e.CA.RootPath()}
 	_, st.MySQLReady = runtime.MySQL()

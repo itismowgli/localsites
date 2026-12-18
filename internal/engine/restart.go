@@ -61,3 +61,28 @@ func (e *Engine) RestartService(service string) ([]string, error) {
 	}
 	return append([]string{state + label}, log...), nil
 }
+
+// StopService stops one service and leaves the others running. Like stop-all it saves nothing: the next
+// Apply, or a project that needs MySQL, starts it again. Holding applyMu keeps it from interleaving with Apply.
+func (e *Engine) StopService(service string) ([]string, error) {
+	name, label, err := e.serviceProc(service)
+	if err != nil {
+		return nil, err
+	}
+	e.applyMu.Lock() // order: applyMu before mysqlMu (Apply may call EnsureMySQL; nothing takes them the other way round)
+	defer e.applyMu.Unlock()
+	if !e.Sup.Status(name).Running {
+		return []string{label + " is not running"}, nil
+	}
+	if service == "mysql" {
+		e.mysqlMu.Lock()
+		defer e.mysqlMu.Unlock()
+		if e.Data != nil {
+			e.Data.CloseConn("localsites")
+		}
+		e.Sup.Stop(name, 30*time.Second)
+	} else {
+		e.Sup.Stop(name, 15*time.Second)
+	}
+	return []string{"Stopped " + label}, nil
+}

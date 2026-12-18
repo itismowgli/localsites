@@ -76,7 +76,7 @@ func TestCreatorNamesTheAgent(t *testing.T) {
 			t.Errorf("%s must ask agents first", m)
 		}
 	}
-	for _, m := range []string{"git.discard", "services.restart"} {
+	for _, m := range []string{"git.discard", "services.restart", "services.stop"} {
 		if !isDestructive(m) {
 			t.Errorf("%s must ask agents first", m)
 		}
@@ -90,6 +90,16 @@ func TestCreatorNamesTheAgent(t *testing.T) {
 		if isDestructive(m) {
 			t.Errorf("%s must not need approval", m)
 		}
+	}
+}
+
+// Stopping one service takes projects offline: it asks every time, never on a pass.
+func TestServicesStopNeedsApproval(t *testing.T) {
+	if !needsApproval(false, "services.stop", []byte(`{"service":"apache"}`)) {
+		t.Error("services.stop from an agent must wait for approval")
+	}
+	if grantable["services.stop"] {
+		t.Error("services.stop must not be grantable")
 	}
 }
 

@@ -160,6 +160,7 @@ var Methods = []Method{
 	{Name: "git.discard", Description: "Throw away uncommitted changes of the given files (new files are deleted). Can't be undone", Mutates: true, Destructive: true, Params: []Param{pFolder, {Name: "files", Type: "array", Description: "Paths to discard", Required: true}}},
 	{Name: "git.diff", Description: "One file's uncommitted changes as text (capped at 200 KB)", Sensitive: true, Params: []Param{pFolder, {Name: "file", Type: "string", Required: true}}},
 	{Name: "services.restart", Description: "Restart one service and leave the others running", Mutates: true, Destructive: true, Params: []Param{{Name: "service", Type: "string", Description: "apache, nginx, mysql, php-<version> (e.g. php-8.4) or an add-on id", Required: true}}},
+	{Name: "services.stop", Description: "Stop one service and leave the others running. Nothing is saved: the next apply, or a project that needs MySQL, starts it again", Mutates: true, Destructive: true, Params: []Param{{Name: "service", Type: "string", Description: "apache, nginx, mysql, php-<version> (e.g. php-8.4) or an add-on id", Required: true}}},
 	{Name: "git.fetch", Description: "Fetch from all remotes (never changes files)", Mutates: true, Params: []Param{pFolder}},
 	{Name: "git.pull", Description: "Fast-forward the current branch. With uncommitted changes it returns needs_stash: true unless stash is true (then it stashes, pulls and restores them). Diverged branches are refused", Mutates: true, Params: []Param{pFolder, {Name: "stash", Type: "boolean", Description: "Stash, pull, then restore uncommitted changes"}}},
 	{Name: "git.checkout", Description: "Switch branch (refused with uncommitted changes)", Mutates: true, Params: []Param{pFolder, {Name: "name", Type: "string", Description: "Branch, e.g. main or origin/feature", Required: true}}},
@@ -705,6 +706,9 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		return e.Git(method, a.Folder, engine.GitParams{Name: a.Name, Lines: a.Lines, Message: a.Message, File: a.File, Files: a.Files, SetUpstream: a.SetUpstream, Stash: a.Stash})
 	case "services.restart":
 		log, err := e.RestartService(a.Service)
+		return map[string]any{"log": log}, err
+	case "services.stop":
+		log, err := e.StopService(a.Service)
 		return map[string]any{"log": log}, err
 	case "worktree.list":
 		return e.WorktreeList(a.Folder)

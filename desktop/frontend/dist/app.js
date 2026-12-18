@@ -886,7 +886,7 @@ function viewOverview() {
   const side = `<aside class="ov-side">
     <div class="ov-prop-h">Services</div>
     ${st ? [['domains', 'Domains', st.front_door_running, st.front_door === 'valet' ? 'via Valet' : 'built-in'], ['apache', 'Apache', st.apache.running, ''], ['mysql', 'MySQL 8.4', st.mysql.running, ''],
-      ...st.php.filter(p => p.running).map(p => ['php-' + p.version, 'PHP ' + p.version, true, `${p.sites} project${p.sites === 1 ? '' : 's'}`])].map(([id, n, ok, x]) =>
+      ...st.php.filter(p => p.running || p.sites > 0).map(p => ['php-' + p.version, 'PHP ' + p.version, p.running, p.running ? `${p.sites} project${p.sites === 1 ? '' : 's'}` : ''])].map(([id, n, ok, x]) =>
       `<button class="ov-prop" data-svc="${id}" aria-haspopup="menu" title="Restart, stop or see the logs of ${esc(n)}"><span class="dot ${ok ? 'on' : 'off'}"></span><span>${esc(n)}</span><span class="spacer"></span><span class="note">${esc(x || (ok ? 'Running' : 'Stopped'))}</span></button>`).join('') : '<span class="skeleton" style="width:60%"></span>'}
     <div class="ov-prop-h">Health</div>
     <div class="ov-prop" data-view="doctor">${d ? `<span class="${fails.length ? 'bad' : 'ok'}">${fails.length ? icon.alertCircle : icon.status}</span><span>${fails.length ? `${fails.length} problem${fails.length > 1 ? 's' : ''}` : 'All good'}</span><span class="spacer"></span><span class="note">${d.length} checks</span>` : '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="note">Checking…</span>'}</div>
@@ -4940,14 +4940,14 @@ function menuAt(anchor, html, cls = '') {
 }
 
 // Overview > Services: what you can do with a service. Restart, stop and start act on all services (that is
-// what the service API offers); the logs open for that service.
+// what the service API offers), except that one service can be restarted or stopped; the logs open for that service.
 function showServiceMenu(anchor, id) {
   const st = S.status; if (!st) return;
   const on = id.startsWith('php-') ? st.php.some(p => 'php-' + p.version === id && p.running) : { domains: st.front_door_running, apache: st.apache.running, mysql: st.mysql.running }[id] ?? true;
   const one = id === 'apache' || id === 'mysql' || id.startsWith('php-'), name = id.startsWith('php-') ? 'PHP ' + id.slice(4) : { apache: 'Apache', mysql: 'MySQL', domains: 'domains' }[id] || id;
   menuAt(anchor, `${one ? `<button data-menu="${on ? 'restartsvc' : 'startsvc1'}-${id}">${on ? icon.refresh : icon.play}${on ? 'Restart' : 'Start'} ${esc(name)}</button>`
     : `<button data-menu="restart">${icon.refresh}Restart services</button>`}
-    ${on ? `<button data-menu="stop">${icon.stop}Stop all services</button>` : one ? '' : `<button data-menu="startsvc">${icon.play}Start services</button>`}<hr>
+    ${on && one ? `<button data-menu="stopsvc-${id}">${icon.stop}Stop ${esc(name)}</button>` : ''}${on ? `<button data-menu="stop">${icon.stop}Stop all services</button>` : one ? '' : `<button data-menu="startsvc">${icon.play}Start services</button>`}<hr>
     <button data-menu="svclog-${id}">${icon.logs}View logs</button>`);
 }
 function showWorkspaceMenu(anchor) {
@@ -5058,6 +5058,11 @@ function showActivityMenu(anchor) {
 
 async function command(cmd, opts = {}) {
   if (cmd.startsWith('goto-')) return navigate(cmd.slice(5));
+  if (cmd.startsWith('stopsvc-')) {
+    const sv = cmd.slice(8), n = sv.replace('php-', 'PHP ');
+    if (!await confirmBox(`Stop ${n}?`, `Projects that use ${n} go offline until you start it again.`, 'Stop')) return;
+    toast(`Stopping ${n}…`, 'warn'); logToast(await act(() => bridge.call('services.stop', { service: sv }))); return refresh();
+  }
   if (cmd.startsWith('restartsvc-') || cmd.startsWith('startsvc1-')) { const sv = cmd.slice(cmd.indexOf('-') + 1); toast(`${cmd[0] === 'r' ? 'Restarting' : 'Starting'} ${sv.replace('php-', 'PHP ')}…`, 'warn'); logToast(await act(() => bridge.call('services.restart', { service: sv }))); return refresh(); }
   if (cmd.startsWith('svclog-')) { const id = cmd.slice(7); if (id === 'apache' || id === 'mysql') S.log = { ...S.log, kind: id, folder: '' }; return navigate('logs'); }
   switch (cmd) {

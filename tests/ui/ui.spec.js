@@ -556,6 +556,15 @@ test('overview: a service row opens a menu to restart, stop or see its logs', as
   await expect.poll(() => asked).toEqual([{ service: 'apache' }]);
   await page.unroute('**/__call/services.restart');
   await row.click();
+  const stopped = [];
+  await page.route('**/__call/services.stop', r => { stopped.push(JSON.parse(r.request().postData())); return r.fulfill({ json: { log: ['Stopped Apache'] } }); });
+  await page.locator('#menu.open [data-menu="stopsvc-apache"]').click();
+  await expect(page.locator('[data-dlg="ok"]')).toBeVisible(); // asks first
+  await expect(page.locator('h3', { hasText: 'Stop Apache?' })).toBeVisible();
+  await page.locator('[data-dlg="ok"]').click();
+  await expect.poll(() => stopped).toEqual([{ service: 'apache' }]);
+  await page.unroute('**/__call/services.stop');
+  await row.click();
   await page.locator('#menu.open [data-menu="svclog-apache"]').click();
   await expect(page.locator('#ph .title')).toContainText('Logs');
 });

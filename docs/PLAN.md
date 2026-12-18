@@ -101,7 +101,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Next.js middleware redirects (next-intl, auth) keep the `.test` address | ✅ | E | no redirect to localhost and a port |
 | Switching on shows "starting" until the address answers; Open in browser waits; "is running" notification | ✅ | E UI | `sites.ready`; notification switch in Settings → Notifications |
 | Restart one service (Restart PHP, Overview service menu) leaves the others running | ✅ | E UI | `services.restart` |
-| Stop a single service from the Overview menu | ⬜ | | Stop in that menu still stops all services |
+| Stop one service (Overview service menu) leaves the others running | ✅ | E UI | `services.stop` |
 
 ### 3.3 Domains & certificates
 
@@ -256,7 +256,6 @@ Rule: every release adds an entry to `changelog.json` in the same change.
 | Prototype `~/.localsites` still on disk | none (stopped) | remove after migration |
 | A WordPress worktree shares the project's database; it isn't copied | edits in one show in the other | copy it with the site URL rewritten |
 | Laravel Herd can't be detected for import | no one-step import from Herd | export and import by hand (see README) |
-| The Overview service menu has no single-service Stop | Stop in that menu stops all services | `services.stop` for one service |
 
 ## 9. This Mac (owner's migration checklist)
 

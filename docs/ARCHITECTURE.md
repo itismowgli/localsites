@@ -44,6 +44,7 @@ Every one is in the method list (`localsites methods --json`), so the app, the C
 - `git.*` writes: `git.commit`, `git.push`, `git.stash`, `git.stash_pop`, `git.stash_list`, `git.discard`, `git.diff`; `git.pull` takes `stash` and returns `needs_stash` when it needs one. `git.fetch` never changes files. The daemon fetches every switched-on project's remote every 10 minutes (`AutoFetchLoop`, off in Settings → General) and never pulls.
 - `projects.*`: `projects.probe_git`, `projects.new`, `projects.new_status`, `projects.new_retry` (a background job with steps; a failed step can be retried) and `projects.wp_admin_password`.
 - `services.restart {service}`: restarts one service and leaves the others running.
+- `services.stop {service}`: stops one service and leaves the others running. Nothing is saved: the next apply, or a project that needs MySQL, starts it again.
 - `sites.ready {folder, timeout_ms}`: waits until the project's address answers. `sites.fix_app_url {folder}`: sets `APP_URL` to `https://<domain>`; the old `.env` is backed up and `sites.restore_env` undoes it.
 - `terminal.status`, `terminal.setup`: write `php` and `composer` shims that follow each project's PHP version, and a `localsites` link, into LocalSites' bin folder (`internal/terminal`). Startup files are never edited.
 
@@ -51,7 +52,7 @@ The Mac app is also the CLI: `LocalSites.app/Contents/Resources/bin/localsites` 
 
 ### Approvals
 
-A method marked `Destructive` waits in the app for Approve or Deny when an agent or script calls it. A method marked `Approve` is not destructive but runs code or moves data, so agents confirm it too: `git.commit`, `git.push`, `projects.new`, `projects.new_retry`, `sites.fix_app_url`. `git.discard`, `services.restart`, `worktree.remove` and `worktree.prune` are `Destructive`. Only the person can read a WordPress admin password.
+A method marked `Destructive` waits in the app for Approve or Deny when an agent or script calls it. A method marked `Approve` is not destructive but runs code or moves data, so agents confirm it too: `git.commit`, `git.push`, `projects.new`, `projects.new_retry`, `sites.fix_app_url`. `git.discard`, `services.restart`, `services.stop`, `worktree.remove` and `worktree.prune` are `Destructive`. Only the person can read a WordPress admin password.
 
 ## Decisions
 

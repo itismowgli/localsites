@@ -46,3 +46,37 @@ func TestRestartOneService(t *testing.T) {
 		}
 	}
 }
+
+// services.stop stops only the service it names; RestartService brings it back.
+func TestStopOneService(t *testing.T) {
+	ev := setup(t)
+	ev.set("hello", engine.SitePatch{Enabled: on(), PHP: str("8.5")})
+	pid := func(name string) int { return ev.e.Sup.Status(name).PID }
+	apache := pid("apache")
+	if apache == 0 || pid("php-8.5") == 0 {
+		t.Fatal("expected both running")
+	}
+	if log, err := ev.e.StopService("php-8.5"); err != nil || len(log) != 1 || log[0] != "Stopped PHP 8.5" {
+		t.Fatalf("stop: %v %v", log, err)
+	}
+	if pid("php-8.5") != 0 || pid("apache") != apache {
+		t.Fatalf("only php-8.5 should stop: php=%d apache=%d (was %d)", pid("php-8.5"), pid("apache"), apache)
+	}
+	if log, err := ev.e.StopService("php-8.5"); err != nil || len(log) != 1 || log[0] != "PHP 8.5 is not running" {
+		t.Fatalf("second stop: %v %v", log, err)
+	}
+	if _, err := ev.e.RestartService("php-8.5"); err != nil {
+		t.Fatal(err)
+	}
+	if pid("php-8.5") == 0 {
+		t.Fatal("restart should bring php-8.5 back")
+	}
+	if code, body := ev.get("https://hello.test/"); code != 200 || !strings.Contains(body, "php=8.5") {
+		t.Fatalf("after: %d %s", code, body)
+	}
+	for _, bad := range []string{"", "php-1.0", "../x", "bogus"} {
+		if _, err := ev.e.StopService(bad); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+}
