@@ -1,5 +1,24 @@
 [
   {
+    "version": "1.8.3",
+    "date": "2026-12-18",
+    "title": "Steadier worktrees, services and data filters",
+    "items": [
+      "Copying a PostgreSQL database for a worktree keeps its owner, and says which apps are using the database when it can't be copied",
+      "The menu of a service on the Overview page stops only that service; it starts again when a project needs it",
+      "A service left running from 1.8.1 after installing a new version by hand is stopped first, so two never run on the same data",
+      "Data browser: typing in a filter is no longer cut off when the rows reload, and a slow older answer no longer replaces newer rows",
+      "The PHP row on the Overview page counts only the projects PHP serves, and says Stopped when it is"
+    ],
+    "kinds": [
+      "improved",
+      "improved",
+      "fixed",
+      "fixed",
+      "fixed"
+    ]
+  },
+  {
     "version": "1.8.2",
     "date": "2026-12-13",
     "title": "One background service at a time",
