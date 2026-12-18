@@ -646,9 +646,10 @@ function renderStatus() {
 function renderView() {
   const fn = { overview: viewOverview, projects: viewProjects, databases: viewDatabases, data: viewData, agent: viewAgent, services: viewServices,
     logs: viewLogs, doctor: viewDoctor, import: viewImport, settings: viewSettings }[cur().view];
-  const el = $('#view'), scroll = el.scrollTop, focusId = document.activeElement?.id;
+  const el = $('#view'), scroll = el.scrollTop, focusId = document.activeElement?.id, rbKeep = rbFocusKey();
   if (!setHTML(el, fn())) return;
   el.scrollTop = scroll;
+  rbRefocus(rbKeep, true); // rows reloading must not take the focus, or anything typed, from a rule
   if (focusId === 'agentInput') { const a = $('#agentInput'); if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); } }
 }
 
@@ -2811,9 +2812,12 @@ async function dataLoadRows() {
   const d = D();
   if (!d.table) return;
   d.busy = true; renderView();
-  const where = d.rb ? rbWire(d.rb.root) : null;
-  try { d.result = await dcall('data.rows', { schema: d.schema, table: d.table, limit: d.size, offset: d.page * d.size, order_by: d.order, desc: d.desc, filters: d.filters, ...(where ? { where } : {}) }); d.err = ''; }
-  catch (e) { d.result = { error: e.message }; }
+  const where = d.rb ? rbWire(d.rb.root) : null, seq = d.rowsSeq = (d.rowsSeq || 0) + 1;
+  let res, ok = true;
+  try { res = await dcall('data.rows', { schema: d.schema, table: d.table, limit: d.size, offset: d.page * d.size, order_by: d.order, desc: d.desc, filters: d.filters, ...(where ? { where } : {}) }); }
+  catch (e) { res = { error: e.message }; ok = false; }
+  if (seq !== d.rowsSeq) return; // a newer request is out: an older answer must not replace its rows
+  d.result = res; if (ok) d.err = '';
   d.busy = false; d.ed = newEdits(); renderView();
 }
 const SQLHIST = 60;
@@ -3120,12 +3124,23 @@ function ruleBuilder() {
       <button class="rb-more" data-rbundo="-1" ${rb.past.length ? '' : 'disabled'} title="Undo (${MOD}Z)" aria-label="Undo">${icon.undo}</button><button class="rb-more" data-rbundo="1" ${rb.future.length ? '' : 'disabled'} title="Redo (⇧${MOD}Z)" aria-label="Redo">${icon.redo || icon.fwd}</button></div>
     <div class="rb-body">${rbGroup(rb.root, 0)}</div><div class="rb-out" id="rbOut">${rbOutHTML()}</div></div>`;
 }
+// The focused control inside the builder (found again after a redraw by its data-rb attributes) and its caret
+function rbFocusKey() {
+  const a = document.activeElement;
+  return a && $('#rb')?.contains(a) ? { key: [...a.attributes].filter(x => x.name.startsWith('data-rb') || x.name === 'data-i').map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join(''), pos: a.selectionStart, text: a.tagName === 'INPUT' ? a.value : null, snap: a._rbSnap } : null;
+}
+function rbRefocus(k, typing) {
+  const n = k?.key && $('#rb ' + k.key); if (!n) return;
+  n.focus();
+  if (typing && k.text != null) { n.value = k.text; n._rbSnap = k.snap; } // the rule holds trimmed text: keep a space or comma just typed, and one undo step
+  if (k.pos != null && n.setSelectionRange) try { n.setSelectionRange(k.pos, k.pos); } catch (_) { /* date inputs */ }
+}
 // Redraw the builder in place, keeping focus on the same control
 function rbRedraw() {
   const el = $('#rb'); if (!el) return renderView();
-  const a = document.activeElement, key = a && el.contains(a) ? [...a.attributes].filter(x => x.name.startsWith('data-rb') || x.name === 'data-i').map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('') : '', pos = a?.selectionStart;
+  const keep = rbFocusKey();
   el.outerHTML = ruleBuilder();
-  if (key) { const n = $('#rb ' + key); if (n) { n.focus(); if (pos != null && n.setSelectionRange) try { n.setSelectionRange(pos, pos); } catch (_) { /* date inputs */ } } }
+  rbRefocus(keep);
   $('#view')._html = viewData();
 }
 function rbRedrawOut() { const o = $('#rbOut'); if (o) o.innerHTML = rbOutHTML(); const c = $('#rb .rb-count'); if (c) c.textContent = rbCountText(); }
@@ -3161,7 +3176,7 @@ async function rbClick(t, d) {
   if (d.rbtab) { RB().tab = d.rbtab; store.set('rbTab', d.rbtab); return rbRedrawOut(); }
   if (d.rbcopy) { const o = rbOutput(), tab = RB().tab; await act(() => bridge.copy(tab === 'sql' ? o.sql : tab === 'json' ? o.json : o.text)); return toast('Copied'); }
   if (d.rbtosql) { const D2 = D(); D2.sql = rbInlined(); D2.tab = 'sql'; renderView(); return setTimeout(() => $('#dSQL')?.focus(), 20); }
-  if (d.rbtoggle) { const D2 = D(); if (!D2.rb) { rbInit(); D2.rb.open = false; D2.rb.root.children.push(rbNewRule()); } D2.rb.open = !D2.rb.open; renderView(); return setTimeout(() => $('#rb [data-rbcol]')?.focus(), 30); }
+  if (d.rbtoggle) { const D2 = D(); if (!D2.rb) { rbInit(); D2.rb.open = false; D2.rb.root.children.push(rbNewRule()); } D2.rb.open = !D2.rb.open; renderView(); return setTimeout(() => { if (!$('#rb')?.contains(document.activeElement)) $('#rb [data-rbcol]')?.focus(); }, 30); } // not if the person has already clicked into a field
 }
 document.addEventListener('change', (e) => {
   const t = e.target, d = t.dataset;

@@ -407,6 +407,91 @@ test('every icon-only button has an accessible label', async ({ page }) => {
   }
 });
 
+// A row request landing while you type in a rule used to rebuild the page and drop the focus, so the rest of what you typed went nowhere
+test('data browser: typing in a rule survives the rows reloading under it', async ({ page, browserName }) => {
+  const id = 'uitype-' + browserName;
+  const file = path.join(process.env.LS_HOME, id + '.sqlite');
+  await call(page, 'data.connection.save', { connection: { id, name: 'UI type ' + browserName, driver: 'sqlite', file, read_only: false } });
+  await call(page, 'data.query', { id, sql: 'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)', allow_write: true });
+  await call(page, 'data.query', { id, sql: "DELETE FROM items", allow_write: true });
+  await call(page, 'data.query', { id, sql: "INSERT INTO items (name, qty) VALUES ('bolt', 5), ('nut', 12), ('washer', NULL)", allow_write: true });
+  await page.goto('/#data');
+  await page.locator('#dConn').selectOption(id);
+  await page.locator('.tlist [data-dtable="items"]').click();
+  await expect(page.locator('table.grid tbody tr')).toHaveCount(3);
+  await page.locator('[data-rbtoggle]').click();
+  const input = page.locator('#rb input[data-rbval]').first();
+  await page.locator('#rb [data-rbcol]').first().selectOption('name');
+  let release;
+  const held = new Promise(r => { release = r; });
+  await page.route('**/__call/data.rows', async (route) => { await held; await route.continue(); });
+  const sent = page.waitForRequest('**/__call/data.rows');
+  await input.click();
+  await page.keyboard.type('w');
+  await sent; // the first letter has been applied: the grid shows its busy state now
+  await page.keyboard.type('as'); // typed while the request is out
+  release();
+  await expect(input).toHaveValue('was');
+  await expect(page.locator('table.grid tbody tr')).toHaveCount(1);
+  // a space just typed is kept when the rows reload, and it all stays one undo step
+  const loaded = page.waitForResponse('**/__call/data.rows');
+  await page.keyboard.type('x ');
+  await loaded;
+  await expect(page.locator('table.grid tbody tr td.null')).toHaveCount(0);
+  await page.keyboard.type('y');
+  await expect(input).toHaveValue('wasx y');
+  await page.locator('[data-rbundo="-1"]').click();
+  await expect(input).toHaveValue('');
+});
+
+// Opening the filter moves focus to its first field after a moment; that must not undo a click the person made in between
+test('data browser: opening the filter does not take focus from a field already chosen', async ({ page, browserName }) => {
+  const id = 'uifocus-' + browserName;
+  const file = path.join(process.env.LS_HOME, id + '.sqlite');
+  await call(page, 'data.connection.save', { connection: { id, name: 'UI focus ' + browserName, driver: 'sqlite', file, read_only: false } });
+  await call(page, 'data.query', { id, sql: 'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)', allow_write: true });
+  await page.goto('/#data');
+  await page.locator('#dConn').selectOption(id);
+  await page.locator('.tlist [data-dtable="items"]').click();
+  await expect(page.locator('[data-rbtoggle]')).toBeVisible();
+  const kept = await page.evaluate(async () => {
+    document.querySelector('[data-rbtoggle]').click();
+    let input; while (!(input = document.querySelector('#rb input[data-rbval]'))) await new Promise(r => setTimeout(r));
+    input.focus(); // the person is quicker than the app's own focus move
+    await new Promise(r => setTimeout(r, 100));
+    return document.activeElement.matches('#rb input[data-rbval]'); // not the same element: rows finishing to load may redraw it
+  });
+  expect(kept).toBe(true);
+});
+
+// An older rows answer arriving after a newer one must not replace it
+test('data browser: a late answer to an older filter does not replace the newer rows', async ({ page, browserName }) => {
+  const id = 'uistale-' + browserName;
+  const file = path.join(process.env.LS_HOME, id + '.sqlite');
+  await call(page, 'data.connection.save', { connection: { id, name: 'UI stale ' + browserName, driver: 'sqlite', file, read_only: false } });
+  await call(page, 'data.query', { id, sql: 'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)', allow_write: true });
+  await call(page, 'data.query', { id, sql: "DELETE FROM items", allow_write: true });
+  await call(page, 'data.query', { id, sql: "INSERT INTO items (name, qty) VALUES ('bolt', 5), ('nut', 12), ('washer', NULL)", allow_write: true });
+  await page.goto('/#data');
+  await page.locator('#dConn').selectOption(id);
+  await page.locator('.tlist [data-dtable="items"]').click();
+  await expect(page.locator('table.grid tbody tr')).toHaveCount(3);
+  await page.locator('[data-rbtoggle]').click();
+  await page.locator('#rb [data-rbcol]').first().selectOption('name');
+  let release; const held = new Promise(r => { release = r; });
+  let n = 0;
+  await page.route('**/__call/data.rows', async (route) => { if (n++ === 0) await held; await route.continue(); }); // the first request is slow
+  const input = page.locator('#rb input[data-rbval]').first();
+  await input.fill('nut'); // request 1 (held)
+  await expect.poll(() => n).toBe(1);
+  await input.fill('was'); // request 2 answers first
+  await expect(page.locator('table.grid tbody tr')).toHaveCount(1);
+  await expect(page.locator('table.grid tbody tr')).toContainText('washer');
+  release(); // the older answer (nut) arrives now
+  await page.waitForTimeout(300); // let it land; nothing observable changes when it is ignored
+  await expect(page.locator('table.grid tbody tr')).toContainText('washer');
+});
+
 test('data browser: tables, rows, sort, filter, structure, SQL and read-only', async ({ page, browserName }) => {
   const id = 'uisqlite-' + browserName;
   const file = path.join(process.env.LS_HOME, id + '.sqlite');
