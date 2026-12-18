@@ -79,7 +79,7 @@ func projectEnv(path, backupDir string) *EnvInfo {
 }
 
 // wpDBName is the database a WordPress site uses, from define('DB_NAME', '...') in wp-config.php.
-// Read only: LocalSites never changes wp-config.php.
+// Read only: LocalSites never changes an existing wp-config.php.
 var wpDBName = regexp.MustCompile(`define\(\s*['"]DB_NAME['"]\s*,\s*['"]([^'"]+)['"]\s*\)`)
 
 func wpDatabase(path string) string {

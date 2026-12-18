@@ -119,8 +119,13 @@ func (m MySQL) Args(initFile string) []string {
 
 // Admin connects as root over the unix socket.
 func (m MySQL) Admin(rootPassword string) (*sql.DB, error) {
+	return m.Login("root", rootPassword, "")
+}
+
+// Login opens a connection as user, in database when one is given.
+func (m MySQL) Login(user, password, database string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
-	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr = "root", rootPassword, "unix", m.Socket
+	cfg.User, cfg.Passwd, cfg.DBName, cfg.Net, cfg.Addr = user, password, database, "unix", m.Socket
 	cfg.Timeout = 5 * time.Second
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {

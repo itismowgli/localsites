@@ -562,3 +562,9 @@ func RunsLocalPrograms(dir string) bool {
 }
 
 var plainHelper = regexp.MustCompile(`^[A-Za-z0-9._-]*$`) // osxkeychain, manager, store, "" (clears the list)
+
+// Ignored reports whether git ignores file (relative to dir).
+func Ignored(dir, file string) bool {
+	_, err := run(dir, 10*time.Second, "check-ignore", "-q", "--", file)
+	return err == nil
+}

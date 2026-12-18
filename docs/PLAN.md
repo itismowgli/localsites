@@ -254,7 +254,7 @@ Rule: every release adds an entry to `changelog.json` in the same change.
 | Built-in front door needs one-time OS setup | only Valet mode is fully set up today | installer helper |
 | Agent box is rule-based | understands common phrases only | by design; real AI via MCP |
 | Prototype `~/.localsites` still on disk | none (stopped) | remove after migration |
-| A WordPress worktree shares the project's database; it isn't copied | edits in one show in the other | copy it with the site URL rewritten |
+| A WordPress worktree's database copy: multisite is refused, and values WordPress stores with their length (some widgets and page builders) keep the main site's address | a few links in the copy may still open the main site | rewrite serialized values |
 | Laravel Herd can't be detected for import | no one-step import from Herd | export and import by hand (see README) |
 
 ## 9. This Mac (owner's migration checklist)

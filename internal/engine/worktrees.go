@@ -444,6 +444,13 @@ func dbCopyName(db, branch string, taken func(string) bool) string {
 // worktreeCopyDB copies the project's database for a worktree, points its .env at the copy and records it.
 func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy string) (bool, string) {
 	db, pg := parentDB(parent)
+	wp, err := wpCopyPlan(parent, path, e.Store.Get().Settings.MySQLPort)
+	if err != nil {
+		return false, err.Error()
+	}
+	if wp != nil { // what WordPress really uses
+		db, pg = wp.database, false
+	}
 	if db == "" {
 		return false, parent.Name + " has no database (none saved, none in .env)"
 	}
@@ -493,6 +500,14 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy str
 			return false, err.Error()
 		}
 		e.recordDBCopy(id, createdBy, newName)
+		if wp != nil {
+			note, err := e.wpFinishCopy(wp, parent, id, path, newName)
+			if err != nil {
+				return true, fmt.Sprintf("Copied database %s to %s, but the worktree doesn't use it yet and has no database: %v", db, newName, err)
+			}
+			e.Apply() // with a wp-config.php it is a WordPress site
+			return true, fmt.Sprintf("Copied database %s to %s%s", db, newName, note)
+		}
 		if _, err := e.ConnectDatabase(id, newName); err != nil { // backs up .env, writes the copy's own login
 			return true, fmt.Sprintf("Copied database %s to %s (.env not changed: %v)", db, newName, err)
 		}

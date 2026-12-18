@@ -171,7 +171,7 @@ var Methods = []Method{
 		Params: []Param{pFolder, {Name: "branch", Type: "string", Description: "Branch name (created when it doesn't exist) or a remote ref such as origin/feature-x", Required: true}, {Name: "base", Type: "string", Description: "Where a new branch starts, e.g. main"},
 			{Name: "copy_env", Type: "boolean", Description: "Copy the project's .env with the worktree's own APP_URL (default true)"},
 			{Name: "install", Type: "boolean", Description: "Install Composer or npm packages in the background when the project has them installed (default true)"},
-			{Name: "database", Type: "string", Description: "share (default): use the project's database; copy: a copy named <database>_<branch> in LocalSites' MySQL or PostgreSQL, and .env points at it", Enum: []string{"share", "copy"}}}},
+			{Name: "database", Type: "string", Description: "share (default): use the project's database; copy: a copy named <database>_<branch> in LocalSites' MySQL or PostgreSQL, and .env points at it (a WordPress worktree gets its own wp-config.php and address)", Enum: []string{"share", "copy"}}}},
 	{Name: "worktree.remove", Description: "Remove a git worktree: its folder and its site. Git refuses when there are uncommitted changes unless force is true. The branch and databases are kept unless delete_branch / delete_database are set", Mutates: true, Destructive: true,
 		Params: []Param{pFolder, {Name: "force", Type: "boolean", Description: "Remove even with uncommitted changes (they are lost); delete an unmerged branch"},
 			{Name: "delete_branch", Type: "boolean", Description: "Also delete the branch (git branch -d; -D with force)"},
