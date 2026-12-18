@@ -4,11 +4,15 @@ package e2e
 
 import (
 	"database/sql"
+	"io"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/localsites/localsites/internal/config"
@@ -165,5 +169,149 @@ func TestWorktreeWordPressCopy(t *testing.T) {
 	}
 	if n := count(t, ev, "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='blog_own'"); n != 0 {
 		t.Fatal("a copy was made")
+	}
+}
+
+// The same with WordPress itself: it installs, opens and signs in at the worktree's address, and writing
+// there leaves the project's database as it was. Downloads WordPress: only with LOCALSITES_NET_TESTS=1.
+func TestWorktreeRealWordPress(t *testing.T) {
+	if os.Getenv("LOCALSITES_NET_TESTS") != "1" {
+		t.Skip("set LOCALSITES_NET_TESTS=1 to download WordPress")
+	}
+	ev := setup(t)
+	if _, ok := lsruntime.MySQL(); !ok {
+		missing(t, "MySQL 8.4 not installed")
+	}
+	php, _ := lsruntime.FindPHP("8.5")
+	run := func(dir, name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		return string(out)
+	}
+	id, err := ev.e.NewProject(engine.NewProjectRequest{Source: "empty", Kind: "wordpress", Name: "blog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJob(t, ev.e, id, 5*time.Minute); j.State != "done" {
+		t.Fatalf("%+v", j)
+	}
+	blog := filepath.Join(ev.sites, "blog")
+	// WordPress sends nothing out: no web requests (they could also reach a real blog.test here), no email
+	write(t, filepath.Join(blog, "wp-content", "mu-plugins", "offline.php"), `<?php
+add_filter('pre_http_request', fn() => new WP_Error('offline', 'offline'));
+function wp_mail() { return true; }`)
+	write(t, filepath.Join(blog, ".htaccess"), "RewriteEngine On\nRewriteRule ^index\\.php$ - [L]\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteCond %{REQUEST_FILENAME} !-d\nRewriteRule . /index.php [L]\n")
+	write(t, filepath.Join(blog, ".gitignore"), "wp-config.php\nwp-content/uploads/\n")
+	const password = "only-in-this-sandbox"
+	install := filepath.Join(ev.home, "install.php")
+	write(t, install, `<?php
+define('WP_INSTALLING', true);
+$_SERVER['HTTP_HOST'] = 'blog.test'; $_SERVER['HTTPS'] = 'on'; $_SERVER['REQUEST_URI'] = '/';
+define('WP_SITEURL', 'https://blog.test');
+require 'wp-load.php';
+require 'wp-admin/includes/upgrade.php';
+wp_install('Blog', 'boss', 'boss@example.com', true, '', '`+password+`');
+update_option('permalink_structure', '/%postname%/');
+wp_insert_post(['post_title' => 'Linked', 'post_name' => 'linked', 'post_status' => 'publish', 'post_author' => 1,
+	'post_content' => '<!-- wp:paragraph --><p><a href="https://blog.test/hello-world/">inside</a></p><!-- /wp:paragraph -->']);`)
+	run(blog, php.CLI, install)
+	if code, body := ev.get("https://blog.test/linked/"); code != 200 || !strings.Contains(body, `href="https://blog.test/hello-world/"`) {
+		t.Fatalf("the project itself: %d %.500s", code, body)
+	}
+	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "first"}} {
+		run(blog, "git", append([]string{"-c", "user.name=T", "-c", "user.email=t@x", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"}, a...)...)
+	}
+	admin := ev.adminDB(t)
+	defer admin.Close()
+	state := func() string { // every table's contents
+		t.Helper()
+		var all strings.Builder
+		rows, err := admin.Query("CHECKSUM TABLE blog.wp_" + strings.Join([]string{"options", "posts", "postmeta", "users", "usermeta", "terms", "term_taxonomy", "term_relationships", "termmeta", "comments", "commentmeta", "links"}, ", blog.wp_"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var table, sum string // a missing table is NULL, which fails here
+			if err := rows.Scan(&table, &sum); err != nil {
+				t.Fatal(err)
+			}
+			all.WriteString(table + " " + sum + "\n")
+		}
+		return all.String()
+	}
+	before := state()
+	config, _ := os.ReadFile(filepath.Join(blog, "wp-config.php"))
+
+	res, err := ev.e.WorktreeAdd("blog", "fx", engine.WorktreeAddOptions{Database: "copy", NoInstall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range res.Steps {
+		if s.Step == "database" {
+			t.Log(s.Detail)
+			if !s.OK {
+				t.Fatalf("%+v", s)
+			}
+		}
+	}
+	for _, page := range []string{"/", "/linked/", "/hello-world/", "/wp-json/", "/wp-login.php"} {
+		code, body := ev.get("https://fx.blog.test" + page)
+		if code != 200 || !strings.Contains(body, "fx.blog.test") {
+			t.Errorf("%s: %d %.500s", page, code, body)
+		}
+		for _, old := range []string{"//blog.test", `\/\/blog.test`} {
+			if i := strings.Index(body, old); i >= 0 {
+				t.Errorf("%s still links to the project: %.200s", page, body[max(0, i-80):])
+			}
+		}
+	}
+
+	// sign in there, as in a browser
+	browser := *ev.client
+	browser.Jar, _ = cookiejar.New(nil)
+	browser.CheckRedirect = nil
+	login := "https://fx.blog.test/wp-login.php"
+	if r, err := browser.Get(login); err != nil {
+		t.Fatal(err)
+	} else {
+		r.Body.Close()
+	}
+	r, err := browser.PostForm(login, url.Values{"log": {"boss"}, "pwd": {password}, "testcookie": {"1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != 200 || r.Request.URL.String() != "https://fx.blog.test/wp-admin/" || !strings.Contains(string(page), "wpadminbar") {
+		t.Fatalf("signing in ended at %s: %d %.500s", r.Request.URL, r.StatusCode, page)
+	}
+
+	// write there
+	fx, _ := siteIn(ev.e, "blog@fx")
+	add := filepath.Join(ev.home, "add.php")
+	write(t, add, `<?php require 'wp-load.php'; echo DB_NAME, ' ', wp_insert_post(['post_title' => 'Only here', 'post_name' => 'only-here', 'post_status' => 'publish']) > 0 ? 'added' : 'failed';`)
+	if out := run(fx.Path, php.CLI, add); !strings.Contains(out, "blog_fx added") {
+		t.Fatalf("adding a post: %s", out)
+	}
+	if code, _ := ev.get("https://fx.blog.test/only-here/"); code != 200 {
+		t.Errorf("the new post: %d", code)
+	}
+	if after := state(); after != before {
+		t.Errorf("the project's database changed:\n%s\n%s", before, after)
+	}
+	if b, _ := os.ReadFile(filepath.Join(blog, "wp-config.php")); string(b) != string(config) {
+		t.Error("the project's wp-config.php changed")
+	}
+	if code, _ := ev.get("https://blog.test/only-here/"); code != 404 {
+		t.Errorf("the worktree's post in the project: %d", code)
+	}
+	if code, body := ev.get("https://blog.test/linked/"); code != 200 || strings.Contains(body, "fx.blog.test") {
+		t.Errorf("the project afterwards: %d", code)
 	}
 }
