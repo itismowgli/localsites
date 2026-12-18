@@ -42,6 +42,9 @@ func Run() error {
 		return err
 	}
 	defer lock.Close()
+	if err := stopOldService(filepath.Join(e.P.Logs, "localsites.log")); err != nil {
+		return err
+	}
 	srv := &api.Server{E: e, Quit: make(chan struct{})}
 	if err := srv.Listen(); err != nil {
 		return err
