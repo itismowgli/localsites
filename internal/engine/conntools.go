@@ -165,7 +165,7 @@ func (e *Engine) dumpConn(ep dbclient.Endpoint, schema, mode string, w io.Writer
 		case "data":
 			cmd = ".dump --data-only"
 		}
-		return run("/usr/bin/sqlite3", []string{"-readonly", "-safe", "--", ep.File, cmd}, nil, nil, w)
+		return run(sqlite3Path, []string{"-readonly", "-safe", "--", ep.File, cmd}, nil, nil, w)
 	}
 	return fmt.Errorf("export isn't available for %s connections", ep.Driver)
 }
@@ -186,6 +186,9 @@ func (e *Engine) ExportConnection(id, schema, file, mode string, overwrite bool)
 	}
 	ep, err := e.Data.Endpoint(id)
 	if err != nil {
+		return ExportResult{}, err
+	}
+	if err := needSQLite(ep.Driver); err != nil {
 		return ExportResult{}, err
 	}
 	if ep.Driver == "mysql" && schema == "" {
@@ -216,6 +219,9 @@ func (e *Engine) ExportConnection(id, schema, file, mode string, overwrite bool)
 func (e *Engine) ImportConnection(id, schema, file string) ([]string, error) {
 	ep, err := e.Data.Endpoint(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := needSQLite(ep.Driver); err != nil {
 		return nil, err
 	}
 	if ep.ReadOnly {
@@ -286,7 +292,7 @@ func (e *Engine) ImportConnection(id, schema, file string) ([]string, error) {
 		}
 	case "sqlite":
 		// -safe: no .shell/.system/.load/.output, no ATTACH and no file functions from the dump
-		err := run("/usr/bin/sqlite3", []string{"-safe", "-bail", "--", ep.File}, nil, sqlfile.KeepInDatabase(r), io.Discard)
+		err := run(sqlite3Path, []string{"-safe", "-bail", "--", ep.File}, nil, sqlfile.KeepInDatabase(r), io.Discard)
 		if err != nil {
 			return nil, fmt.Errorf("%v. What was there before is in %s", err, before)
 		}
@@ -298,4 +304,25 @@ func (e *Engine) ImportConnection(id, schema, file string) ([]string, error) {
 		log = append(log, "What was there before is saved in "+filepath.Base(before))
 	}
 	return log, nil
+}
+
+// sqlite3Path is fixed on purpose (no PATH search); a variable only so a test can point it nowhere.
+var sqlite3Path = "/usr/bin/sqlite3"
+
+// needSQLite fails before any file is made when a SQLite connection has no sqlite3 program to use.
+func needSQLite(driver string) error {
+	if driver != "sqlite" {
+		return nil
+	}
+	if _, err := os.Stat(sqlite3Path); err != nil {
+		return errors.New("SQLite export and import need the sqlite3 program. Install the package " + sqlite3Package() + " and try again")
+	}
+	return nil
+}
+
+func sqlite3Package() string {
+	if _, err := os.Stat("/etc/redhat-release"); err == nil {
+		return "sqlite"
+	}
+	return "sqlite3"
 }

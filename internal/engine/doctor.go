@@ -2,9 +2,12 @@ package engine
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,15 +165,15 @@ func (e *Engine) Doctor() []Check {
 	return append(out, e.exposureChecks(sites)...)
 }
 
-// exposureChecks: things on this Mac that others could use. Valet's certificate authority key readable
-// by every user (anyone with it can impersonate any website to this Mac), and dev servers that listen
+// exposureChecks: things on this computer that others could use. Valet's certificate authority key readable
+// by every user (anyone with it can impersonate any website to this computer), and dev servers that listen
 // on every network instead of only 127.0.0.1 (people on the same Wi-Fi can open them).
 func (e *Engine) exposureChecks(sites []SiteView) []Check {
 	var out []Check
 	key := filepath.Join(e.P.Home, ".config", "valet", "CA", "LaravelValetCASelfSigned.key")
 	if st, err := os.Stat(key); err == nil {
 		if st.Mode().Perm()&0o077 != 0 {
-			out = append(out, warn("Certificates", "Valet's certificate key", "other users on this Mac can read "+key,
+			out = append(out, warn("Certificates", "Valet's certificate key", "other users on this computer can read "+key,
 				"chmod 600 "+key))
 		} else {
 			out = append(out, ok("Certificates", "Valet's certificate key", "only you can read it"))
@@ -184,22 +188,10 @@ func (e *Engine) exposureChecks(sites []SiteView) []Check {
 	if len(ports) == 0 {
 		return out
 	}
-	raw, _ := exec.Command("/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn").Output()
-	open := map[int]bool{}
-	for _, l := range strings.Split(string(raw), "\n") {
-		addr, found := strings.CutPrefix(l, "n")
-		if !found {
-			continue
-		}
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			continue
-		}
-		var p int
-		fmt.Sscan(port, &p)
-		if ip := net.ParseIP(host); host == "*" || ip != nil && !ip.IsLoopback() {
-			open[p] = true
-		}
+	open, err := exposedPorts()
+	if err != nil {
+		return append(out, warn("Projects", "reachable from the network", "LocalSites couldn't check whether dev servers are reachable from the network: "+err.Error(),
+			"Check your project's dev server by hand: it should listen on 127.0.0.1 only"))
 	}
 	for p, name := range ports {
 		if open[p] {
@@ -519,4 +511,85 @@ func portOwners(ports ...int) string {
 		return " (for example MAMP PRO’s Apache or Docker)"
 	}
 	return " (" + strings.Join(names, ", ") + ")"
+}
+
+// exposedPorts finds the TCP ports something listens on for other computers (not only 127.0.0.0/8 or ::1).
+// A variable so a test can make it fail.
+var exposedPorts = func() (map[int]bool, error) {
+	if goruntime.GOOS == "linux" {
+		return exposedPortsLinux("/proc/net")
+	}
+	raw, err := exec.Command("/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn").Output()
+	var ee *exec.ExitError
+	// lsof also exits 1 when nothing listens (it prints nothing then), or after a small problem while still listing the rest
+	nothing := errors.As(err, &ee) && ee.ExitCode() == 1 && len(ee.Stderr) == 0
+	if err != nil && len(raw) == 0 && !nothing {
+		return nil, err
+	}
+	open := map[int]bool{}
+	for _, l := range strings.Split(string(raw), "\n") {
+		addr, found := strings.CutPrefix(l, "n")
+		if !found {
+			continue
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			continue
+		}
+		var p int
+		fmt.Sscan(port, &p)
+		if ip := net.ParseIP(host); host == "*" || ip != nil && !ip.IsLoopback() {
+			open[p] = true
+		}
+	}
+	return open, nil
+}
+
+// exposedPortsLinux reads the kernel's tables: no program and no root needed. IPv6 can be switched off (no tcp6).
+func exposedPortsLinux(dir string) (map[int]bool, error) {
+	open := map[int]bool{}
+	for _, name := range []string{"tcp", "tcp6"} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			if name == "tcp6" && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		got, err := parseProcNetTCP(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		for p := range got {
+			open[p] = true
+		}
+	}
+	return open, nil
+}
+
+// parseProcNetTCP returns the ports in listening state (0A) on an address that is not loopback.
+// Addresses are written as little-endian 32-bit words in hex; lines that don't parse are skipped.
+func parseProcNetTCP(r io.Reader) (map[int]bool, error) {
+	open := map[int]bool{}
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 4 || f[3] != "0A" {
+			continue
+		}
+		host, port, ok := strings.Cut(f[1], ":")
+		raw, err := hex.DecodeString(host)
+		p, perr := strconv.ParseUint(port, 16, 16)
+		if !ok || err != nil || perr != nil || len(raw) != 4 && len(raw) != 16 {
+			continue
+		}
+		for i := 0; i+4 <= len(raw); i += 4 {
+			raw[i], raw[i+1], raw[i+2], raw[i+3] = raw[i+3], raw[i+2], raw[i+1], raw[i]
+		}
+		if !net.IP(raw).IsLoopback() {
+			open[int(p)] = true
+		}
+	}
+	return open, sc.Err()
 }
