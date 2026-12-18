@@ -530,8 +530,11 @@ func (e *Engine) NewProjectRetry(id, step string) error {
 // WPAdminPassword returns the WordPress admin password generated for a project (kept in the keychain).
 func (e *Engine) WPAdminPassword(folder string) (string, error) {
 	pw, err := e.Secrets.Get("wp-admin-" + config.Slug(folder))
-	if err != nil {
+	if errors.Is(err, secrets.ErrNotFound) {
 		return "", errors.New("no WordPress admin password was saved for this project")
+	}
+	if err != nil {
+		return "", err
 	}
 	return pw, nil
 }
@@ -1141,12 +1144,9 @@ func (j *npJob) stepWPInstall() (string, bool, error) {
 		admin = *a
 	}
 	key := "wp-admin-" + config.Slug(s.Folder)
-	pw, gerr := j.e.Secrets.Get(key)
+	pw, gerr := secrets.GetOrCreate(j.e.Secrets, key, func() string { return secrets.Generate(20) })
 	if gerr != nil {
-		pw = secrets.Generate(20)
-		if err := j.e.Secrets.Set(key, pw); err != nil {
-			return "", false, errors.New("couldn't save the admin password to the keychain")
-		}
+		return "", false, errors.New("couldn't read or save the admin password in the keychain")
 	}
 	dir, err := os.MkdirTemp("", "localsites-wpcli-")
 	if err != nil {

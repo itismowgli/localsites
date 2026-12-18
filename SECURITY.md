@@ -11,7 +11,8 @@ the network, and that its credentials and certificates can't be misused outside 
   and loopback IPs. A certificate for any real domain fails verification even if the CA key leaked
   (see `internal/ca/ca_test.go`). Leaf certificates last 397 days.
 - **Secrets.** The MySQL root password and per-project passwords are generated randomly and stored in the macOS
-  Keychain. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
+  Keychain. Signed releases save them so that only LocalSites itself can read them back (not other programs running
+  as you); unsigned development builds use the weaker `security` tool. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
   variables. The PostgreSQL add-on needs a password over TCP (also in the Keychain); LocalSites itself uses
   its socket, in a folder only you can open. MinIO gets a random password per Mac.
   The first-start password file is `0600` and deleted once MySQL is up.

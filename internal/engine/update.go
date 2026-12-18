@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/secrets"
 	"github.com/localsites/localsites/internal/update"
 )
 
@@ -148,7 +149,11 @@ func (e *Engine) InstallUpdate(appExe string, appPID int, then string, rollback 
 	p.ConfigFrom, err = e.backupConfig(p.ToVer)
 	if err == nil {
 		var self string
-		if self, err = os.Executable(); err == nil {
+		self, err = os.Executable()
+		if err == nil && rollback && update.Less(p.FromVer, "1.9.0") {
+			err = secrets.MoveBack(e.Secrets) // older versions only find passwords saved the old way
+		}
+		if err == nil {
 			err = update.Spawn(self, p)
 		}
 	}

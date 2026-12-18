@@ -73,15 +73,14 @@ func (e *Engine) addonSecret(d addons.Def) string {
 	if pw := e.addonPw[d.ID]; pw != "" {
 		return pw
 	}
-	pw, err := e.Secrets.Get(secretAddon(d.ID))
-	if err != nil || pw == "" {
-		pw = secrets.Generate(24)
+	pw, err := secrets.GetOrCreate(e.Secrets, secretAddon(d.ID), func() string {
 		if _, err := os.Stat(filepath.Join(e.P.Data, "addons", d.ID, "data")); err == nil && d.ID == "minio" {
-			pw = addons.MinIOPassword // MinIO's data was made with the old fixed login
+			return addons.MinIOPassword // MinIO's data was made with the old fixed login
 		}
-		if err := e.Secrets.Set(secretAddon(d.ID), pw); err != nil {
-			return ""
-		}
+		return secrets.Generate(24)
+	})
+	if err != nil { // unreadable is not missing: never replace a password we couldn't read
+		return ""
 	}
 	if e.addonPw == nil {
 		e.addonPw = map[string]string{}

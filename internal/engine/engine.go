@@ -1012,20 +1012,20 @@ func (e *Engine) EnsureMySQL() error {
 	if err := m.WriteCnf(); err != nil {
 		return err
 	}
-	pw, err := e.Secrets.Get(secretRoot)
 	initFile := ""
+	var pw string
+	var err error
 	if !m.Initialized() {
-		if err != nil {
-			pw = secrets.Generate(24)
-			if err := e.Secrets.Set(secretRoot, pw); err != nil {
-				return fmt.Errorf("saving root password: %w", err)
-			}
+		if pw, err = secrets.GetOrCreate(e.Secrets, secretRoot, func() string { return secrets.Generate(24) }); err != nil {
+			return fmt.Errorf("root password: %w", err)
 		}
 		if initFile, err = m.Initialize(pw); err != nil {
 			return err
 		}
-	} else if err != nil {
+	} else if pw, err = e.Secrets.Get(secretRoot); errors.Is(err, secrets.ErrNotFound) {
 		return errors.New("MySQL root password is missing from the keychain")
+	} else if err != nil {
+		return fmt.Errorf("couldn't read the MySQL root password: %w", err)
 	} else if _, err := os.Stat(m.InitFile()); err == nil {
 		initFile = m.InitFile() // an earlier first start died before applying it: root still has no password
 	}
@@ -1052,8 +1052,11 @@ func (e *Engine) admin() (*sql.DB, services.MySQL, string, error) {
 		}
 	}
 	pw, err := e.Secrets.Get(secretRoot)
-	if err != nil {
+	if errors.Is(err, secrets.ErrNotFound) {
 		return nil, m, "", errors.New("MySQL root password is missing from the keychain")
+	}
+	if err != nil {
+		return nil, m, "", fmt.Errorf("couldn't read the MySQL root password: %w", err)
 	}
 	db, err := m.Admin(pw)
 	if err != nil { // a password change stopped halfway: the new one is kept separately
@@ -1106,12 +1109,9 @@ func (e *Engine) CreateDatabase(name string) (Credentials, error) {
 	}
 	defer db.Close()
 	user := services.UserFor(name)
-	pw, err := e.Secrets.Get("db-" + name)
+	pw, err := secrets.GetOrCreate(e.Secrets, "db-"+name, func() string { return secrets.Generate(24) })
 	if err != nil {
-		pw = secrets.Generate(24)
-		if err := e.Secrets.Set("db-"+name, pw); err != nil {
-			return Credentials{}, err
-		}
+		return Credentials{}, err
 	}
 	if err := services.CreateDatabase(db, name, user, pw); err != nil {
 		return Credentials{}, err
@@ -1126,8 +1126,11 @@ func (e *Engine) creds(name, user, pw string) Credentials {
 // DatabaseCredentials returns the saved login for a database LocalSites created.
 func (e *Engine) DatabaseCredentials(name string) (Credentials, error) {
 	pw, err := e.Secrets.Get("db-" + name)
-	if err != nil {
+	if errors.Is(err, secrets.ErrNotFound) {
 		return Credentials{}, fmt.Errorf("no LocalSites user for %s", name)
+	}
+	if err != nil {
+		return Credentials{}, err
 	}
 	return e.creds(name, services.UserFor(name), pw), nil
 }

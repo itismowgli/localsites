@@ -51,7 +51,7 @@ func New(fallbackDir string) Store {
 	// LOCALSITES_SECRETS=file forces the file store (tests, headless machines)
 	if runtime.GOOS == "darwin" && os.Getenv("LOCALSITES_SECRETS") != "file" {
 		if _, err := exec.LookPath("/usr/bin/security"); err == nil {
-			return keychain{}
+			return macStore(fallbackDir)
 		}
 	}
 	file := &fileStore{file: filepath.Join(fallbackDir, "secrets.json")}
@@ -74,21 +74,42 @@ func Generate(n int) string {
 
 /* ------------------------------------------------------------- macOS Keychain */
 
-type keychain struct{}
+// keychain is the macOS keychain through /usr/bin/security. Items it makes trust that tool, so any
+// program running as the user can read them silently: the native store replaces it for signed builds.
+type keychain struct{ path string } // path: a keychain file, only set by tests
 
-func (keychain) Get(key string) (string, error) {
+// secExitNotFound is the exit code of `security` for errSecItemNotFound.
+const secExitNotFound = 44
+
+func (k keychain) file() []string {
+	if k.path == "" {
+		return nil
+	}
+	return []string{k.path}
+}
+
+func notFoundExit(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == secExitNotFound
+}
+
+func (k keychain) Get(key string) (string, error) {
 	if !keyRe.MatchString(key) {
 		return "", fmt.Errorf("invalid secret name %q", key)
 	}
-	out, err := exec.Command("/usr/bin/security", "find-generic-password", "-s", service, "-a", key, "-w").Output()
-	if err != nil {
+	args := append([]string{"find-generic-password", "-s", service, "-a", key, "-w"}, k.file()...)
+	out, err := exec.Command("/usr/bin/security", args...).Output()
+	if notFoundExit(err) {
 		return "", ErrNotFound
+	}
+	if err != nil { // not "missing": callers must not make a new password over an item they just couldn't read
+		return "", fmt.Errorf("keychain: couldn't read %s (%v)", key, err)
 	}
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
 // Set uses `security -i` and sends the command on stdin, so the value never shows in `ps`.
-func (keychain) Set(key, value string) error {
+func (k keychain) Set(key, value string) error {
 	if !keyRe.MatchString(key) {
 		return fmt.Errorf("invalid secret name %q", key)
 	}
@@ -99,8 +120,12 @@ func (keychain) Set(key, value string) error {
 	if len(value) > maxKeychainValue {
 		return fmt.Errorf("secret is too long for the keychain tool (%d characters, at most %d)", len(value), maxKeychainValue)
 	}
+	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -l \"LocalSites %s\" -w \"%s\"", service, key, key, value)
+	if k.path != "" {
+		line += fmt.Sprintf(" \"%s\"", k.path)
+	}
 	cmd := exec.Command("/usr/bin/security", "-i")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a %s -l \"LocalSites %s\" -w \"%s\"\n", service, key, key, value))
+	cmd.Stdin = strings.NewReader(line + "\n")
 	// The tool's output can repeat the command, value included: never pass it on
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("keychain: couldn't save %s (%v)", key, err)
@@ -108,11 +133,15 @@ func (keychain) Set(key, value string) error {
 	return nil
 }
 
-func (keychain) Delete(key string) error {
+// Delete succeeds when the item is gone, including when it never existed.
+func (k keychain) Delete(key string) error {
 	if !keyRe.MatchString(key) {
 		return fmt.Errorf("invalid secret name %q", key)
 	}
-	_ = exec.Command("/usr/bin/security", "delete-generic-password", "-s", service, "-a", key).Run()
+	args := append([]string{"delete-generic-password", "-s", service, "-a", key}, k.file()...)
+	if err := exec.Command("/usr/bin/security", args...).Run(); err != nil && !notFoundExit(err) {
+		return fmt.Errorf("keychain: couldn't delete %s (%v)", key, err)
+	}
 	return nil
 }
 
@@ -178,4 +207,22 @@ func (f *fileStore) Delete(key string) error {
 	}
 	delete(m, key)
 	return f.save(m)
+}
+
+// GetOrCreate returns the saved secret, or saves and returns gen() when there is none. Only ErrNotFound
+// counts as "none": a refused, locked or failed read is returned as an error, never answered with a new
+// password (which would lock the person out of whatever the old one protects).
+func GetOrCreate(s Store, key string, gen func() string) (string, error) {
+	v, err := s.Get(key)
+	if err == nil {
+		return v, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	v = gen()
+	if err := s.Set(key, v); err != nil {
+		return "", err
+	}
+	return v, nil
 }
