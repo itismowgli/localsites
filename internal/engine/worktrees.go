@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -403,7 +405,25 @@ func parentDB(s SiteView) (name string, pg bool) {
 	return name, pg
 }
 
-// dbCopyName is <db>_<branch> (at most 64 characters), made unique with a number when taken.
+// envIsAddonPG checks that a project's .env points at LocalSites' own PostgreSQL: a database with the same
+// name on another server must not be mistaken for it.
+func envIsAddonPG(path string, port int) error {
+	_, vals, err := readEnv(filepath.Join(path, ".env"))
+	if err != nil {
+		return err
+	}
+	host, p := vals["DB_HOST"], vals["DB_PORT"]
+	if p == "" {
+		p = "5432"
+	}
+	local := host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if !local || p != strconv.Itoa(port) {
+		return fmt.Errorf("only databases in LocalSites' PostgreSQL (127.0.0.1:%d) can be copied; .env uses %s:%s", port, cmp.Or(host, "localhost"), p)
+	}
+	return nil
+}
+
+// dbCopyName is <db>_<branch> (at most 63 characters, PostgreSQL's limit; MySQL allows 64), made unique with a number when taken.
 func dbCopyName(db, branch string, taken func(string) bool) string {
 	name := db + "_" + strings.ReplaceAll(config.Slug(branch), "-", "_")
 	for n := 1; ; n++ {
@@ -412,8 +432,8 @@ func dbCopyName(db, branch string, taken func(string) bool) string {
 			extra = fmt.Sprintf("_%d", n)
 		}
 		cand := name
-		if len(cand)+len(extra) > 64 {
-			cand = cand[:64-len(extra)]
+		if len(cand)+len(extra) > 63 {
+			cand = cand[:63-len(extra)]
 		}
 		if cand += extra; !taken(cand) {
 			return cand
@@ -429,10 +449,20 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy str
 	}
 	var newName string
 	if pg {
-		if err := e.pgCheck(db, true); err != nil {
+		port, err := e.pgPort()
+		if err != nil {
 			return false, err.Error()
 		}
-		newName = dbCopyName(db, branch, func(n string) bool { return e.pgCheck(n, false) != nil })
+		if err := envIsAddonPG(parent.Path, port); err != nil {
+			return false, err.Error()
+		}
+		list, err := e.PGDatabases()
+		if err != nil {
+			return false, err.Error()
+		}
+		newName = dbCopyName(db, branch, func(n string) bool {
+			return slices.ContainsFunc(list, func(d PGDatabase) bool { return d.Name == n })
+		})
 		if _, err := e.PGDuplicate(db, newName); err != nil {
 			return false, err.Error()
 		}
@@ -535,6 +565,10 @@ func (e *Engine) WorktreeRemove(folder string, o WorktreeRemoveOptions) ([]strin
 	if s.Installing {
 		return nil, errors.New("wait for the install to finish first")
 	}
+	_, pg := parentDB(s) // read before the folder goes: which server its database copy is on
+	if !exists(filepath.Join(s.Path, ".env")) {
+		_, pg = parentDB(parent)
+	}
 	e.stopSite(s)
 	if err := gitops.WorktreeRemove(parent.Path, realPath(s.Path), o.Force); err != nil {
 		e.Apply() // starts the dev server again
@@ -561,12 +595,10 @@ func (e *Engine) WorktreeRemove(folder string, o WorktreeRemoveOptions) ([]strin
 	case o.DeleteDatabase && db != "":
 		var err error
 		var l []string
-		if e.checkDB(db) == nil {
-			l, err = e.DropDatabase(db)
-		} else if e.pgCheck(db, true) == nil {
+		if pg {
 			l, err = e.PGDrop(db)
 		} else {
-			err = errors.New("it no longer exists")
+			l, err = e.DropDatabase(db)
 		}
 		if err != nil {
 			log = append(log, "Kept the database "+db+": "+err.Error())

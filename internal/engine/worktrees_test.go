@@ -67,11 +67,11 @@ func TestDBCopyName(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	long := dbCopyName(strings.Repeat("d", 60), "feature/long-name", none)
-	if len(long) != 64 {
+	if len(long) != 63 { // PostgreSQL cuts longer names short
 		t.Errorf("len %d: %q", len(long), long)
 	}
 	a := dbCopyName(strings.Repeat("d", 64), "x", func(n string) bool { return n == strings.Repeat("d", 64) })
-	if len(a) != 64 || a != strings.Repeat("d", 62)+"_2" && a == strings.Repeat("d", 64) {
+	if a != strings.Repeat("d", 63) {
 		t.Errorf("unique name %q", a)
 	}
 }
@@ -132,6 +132,24 @@ func TestWorktreeResetKeepsOnOff(t *testing.T) {
 		got := applyOverrides(inheritFrom(parent, "feature/x"), *resetEntry(SiteView{Site: wt}))
 		if got.Enabled != on || len(got.Overrides) != 0 {
 			t.Fatalf("worktree on=%v after a reset: %+v", on, got)
+		}
+	}
+}
+
+func TestEnvIsAddonPG(t *testing.T) {
+	for env, ok := range map[string]bool{
+		"DB_HOST=127.0.0.1\nDB_PORT=5433\n":      true,
+		"DB_HOST=localhost\nDB_PORT=\"5433\"\n":  true,
+		"DB_PORT=5433\n":                         true,
+		"DB_HOST=127.0.0.1\n":                    false, // 5432, another server
+		"DB_HOST=db.example.com\nDB_PORT=5433\n": false,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := envIsAddonPG(dir, 5433); (err == nil) != ok {
+			t.Errorf("%q: %v", env, err)
 		}
 	}
 }

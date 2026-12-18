@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -397,5 +398,135 @@ func TestWorktreeWorkflow(t *testing.T) {
 		if w.ID == "shop@gone" {
 			t.Fatal("pruned worktree still in status")
 		}
+	}
+}
+
+// A PostgreSQL project: the copy has the rows, works with the project's own login, and is the one deleted.
+func TestWorktreePostgresCopy(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	psql := brewPath("opt/postgresql@17/bin/psql")
+	if _, err := os.Stat(psql); err != nil {
+		t.Skip("PostgreSQL not installed")
+	}
+	ev := setup(t)
+	enabled, port := true, freePort(t)
+	if err := ev.e.SetAddon("postgres", engine.AddonPatch{Enabled: &enabled, Port: &port}); err != nil {
+		t.Fatal(err)
+	}
+	ev.e.Apply()
+	if _, err := ev.e.PGCreate("shop"); err != nil {
+		t.Fatal(err)
+	}
+	sql := func(user, db, q string) (string, error) {
+		cmd := exec.Command(psql, "--host="+filepath.Join(ev.e.P.Data, "addons", "postgres"), fmt.Sprintf("--port=%d", port),
+			"--username="+user, "--dbname="+db, "--no-password", "--no-psqlrc", "--tuples-only", "--no-align", "--quiet", "--set=ON_ERROR_STOP=1", "--command="+q)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	must := func(user, db, q string) string {
+		t.Helper()
+		out, err := sql(user, db, q)
+		if err != nil {
+			t.Fatalf("%s: %v %s", q, err, out)
+		}
+		return out
+	}
+	must("postgres", "postgres", `CREATE ROLE "shop-app" LOGIN`)
+	must("postgres", "postgres", `ALTER DATABASE shop OWNER TO "shop-app"`)
+	must("shop-app", "shop", "CREATE TABLE products (id serial PRIMARY KEY, name text)")
+	must("shop-app", "shop", "INSERT INTO products (name) VALUES ('Fuse'), ('Socket')")
+
+	shop := filepath.Join(ev.sites, "shop")
+	write(t, filepath.Join(shop, "public", "index.php"), `<?php echo "shop";`)
+	write(t, filepath.Join(shop, ".gitignore"), ".env\n")
+	for _, args := range [][]string{{"init"}, {"add", "public", ".gitignore"}, {"commit", "-m", "first"}} {
+		cmd := exec.Command("git", append([]string{"-C", shop, "-c", "user.name=T", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	env := func(port int) string {
+		return fmt.Sprintf("DB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_PORT=%d\nDB_DATABASE=shop\nDB_USERNAME=shop-app\n", port)
+	}
+	add := func(branch string) engine.WorktreeStep {
+		t.Helper()
+		res, err := ev.e.WorktreeAdd("shop", branch, engine.WorktreeAddOptions{Database: "copy", NoInstall: true, CreatedBy: "cli"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range res.Steps {
+			if s.Step == "database" {
+				return s
+			}
+		}
+		t.Fatalf("no database step: %+v", res.Steps)
+		return engine.WorktreeStep{}
+	}
+
+	// the same database name on another PostgreSQL server isn't ours to copy
+	write(t, filepath.Join(shop, ".env"), env(port+1))
+	if s := add("elsewhere"); s.OK || !strings.Contains(s.Detail, "LocalSites' PostgreSQL") {
+		t.Fatalf("another server: %+v", s)
+	}
+	write(t, filepath.Join(shop, ".env"), env(port))
+
+	// in use: refused with the name of the app
+	busy := exec.Command(psql, "--host="+filepath.Join(ev.e.P.Data, "addons", "postgres"), fmt.Sprintf("--port=%d", port),
+		"--username=shop-app", "--dbname=application_name=queue-worker dbname=shop", "--no-password", "--no-psqlrc", "--command=SELECT pg_sleep(60)")
+	if err := busy.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stop := func() { _ = busy.Process.Kill(); _ = busy.Wait() }
+	defer stop()
+	for i := 0; must("postgres", "postgres", "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'queue-worker'") != "1"; i++ {
+		if i > 50 {
+			t.Fatal("the busy connection never opened")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if s := add("busy"); s.OK || !strings.Contains(s.Detail, "in use by queue-worker") {
+		t.Fatalf("in use: %+v", s)
+	}
+	stop()
+	must("postgres", "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'queue-worker'")
+
+	if s := add("feature/x"); !s.OK {
+		t.Fatalf("copy: %+v", s)
+	}
+	w, ok := siteIn(ev.e, "shop@feature-x")
+	if !ok || w.WorktreeDBCopy != "shop_feature_x" || w.Database != "shop_feature_x" {
+		t.Fatalf("worktree site = %+v", w)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.Path, ".env")); !strings.Contains(string(b), "DB_DATABASE=shop_feature_x\n") || !strings.Contains(string(b), "DB_USERNAME=shop-app\n") {
+		t.Fatalf(".env = %q", b)
+	}
+	// the project's login can read, write and migrate the copy, and the original doesn't change
+	must("shop-app", "shop_feature_x", "INSERT INTO products (name) VALUES ('Lamp')")
+	must("shop-app", "shop_feature_x", "CREATE TABLE orders (id int)")
+	if a, b := must("shop-app", "shop", "SELECT count(*) FROM products"), must("shop-app", "shop_feature_x", "SELECT count(*) FROM products"); a != "2" || b != "3" {
+		t.Fatalf("rows: project %s, copy %s", a, b)
+	}
+
+	// a MySQL database that happens to have the copy's name is not the one to delete
+	_, hasMySQL := lsruntime.MySQL()
+	if hasMySQL {
+		if _, err := ev.e.CreateDatabase("shop_feature_x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, err := ev.e.WorktreeRemove("shop@feature-x", engine.WorktreeRemoveOptions{DeleteDatabase: true})
+	if err != nil || !strings.Contains(strings.Join(log, "\n"), "Deleted shop_feature_x") {
+		t.Fatalf("remove: %v %q", err, log)
+	}
+	if n := must("postgres", "postgres", "SELECT string_agg(datname, ',') FROM pg_database WHERE datname LIKE 'shop%'"); n != "shop" {
+		t.Fatalf("databases left: %s", n)
+	}
+	if hasMySQL && count(t, ev, "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='shop_feature_x'") != 1 {
+		t.Fatal("the MySQL database with the same name was deleted")
+	}
+	if b, _ := filepath.Glob(filepath.Join(ev.e.P.Backups, "pg-shop_feature_x-*.sql.gz")); len(b) != 1 {
+		t.Fatalf("backups of the deleted copy: %v", b)
 	}
 }

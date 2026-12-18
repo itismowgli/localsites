@@ -287,6 +287,15 @@ func (e *Engine) PGImport(name, file string) ([]string, error) {
 	return []string{"Imported " + filepath.Base(file) + " into " + name, "Backup made first: " + filepath.Base(before)}, nil
 }
 
+// pgUsedBy names the apps connected to a database ("" when there are none).
+func (e *Engine) pgUsedBy(name string) string {
+	out, err := e.pgRun("postgres", nil, "--tuples-only", "--no-align", "--command=SELECT string_agg(DISTINCT coalesce(nullif(application_name, ''), 'an app'), ', ') FROM pg_stat_activity WHERE datname = '"+name+"'")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // PGDuplicate copies a database (structure and data) into a new one.
 func (e *Engine) PGDuplicate(name, newName string) ([]string, error) {
 	if err := e.pgCheck(name, true); err != nil {
@@ -297,8 +306,16 @@ func (e *Engine) PGDuplicate(name, newName string) ([]string, error) {
 	}
 	e.Data.CloseConn("localsites-pg") // a template can't have open connections
 	e.Data.CloseConn(PGConnID(name))
-	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=CREATE DATABASE %q TEMPLATE %q", newName, name)); err != nil {
-		return nil, fmt.Errorf("%v (close other apps connected to %s and try again)", err, name)
+	// The copy keeps its owner: since PostgreSQL 15 only a database's owner may make tables in "public"
+	owner, err := e.pgRun("postgres", nil, "--tuples-only", "--no-align", "--command=SELECT quote_ident(pg_get_userbyid(datdba)) FROM pg_database WHERE datname = '"+name+"'")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=CREATE DATABASE %q TEMPLATE %q OWNER %s", newName, name, strings.TrimSpace(owner))); err != nil {
+		if apps := e.pgUsedBy(name); apps != "" {
+			return nil, fmt.Errorf("%s is in use by %s, and PostgreSQL can only copy a database nothing is connected to. Stop the project or close those apps, then try again", name, apps)
+		}
+		return nil, err
 	}
 	return []string{"Copied " + name + " to " + newName}, nil
 }

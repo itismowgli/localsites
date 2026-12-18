@@ -67,7 +67,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 | **Worktree sites**: every git worktree is its own site at `<branch>.<project address>` | ✅ | E UI | `internal/engine/worktrees.go`; inherits the project's settings; one row with a branch pill, a branch switcher (`B`) |
 | Worktree: per-field Override and Reset; switching on or off doesn't count as an override | ✅ | E UI | `worktree.reset` with `field` |
 | Worktree: status (ahead/behind, changed files, unpushed, merged), branches incl. remote ones (`origin/x`) | ✅ | E UI | `worktree.status`, `worktree.branches` |
-| Worktree: add with `.env` copy (own `APP_URL`), background dependency install, optional database copy; waits for the address before Ready | 🟡 | E UI | MySQL copy is tested; PostgreSQL copy is not; WordPress databases are not copied |
+| Worktree: add with `.env` copy (own `APP_URL`), background dependency install, optional database copy; waits for the address before Ready | 🟡 | E UI | MySQL and PostgreSQL copies are tested (a PostgreSQL database in use is refused, naming the apps); WordPress databases are not copied |
 | Worktree: remove with a list of what would be lost, optional branch and database delete (backed up first); prune; agent tag | ✅ | E UI | `worktree.remove`, `worktree.prune`; `created_by` marks worktrees made by an agent |
 | Project pane: fixed header (ring, address, Open menu, ⋯ menu, branch), short list of places that open inside the pane, Back with Esc, ⌘[ or the arrow | ✅ | UI | places: Settings, Database, Git, Logs, Share, Worktrees |
 | Needs attention: every problem of a project in one list, each with its fix button | ✅ | UI | |
@@ -254,7 +254,6 @@ Rule: every release adds an entry to `changelog.json` in the same change.
 | Built-in front door needs one-time OS setup | only Valet mode is fully set up today | installer helper |
 | Agent box is rule-based | understands common phrases only | by design; real AI via MCP |
 | Prototype `~/.localsites` still on disk | none (stopped) | remove after migration |
-| Worktree database copy is tested with MySQL only | a PostgreSQL copy may fail | test and fix, or refuse it clearly |
 | A WordPress worktree shares the project's database; it isn't copied | edits in one show in the other | copy it with the site URL rewritten |
 | Laravel Herd can't be detected for import | no one-step import from Herd | export and import by hand (see README) |
 | The Overview service menu has no single-service Stop | Stop in that menu stops all services | `services.stop` for one service |
