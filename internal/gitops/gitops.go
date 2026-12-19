@@ -90,7 +90,8 @@ func runX(dir string, timeout time.Duration, args ...string) (string, string, er
 	// colleague may carry them), so LocalSites' git commands never run hooks, fsmonitor or ext:: remotes.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "color.ui=false", "-c", "core.quotepath=false",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "diff.external="}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false",
+	// GIT_OPTIONAL_LOCKS=0: git status must not lock the index, or a commit in the person's terminal can fail
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false",
 		"GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=10", "LC_ALL=C")
 	cmd.Stdin = nil
 	var out, errb bytes.Buffer
