@@ -22,6 +22,7 @@ import (
 type wpConfig struct {
 	text, database, prefix string
 	logins                 map[string][][]int // DB_NAME, DB_USER, ...: where each value is in text
+	sample                 []byte             // write this wp-config-sample.php with new keys instead of the project's file
 }
 
 const phpString = `'(?:[^'\\]|\\.)*'|"(?:[^"\\$]|\\.)*"`
@@ -128,7 +129,14 @@ func readWPConfig(b []byte, project string, port int) (*wpConfig, error) {
 }
 
 // copyFor is the config with another login, and the new address where the old one is written out.
-func (c *wpConfig) copyFor(cr Credentials, oldDomain, newDomain string) []byte {
+func (c *wpConfig) copyFor(cr Credentials, oldDomain, newDomain string) ([]byte, error) {
+	if c.sample != nil {
+		out, err := buildWPConfig(c.sample, fmt.Sprintf("%s:%d", cr.Host, cr.Port), cr.Database, cr.User, cr.Password, newSalt)
+		if err == nil && !wpPrefix.Match(out) {
+			err = errors.New("wp-config-sample.php has no $table_prefix line")
+		}
+		return wpPrefix.ReplaceAllLiteral(out, []byte("$table_prefix = '"+c.prefix+"';")), err
+	}
 	type edit struct {
 		at []int
 		to string
@@ -144,7 +152,7 @@ func (c *wpConfig) copyFor(cr Credentials, oldDomain, newDomain string) []byte {
 	for _, e := range edits {
 		out = out[:e.at[0]] + e.to + out[e.at[1]:]
 	}
-	return []byte(strings.ReplaceAll(out, "//"+oldDomain, "//"+newDomain))
+	return []byte(strings.ReplaceAll(out, "//"+oldDomain, "//"+newDomain)), nil
 }
 
 // wpCopyPlan decides, before anything is copied, how the worktree at path gets its own database.
@@ -208,11 +216,15 @@ func (e *Engine) wpFinishCopy(c *wpConfig, parent SiteView, id, path, database s
 	if err != nil {
 		return "", fmt.Errorf("couldn't update the links: %w", err)
 	}
+	text, err := c.copyFor(creds, parent.Domain, w.Domain)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.OpenFile(filepath.Join(path, "wp-config.php"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}
-	_, err = f.Write(c.copyFor(creds, parent.Domain, w.Domain))
+	_, err = f.Write(text)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

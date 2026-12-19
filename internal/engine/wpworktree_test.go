@@ -23,7 +23,11 @@ func TestWPConfigCopy(t *testing.T) {
 	if err != nil || p.prefix != "x9_" {
 		t.Fatalf("plan = %+v %v", p, err)
 	}
-	out := string(p.copyFor(c, "shop.test", "fx.shop.test"))
+	b, err := p.copyFor(c, "shop.test", "fx.shop.test")
+	out := string(b)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{`'DB_NAME', 'shop_fx' )`, `"DB_USER", 'ls_fx' )`, `'DB_PASSWORD', 'n\'w\\p' )`, `'DB_HOST', '127.0.0.1:13306' )`, `'https://fx.shop.test'`, `$table_prefix = 'x9_';`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in\n%s", want, out)
@@ -94,7 +98,11 @@ func TestWPConfigCommentsAndSpacing(t *testing.T) {
 	if err != nil || p.database != "shop" || p.prefix != "x9_" {
 		t.Fatalf("plan = %+v %v", p, err)
 	}
-	out := string(p.copyFor(Credentials{Database: "shop_fx", Host: "127.0.0.1", Port: 1}, "shop.test", "fx.shop.test"))
+	b, err := p.copyFor(Credentials{Database: "shop_fx", Host: "127.0.0.1", Port: 1}, "shop.test", "fx.shop.test")
+	out := string(b)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out, "DEFINE ( 'DB_NAME', 'shop_fx' )") || !strings.Contains(out, "// define('DB_NAME', 'old'); don't") {
 		t.Fatalf("copy:\n%s", out)
 	}
@@ -108,5 +116,23 @@ func TestWPBranchConfigInDoubtIsRefused(t *testing.T) {
 		if _, err := wpCopyPlan(SiteView{Path: parent, Type: KindWordPress}, wt, 13306); err == nil {
 			t.Errorf("not refused: %s", cfg)
 		}
+	}
+}
+
+// A pull request without the project's secrets gets a new config: none of the project's keys.
+func TestWPConfigFromSample(t *testing.T) {
+	c := wpConfig{text: "<?php define('STRIPE_KEY', 'sk_live'); define('AUTH_KEY', 'old');", prefix: "x9_", sample: []byte("<?php\n" +
+		"define( 'DB_NAME', 'a' );\ndefine( 'DB_USER', 'a' );\ndefine( 'DB_PASSWORD', 'a' );\ndefine( 'DB_HOST', 'a' );\n$table_prefix = 'wp_';\n")}
+	for _, k := range wpSaltKeys {
+		c.sample = append(c.sample, "define( '"+k+"', 'put your unique phrase here' );\n"...)
+	}
+	b, err := c.copyFor(Credentials{Database: "shop_pr_7", User: "u", Password: "p", Host: "127.0.0.1", Port: 13306}, "shop.test", "pr-7.shop.test")
+	out := string(b)
+	if err != nil || strings.Contains(out, "STRIPE") || strings.Contains(out, "'old'") || strings.Contains(out, "unique phrase") || !strings.Contains(out, "$table_prefix = 'x9_';") || !strings.Contains(out, "'shop_pr_7'") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c.sample = []byte("<?php")
+	if _, err := c.copyFor(Credentials{}, "a", "b"); err == nil {
+		t.Fatal("a sample without the settings")
 	}
 }

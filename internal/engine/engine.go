@@ -62,6 +62,7 @@ type Engine struct {
 	pgList       []string          // PostgreSQL add-on databases (see pgtools.go)
 	updOnce      sync.Once
 
+	wtMu        sync.Mutex // one worktree is made or forgotten at a time: its folder and its saved entry belong together
 	applyMu     sync.Mutex
 	lastRoutes  []frontdoor.Route // front door routes from the last apply
 	mysqlMu     sync.Mutex        // MySQL setup must never run twice at once (it generates the root password)
@@ -115,35 +116,36 @@ func (e *Engine) pickFrontDoor(s config.Settings) frontdoor.Driver {
 // SiteView is a site as shown to the UI, CLI and agents.
 type SiteView struct {
 	config.Site
-	Folder     string            `json:"folder"` // unique project ID ("aecor", or "websites/aecor" for other folders)
-	Name       string            `json:"name"`   // folder name
-	Path       string            `json:"path"`
-	Root       string            `json:"root"`            // label of the projects folder it lives in
-	RootIdx    int               `json:"root_index"`      // 0 = main projects folder
-	Group      string            `json:"group,omitempty"` // group folder (e.g. a git account)
-	Type       string            `json:"type"`            // effective kind (detected or overridden)
-	Runtime    string            `json:"runtime"`         // php | app (dev server) | none
-	Framework  Framework         `json:"framework"`
-	Git        *Git              `json:"git,omitempty"`
-	ServedBy   string            `json:"served_by,omitempty"` // "valet" when Laravel Valet serves this folder
-	Installing bool              `json:"installing,omitempty"`
-	ManagedBy  string            `json:"managed_by,omitempty"`
-	URL        string            `json:"url,omitempty"`
-	Imported   *importers.Host   `json:"imported_from,omitempty"`
-	Env        *EnvInfo          `json:"env,omitempty"`
-	WPDatabase string            `json:"wp_database,omitempty"` // WordPress: DB_NAME from wp-config.php
-	WorktreeOf string            `json:"worktree_of,omitempty"` // git worktree: the id of the project it belongs to
-	Branch     string            `json:"branch,omitempty"`      // git worktree: its branch
-	CreatedBy  string            `json:"created_by,omitempty"`  // git worktree: who made it (worktree.add's client id)
-	Saved      bool              `json:"saved"`
-	Overridden bool              `json:"overridden,omitempty"` // git worktree: its saved settings differ from what it would inherit (on/off doesn't count)
-	PHPMissing bool              `json:"php_missing,omitempty"`
-	AppURLFix  string            `json:"app_url_fix,omitempty"` // https://<domain> when .env's APP_URL is something else
-	ValetDown  bool              `json:"valet_down,omitempty"`  // Valet serves this folder but its PHP isn't running
-	PHPSuggest string            `json:"php_suggest,omitempty"` // installed PHP that fits composer.json, when this one doesn't
-	Problems   []string          `json:"problems,omitempty"`
-	Extra      map[string]string `json:"-"`
-	sortName   string            // worktrees sort right after their project
+	Folder      string            `json:"folder"` // unique project ID ("aecor", or "websites/aecor" for other folders)
+	Name        string            `json:"name"`   // folder name
+	Path        string            `json:"path"`
+	Root        string            `json:"root"`            // label of the projects folder it lives in
+	RootIdx     int               `json:"root_index"`      // 0 = main projects folder
+	Group       string            `json:"group,omitempty"` // group folder (e.g. a git account)
+	Type        string            `json:"type"`            // effective kind (detected or overridden)
+	Runtime     string            `json:"runtime"`         // php | app (dev server) | none
+	Framework   Framework         `json:"framework"`
+	Git         *Git              `json:"git,omitempty"`
+	ServedBy    string            `json:"served_by,omitempty"` // "valet" when Laravel Valet serves this folder
+	Installing  bool              `json:"installing,omitempty"`
+	ManagedBy   string            `json:"managed_by,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Imported    *importers.Host   `json:"imported_from,omitempty"`
+	Env         *EnvInfo          `json:"env,omitempty"`
+	WPDatabase  string            `json:"wp_database,omitempty"`  // WordPress: DB_NAME from wp-config.php
+	WorktreeOf  string            `json:"worktree_of,omitempty"`  // git worktree: the id of the project it belongs to
+	Branch      string            `json:"branch,omitempty"`       // git worktree: its branch
+	PullRequest int               `json:"pull_request,omitempty"` // git worktree: made from this pull request, so often a stranger's code
+	CreatedBy   string            `json:"created_by,omitempty"`   // git worktree: who made it (worktree.add's client id)
+	Saved       bool              `json:"saved"`
+	Overridden  bool              `json:"overridden,omitempty"` // git worktree: its saved settings differ from what it would inherit (on/off doesn't count)
+	PHPMissing  bool              `json:"php_missing,omitempty"`
+	AppURLFix   string            `json:"app_url_fix,omitempty"` // https://<domain> when .env's APP_URL is something else
+	ValetDown   bool              `json:"valet_down,omitempty"`  // Valet serves this folder but its PHP isn't running
+	PHPSuggest  string            `json:"php_suggest,omitempty"` // installed PHP that fits composer.json, when this one doesn't
+	Problems    []string          `json:"problems,omitempty"`
+	Extra       map[string]string `json:"-"`
+	sortName    string            // worktrees sort right after their project
 }
 
 // Sites lists every project in every projects folder, merged with saved settings, localsites.yaml,
@@ -190,10 +192,14 @@ func (e *Engine) Sites() []SiteView {
 				v.Branch = v.Git.Branch
 			}
 			v.sortName = parent.sortName + "\x00" + strings.ToLower(c.Name)
+			v.PullRequest = pullRequestOf(c.Path)
 		} else {
 			v.sortName = strings.ToLower(c.Name)
 		}
-		if s, ok := cfg.Sites[c.ID]; ok && parent != nil && s.PerField {
+		if s, ok := cfg.Sites[c.ID]; v.PullRequest != 0 && (!ok || !s.PerField) { // its entry is lost: never follow the project then
+			v.Site, v.Saved = applyOverrides(inheritFrom(*parent, v.Branch), prEntry("", false, true)), true
+			inherited[c.ID] = v.Domain
+		} else if ok && parent != nil && s.PerField {
 			v.Site, v.Saved = applyOverrides(inheritFrom(*parent, v.Branch), *s), true
 			inherited[c.ID] = inheritFrom(*parent, v.Branch).Domain
 		} else if ok && (parent == nil || s.Domain != "") {

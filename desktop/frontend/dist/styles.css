@@ -1661,7 +1661,7 @@ button.chip.dbc:hover { background: var(--hover); color: var(--text); }
 .wt-opt { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border: 0; background: transparent; color: var(--text); border-radius: var(--radius); cursor: pointer; text-align: left; }
 .wt-opt:hover:not(:disabled) { background: var(--hover); }
 .wt-opt:disabled { color: var(--muted-foreground); cursor: default; }
-.wt-opt span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.wt-opt span:nth-child(2) { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wt-opt svg { width: 13px; height: 13px; color: var(--muted-foreground); }
 .wt-new { margin: 6px 0; }
 .wt-err { color: var(--red); margin: 8px 0 0; }

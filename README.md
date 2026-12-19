@@ -155,7 +155,8 @@ Each git worktree of a project is served at `https://<branch>.<project>.test` wi
 project's worktrees live inside it: one row with a branch pill, a branch switcher on the project page, and a
 **New worktree** dialog that shows each step and says Ready once the address answers. A worktree gets the project's
 `.env` with its own `APP_URL`, and can check out a remote branch. It shares the project's database, or
-gets a copy of its own with its own login (`--copy-db`). **Remove worktree** lists what would be lost and can delete
+gets a copy of its own with its own login (`--copy-db`). A GitHub pull request can be a
+worktree too. It may be a stranger's code, so one from a fork starts switched off, without your `.env` or packages. **Remove worktree** lists what would be lost and can delete
 the branch and the database copy, backed up first. `localsites worktree status` shows commits ahead and behind,
 changed files, commits not pushed and whether the branch is merged.
 
@@ -389,6 +390,7 @@ localsites check shop                    # follow one request end to end
 localsites call sites.update '{"folder":"shop","php":"8.5"}'   # any API method
 localsites use 8.3                       # PHP version of the project you are in
 localsites which-php                     # the PHP binary this folder gets
+localsites worktree add shop --pr 12      # GitHub pull request at pr-12.shop.test, switched off (--run switches it on)
 localsites worktree add shop feature/x   # git worktree served at feature-x.shop.test (--copy-db copies the database)
 localsites worktree status shop          # ahead/behind, changed files, unpushed, merged
 localsites worktree remove <worktree folder> --delete-branch --delete-db

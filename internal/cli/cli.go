@@ -286,8 +286,9 @@ func run(c *api.Client, a []string) error {
 	case "new":
 		return newProject(c, a[1:])
 	case "worktree", "worktrees":
-		// localsites worktree add <folder> <branch> [--from <base>] [--copy-db] [--no-env] [--no-install] | status | remove | prune | ls
+		// localsites worktree add <folder> <branch> [--from <base>] [--copy-db] [--no-env] [--no-install] | add <folder> --pr <number> [--run] | status | remove | prune | ls
 		const use = "usage: localsites worktree add <folder> <branch> [--from <base>] [--copy-db] [--no-env] [--no-install]\n" +
+			"       localsites worktree add <folder> --pr <number> [--run] [--copy-db]   (--run: switch it on, with .env and packages)\n" +
 			"       localsites worktree status <folder> | prune <folder> | ls [folder]\n" +
 			"       localsites worktree remove <folder> [--force] [--delete-branch] [--delete-db]"
 		if len(a) < 2 {
@@ -295,9 +296,29 @@ func run(c *api.Client, a []string) error {
 		}
 		switch {
 		case a[1] == "add" && len(a) >= 4:
-			p := map[string]any{"folder": a[2], "branch": a[3]}
-			for i := 4; i < len(a); i++ {
+			p := map[string]any{"folder": a[2]}
+			flags := 4
+			if a[3] == "--pr" {
+				flags = 3
+			} else {
+				p["branch"] = a[3]
+			}
+			for i := flags; i < len(a); i++ {
 				switch a[i] {
+				case "--pr":
+					if i++; i >= len(a) || flags != 3 {
+						return errors.New(use)
+					}
+					n, err := strconv.Atoi(strings.TrimPrefix(a[i], "#"))
+					if err != nil || n < 1 {
+						return errors.New("that isn't a pull request number: " + a[i])
+					}
+					p["pr"] = n
+				case "--run":
+					if flags != 3 {
+						return errors.New(use)
+					}
+					p["enabled"], p["copy_env"], p["install"] = true, true, true
 				case "--from":
 					if i++; i >= len(a) {
 						return errors.New(use)

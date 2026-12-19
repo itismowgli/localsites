@@ -1975,6 +1975,80 @@ test('settings: fetching git remotes is on by default and can be turned off', as
   await call(page, 'settings.update', { git_auto_fetch: true });
 });
 
+// A pull request is often a stranger's code: a fork starts with every box empty, and nothing runs by itself
+test('new worktree from a pull request: the list, forks stay off, and the number alone works', async ({ page }) => {
+  test.slow();
+  const dir = path.join(process.env.LS_HOME, 'sites', 'wtpr'), origin = path.join(process.env.LS_HOME, 'wtpr-origin.git');
+  const { execFileSync } = require('child_process');
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } });
+  for (const d of [dir, origin, path.join(process.env.LS_HOME, 'sites', '.worktrees', 'wtpr')]) fs.rmSync(d, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.php'), '<?php echo "pr";'); fs.writeFileSync(path.join(dir, '.gitignore'), '.env\n');
+  execFileSync('git', ['init', '-q', '--bare', origin]);
+  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'first');
+  git('remote', 'add', 'origin', 'https://github.com/acme/wtpr.git'); git('config', `url.${origin}.insteadOf`, 'https://github.com/acme/wtpr.git');
+  for (const n of [12, 13, 14]) git('push', '-q', 'origin', `HEAD:refs/pull/${n}/head`);
+  fs.writeFileSync(path.join(dir, '.env'), 'APP_URL=https://wtpr.test\nDB_CONNECTION=mysql\nDB_DATABASE=wtpr\n');
+  let asked = 0;
+  await page.route('**/__call/git.pull_requests', r => { asked++; return r.fulfill({ json: { provider: 'github', repo: 'acme/wtpr', pull_requests: [
+    { number: 13, title: 'Faster checkout with fewer steps and a title that is far too long for one line', url: 'https://github.com/acme/wtpr/pull/13', author: { login: 'stranger' }, isCrossRepository: true },
+    { number: 12, title: 'Add search', url: 'https://github.com/acme/wtpr/pull/12', author: { login: 'me' }, isCrossRepository: false }] } }); });
+  await page.goto('/#projects');
+  await call(page, 'sites.update', { folder: 'wtpr', enabled: true });
+  await page.goto('/#projects/wtpr'); await page.reload();
+  const open = async () => { await page.locator('#detail .ihead .gl-b').click(); await page.locator('#menu [data-gm="newwt"]').click(); await expect(page.locator('#wtBranch')).toBeVisible(); };
+  await open();
+  await expect(page.locator('#wtEnv')).toBeChecked();
+  await expect(page.locator('#wtOnBox')).toBeHidden();
+  expect(asked).toBe(0); // GitHub is asked only when the person wants the list
+  await page.locator('#wtInstall').uncheck(); // the person's own choice for a branch is kept, see below
+  await page.locator('#wtPRs').click();
+  await expect(page.locator('#wtList .wt-opt')).toHaveCount(2);
+  await expect(page.locator('#wtList [data-wtpick="#13"]')).toContainText('fork');
+  expect(await page.locator('#wtList [data-wtpick="#13"] span').first().evaluate(e => e.offsetHeight)).toBeLessThan(28); // a long title stays on one line
+  if (process.env.LS_SHOTS) await page.locator('#keysDialog').screenshot({ path: path.join(process.env.LS_SHOTS, 'list.png') });
+  // the same repository: the usual boxes
+  await page.locator('#wtList [data-wtpick="#12"]').click();
+  for (const b of ['#wtOn', '#wtEnv', '#wtInstall']) await expect(page.locator(b)).toBeChecked();
+  await expect(page.locator('#wtWhose')).toBeHidden();
+  await expect(page.locator('#wtAddr')).toHaveText('https://pr-12.wtpr.test');
+  // a fork: none of them, and a word about whose code it is
+  await page.locator('#wtBranch').fill('#13');
+  for (const b of ['#wtOn', '#wtEnv', '#wtInstall']) await expect(page.locator(b)).not.toBeChecked();
+  await expect(page.locator('#wtWhose')).toContainText('fork by stranger');
+  for (const scheme of ['light', 'dark']) if (process.env.LS_SHOTS) { await page.emulateMedia({ colorScheme: scheme }); await page.evaluate(t => { document.documentElement.dataset.theme = t; }, scheme); await page.waitForTimeout(200); await page.locator('#keysDialog').screenshot({ path: path.join(process.env.LS_SHOTS, `fork-${scheme}.png`) }); }
+  // with the list open, 13 means #13
+  await page.locator('#wtBranch').fill('13');
+  await expect(page.locator('#wtAddr')).toHaveText('https://pr-13.wtpr.test');
+  // back to a branch: as before
+  await page.locator('#wtBranch').fill('topic');
+  await expect(page.locator('#wtEnv')).toBeChecked();
+  await expect(page.locator('#wtInstall')).not.toBeChecked();
+  await expect(page.locator('#wtOnBox')).toBeHidden();
+  await page.locator('#wtBranch').fill('#13');
+  await page.locator('#wtCreate').click();
+  await expect(page.locator('#keysDialog h3')).toContainText('Pull request #13 is ready', { timeout: 30000 });
+  await expect(page.locator('#keysDialog .wt-steps')).toContainText('off until you switch it on');
+  if (process.env.LS_SHOTS) await page.locator('#keysDialog').screenshot({ path: path.join(process.env.LS_SHOTS, 'done.png') });
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  const s = (await call(page, 'sites.list')).find(x => x.folder === 'wtpr@pr-13');
+  expect(s.enabled).toBe(false); expect(fs.existsSync(path.join(s.path, '.env'))).toBe(false);
+  // the number alone works, and without the list nobody is vouched for
+  await page.reload();
+  await page.goto('/#projects/wtpr');
+  await open();
+  await page.locator('#wtBranch').fill('#14');
+  await expect(page.locator('#wtWhose')).toContainText('doesn’t know who wrote this');
+  await expect(page.locator('#wtOn')).not.toBeChecked();
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  // a caller that names only the number gets the careful version too
+  await call(page, 'worktree.add', { folder: 'wtpr', pr: 14 });
+  const c = (await call(page, 'sites.list')).find(x => x.folder === 'wtpr@pr-14');
+  expect(c.enabled).toBe(false); expect(fs.existsSync(path.join(c.path, '.env'))).toBe(false);
+  for (const id of ['wtpr@pr-13', 'wtpr@pr-14']) await call(page, 'worktree.remove', { folder: id, force: true, delete_branch: true });
+  for (const d of [dir, origin, path.join(process.env.LS_HOME, 'sites', '.worktrees', 'wtpr')]) fs.rmSync(d, { recursive: true, force: true });
+});
+
 test('a worktree overrides one setting at a time and can follow the project again', async ({ page }) => {
   const dir = path.join(process.env.LS_HOME, 'sites', 'wtfield');
   const { execFileSync } = require('child_process');

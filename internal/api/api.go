@@ -165,14 +165,17 @@ var Methods = []Method{
 	{Name: "git.fetch", Description: "Fetch from all remotes (never changes files)", Mutates: true, Params: []Param{pFolder}},
 	{Name: "git.pull", Description: "Fast-forward the current branch. With uncommitted changes it returns needs_stash: true unless stash is true (then it stashes, pulls and restores them). Diverged branches are refused", Mutates: true, Params: []Param{pFolder, {Name: "stash", Type: "boolean", Description: "Stash, pull, then restore uncommitted changes"}}},
 	{Name: "git.checkout", Description: "Switch branch (refused with uncommitted changes)", Mutates: true, Params: []Param{pFolder, {Name: "name", Type: "string", Description: "Branch, e.g. main or origin/feature", Required: true}}},
+	{Name: "git.pull_requests", Description: "Open pull requests of the project's GitHub repository (through the gh CLI's login): number, title, url, author and isCrossRepository (from a fork)", Params: []Param{pFolder}},
 	{Name: "worktree.list", Description: "A project's git worktrees; each one is its own site at <branch>.<project address>", Params: []Param{pFolder}},
 	{Name: "worktree.status", Description: "The git state of each worktree of a project (folder: the project or one of its worktrees): id, branch, path, domain, url, enabled, ahead/behind the project's current branch (base), dirty (changed files) and dirty_files (first 20), unpushed (-1 without an upstream), merged (in base and clean), last_commit, created_by, missing (folder deleted: worktree.prune forgets it) and error. Runs git, so it takes a moment", Params: []Param{pFolder}},
 	{Name: "worktree.branches", Description: "Branches a worktree can be made for: {current, branches:[{name, ref, remote, current, has_local, worktree, subject, when}]}. name drops origin/ from remote branches; ref is what worktree.add takes. Remote branches are as of the last git fetch (this doesn't fetch)", Params: []Param{pFolder}},
 	{Name: "worktree.add", Description: "Check a branch out into a new git worktree (<projects folder>/.worktrees/<project>/<branch>) and serve it at <branch>.<project address> with the project's settings. A new branch starts at base (default: the current commit); a remote ref such as origin/feature-x gets a local tracking branch. Returns {log, folder, url, steps:[{step, ok, detail}]} for worktree, env, database and install. The database is shared with the project unless database is \"copy\"", Mutates: true,
-		Params: []Param{pFolder, {Name: "branch", Type: "string", Description: "Branch name (created when it doesn't exist) or a remote ref such as origin/feature-x", Required: true}, {Name: "base", Type: "string", Description: "Where a new branch starts, e.g. main"},
+		Params: []Param{pFolder, {Name: "branch", Type: "string", Description: "Branch name (created when it doesn't exist) or a remote ref such as origin/feature-x. Leave out with pr"}, {Name: "base", Type: "string", Description: "Where a new branch starts, e.g. main"},
 			{Name: "copy_env", Type: "boolean", Description: "Copy the project's .env with the worktree's own APP_URL (default true)"},
 			{Name: "install", Type: "boolean", Description: "Install Composer or npm packages in the background when the project has them installed (default true)"},
-			{Name: "database", Type: "string", Description: "share (default): use the project's database; copy: a copy named <database>_<branch> in LocalSites' MySQL or PostgreSQL, and .env points at it (a WordPress worktree gets its own wp-config.php and address)", Enum: []string{"share", "copy"}}}},
+			{Name: "database", Type: "string", Description: "share (default): use the project's database; copy: a copy named <database>_<branch> in LocalSites' MySQL or PostgreSQL, and .env points at it (a WordPress worktree gets its own wp-config.php and address)", Enum: []string{"share", "copy"}},
+			{Name: "pr", Type: "integer", Description: "Instead of branch: the number of a GitHub pull request, checked out as pr-<number>. It may be a stranger's code, so unless enabled, copy_env and install are given as true it starts switched off, without .env or the project's environment variables, and without packages. Once it runs, it can read what the person can"},
+			{Name: "enabled", Type: "boolean", Description: "Only with pr: switch it on at once (default false)"}}},
 	{Name: "worktree.remove", Description: "Remove a git worktree: its folder and its site. Git refuses when there are uncommitted changes unless force is true. The branch and databases are kept unless delete_branch / delete_database are set", Mutates: true, Destructive: true,
 		Params: []Param{pFolder, {Name: "force", Type: "boolean", Description: "Remove even with uncommitted changes (they are lost); delete an unmerged branch"},
 			{Name: "delete_branch", Type: "boolean", Description: "Also delete the branch (git branch -d; -D with force)"},
@@ -454,7 +457,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("only the person using LocalSites can install Homebrew, from the app")
 	case !trusted && !askable && (method == "problems.send" || method == "problems.ui"):
 		err = errors.New("only the person using LocalSites can send problem reports, from the app")
-	case needsApproval(trusted, method, body) || askable && personOnly(method):
+	case needsApproval(trusted, method, body) || !trusted && s.changesPullRequest(method, body) || askable && personOnly(method):
 		if err = s.pending.wait(method, client, agentName(r.Header.Get("X-LocalSites-Agent")), body, r.Context().Done()); err == nil {
 			res, err = s.call(method, creator(client, r.Header.Get("X-LocalSites-Agent")), body)
 		}
@@ -511,6 +514,7 @@ type args struct {
 	Base           string   `json:"base"`
 	Force          bool     `json:"force"`
 	CopyEnv        *bool    `json:"copy_env"`
+	PR             int      `json:"pr"`
 	Install        *bool    `json:"install"`
 	DeleteBranch   bool     `json:"delete_branch"`
 	DeleteDatabase bool     `json:"delete_database"`
@@ -704,7 +708,7 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 			return e.Data.Preview(a.ID, ch)
 		}
 		return e.Data.SaveChanges(a.ID, ch)
-	case "git.hosting", "git.status", "git.branches", "git.log", "git.fetch", "git.pull", "git.checkout", "git.branch",
+	case "git.hosting", "git.pull_requests", "git.status", "git.branches", "git.log", "git.fetch", "git.pull", "git.checkout", "git.branch",
 		"git.push", "git.commit", "git.stash", "git.stash_pop", "git.stash_list", "git.discard", "git.diff":
 		return e.Git(method, a.Folder, engine.GitParams{Name: a.Name, Lines: a.Lines, Message: a.Message, File: a.File, Files: a.Files, SetUpstream: a.SetUpstream, Stash: a.Stash})
 	case "services.restart":
@@ -721,6 +725,10 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		return e.WorktreeBranches(a.Folder)
 	case "worktree.add":
 		o := engine.WorktreeAddOptions{Base: a.Base, NoEnv: a.CopyEnv != nil && !*a.CopyEnv, NoInstall: a.Install != nil && !*a.Install, CreatedBy: who}
+		if a.PR != 0 { // often a stranger's code: nothing it wasn't given
+			o.PR, o.NoEnv, o.NoInstall = a.PR, a.CopyEnv == nil || !*a.CopyEnv, a.Install == nil || !*a.Install
+			o.Enabled = a.SitePatch.Enabled != nil && *a.SitePatch.Enabled
+		}
 		if a.SitePatch.Database != nil { // "database" is a SitePatch field too
 			o.Database = *a.SitePatch.Database
 		}
@@ -1150,6 +1158,7 @@ func TrustedClient(client string) bool {
 // (a start command or environment runs code; these settings change what is served or sent).
 var approvalFields = map[string]func(k string) bool{
 	"sites.update": func(k string) bool { return k == "command" || k == "kind" || k == "env_vars" },
+	"worktree.add": func(k string) bool { return k == "pr" },
 	"settings.update": func(k string) bool {
 		return k == "sites_root" || k == "start_at_login" || k == "report_mode" || strings.HasPrefix(k, "update_")
 	},
@@ -1200,6 +1209,20 @@ func personOnly(method string) bool {
 		return true
 	}
 	return false
+}
+
+// changesPullRequest: agents and scripts also ask before any change to a pull request's worktree (switching it
+// on runs a stranger's code), and before putting its code into another one.
+func (s *Server) changesPullRequest(method string, body []byte) bool {
+	if m, ok := FindMethod(method); !ok || !m.Mutates {
+		return false
+	}
+	var a struct{ Folder, Branch, Base, Name string }
+	_ = json.Unmarshal(body, &a)
+	if method != "git.checkout" {
+		a.Name = "" // a branch only there
+	}
+	return a.Folder != "" && s.E.PullRequestCode(a.Folder, a.Branch, a.Base, a.Name)
 }
 
 var fieldName = regexp.MustCompile(`^[a-z0-9_]+$`)

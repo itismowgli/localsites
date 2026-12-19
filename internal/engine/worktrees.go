@@ -28,6 +28,44 @@ type worktree struct {
 	Missing            bool // the folder is gone (git worktree prune forgets it)
 }
 
+// prFile, in git's own folder for a worktree, marks one made from a pull request. It stays right when the
+// project is renamed or LocalSites' settings are lost, and goes when the worktree does.
+const prFile = "localsites-pull-request"
+
+// pullRequestOf is the number of the pull request the worktree in dir was made from, or 0.
+func pullRequestOf(dir string) int {
+	admin := gitFolder(dir)
+	if admin == "" {
+		return 0
+	}
+	b, err := os.ReadFile(filepath.Join(admin, prFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if n, _ := strconv.Atoi(string(b)); n > 0 {
+		return n
+	}
+	return -1 // marked, but unreadable: still not the project's own code
+}
+
+// prEntry is the saved entry of a pull request's worktree. bare leaves out the project's variables and database.
+func prEntry(createdBy string, enabled, bare bool) config.Site {
+	s := config.Site{WorktreeCreatedBy: createdBy, PerField: true, Enabled: enabled}
+	if bare {
+		s.Overrides = []string{"database", "env_vars"} // both empty
+	}
+	return s
+}
+
+// PullRequestCode: does a change to this project, or one that uses these branches, work with a pull request's code?
+func (e *Engine) PullRequestCode(folder string, refs ...string) bool {
+	s, err := e.site(folder)
+	if err != nil {
+		return false
+	}
+	return s.PullRequest != 0 || slices.ContainsFunc(refs, func(r string) bool { return r != "" && gitops.FromPullRequest(s.Path, r) })
+}
+
 // worktreesOf lists the linked worktrees of a git project by reading its .git folder (no git process:
 // Sites() runs often). Worktrees whose folder is gone are left out.
 func worktreesOf(main string) []worktree { return readWorktrees(main, false) }
@@ -63,8 +101,8 @@ func readWorktrees(main string, withMissing bool) []worktree {
 	return out
 }
 
-// mainOf is the folder of the project a linked worktree belongs to ("" when dir isn't a worktree).
-func mainOf(dir string) string {
+// gitFolder is git's own folder for the linked worktree in dir ("" when dir isn't one).
+func gitFolder(dir string) string {
 	b, err := os.ReadFile(filepath.Join(dir, ".git"))
 	p := strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir:"))
 	if err != nil || !strings.HasPrefix(string(b), "gitdir:") {
@@ -73,6 +111,12 @@ func mainOf(dir string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(dir, p)
 	}
+	return p
+}
+
+// mainOf is the folder of the project a linked worktree belongs to ("" when dir isn't a worktree).
+func mainOf(dir string) string {
+	p := gitFolder(dir)
 	i := strings.LastIndex(filepath.ToSlash(p), "/.git/worktrees/")
 	if i < 0 {
 		return ""
@@ -221,6 +265,8 @@ type WorktreeAddOptions struct {
 	NoEnv     bool   // don't copy the project's .env
 	NoInstall bool   // don't install Composer/npm packages
 	Database  string // "share" (default) or "copy"
+	PR        int    // check out this GitHub pull request instead of a branch
+	Enabled   bool   // pull requests only: serve it at once (other worktrees are on when their project is)
 	CreatedBy string // the API client that asked (recorded)
 }
 
@@ -264,6 +310,9 @@ func parentOf(all []SiteView, folder string) (SiteView, error) {
 // WorktreeAdd checks a branch out into <projects folder>/.worktrees/<project>/<branch> (hidden, so it
 // isn't listed twice) and serves it at <branch>.<project address>. A remote ref (origin/feature-x) gets a
 // local branch that tracks it.
+//
+// With o.PR the branch is pr-<number>, fetched from GitHub. That is often a stranger's code, so the site is
+// saved as off before its folder exists, and without .env it gets none of the project's variables either.
 func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (WorktreeAddResult, error) {
 	var res WorktreeAddResult
 	s, err := e.site(folder)
@@ -271,6 +320,14 @@ func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (Workt
 		return res, err
 	}
 	branch = strings.TrimSpace(branch)
+	if o.PR != 0 {
+		if branch != "" {
+			return res, errors.New("choose a branch or a pull request, not both")
+		}
+		branch = fmt.Sprintf("pr-%d", o.PR)
+	} else if n := gitops.PullRequestBranches(s.Path)[branch]; n != 0 {
+		return res, fmt.Errorf("the branch %s is pull request #%d. Open it by its number (#%d)", branch, n, n)
+	}
 	if o.Database == "" {
 		o.Database = "share"
 	}
@@ -291,24 +348,18 @@ func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (Workt
 		}
 	}
 	path := filepath.Join(filepath.Dir(s.Path), ".worktrees", s.Name, config.Slug(dirName))
-	if _, err := os.Lstat(path); err == nil {
-		return res, fmt.Errorf("%s already exists", path)
+	id := s.Folder + "@" + filepath.Base(path)
+	entry := config.Site{WorktreeCreatedBy: o.CreatedBy}
+	if o.PR != 0 {
+		entry = prEntry(o.CreatedBy, o.Enabled, o.NoEnv)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return res, err
-	}
-	used, err := gitops.WorktreeAdd(s.Path, path, branch, o.Base)
+	used, err := e.makeWorktree(s.Path, path, id, branch, o, entry)
 	if err != nil {
 		return res, err
 	}
-	id := s.Folder + "@" + filepath.Base(path)
 	step := func(name string, ok bool, detail string) {
 		res.Steps = append(res.Steps, WorktreeStep{Step: name, OK: ok, Detail: detail})
 	}
-	_ = e.Store.Update(func(c *config.Config) error {
-		c.Sites[id] = &config.Site{WorktreeCreatedBy: o.CreatedBy}
-		return nil
-	})
 	e.Apply() // lists the new site and serves it
 	w, err := e.site(id)
 	if err != nil {
@@ -343,13 +394,15 @@ func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (Workt
 
 	// database
 	if o.Database == "copy" {
-		ok, detail := e.worktreeCopyDB(s, id, path, used, o.CreatedBy)
+		ok, detail := e.worktreeCopyDB(s, id, path, used, entry)
 		step("database", ok, detail)
 		if ok {
 			res.Log = append(res.Log, detail)
 		} else {
 			res.Log = append(res.Log, "The database was not copied: "+detail)
 		}
+	} else if o.PR != 0 && o.NoEnv {
+		step("database", false, "skipped: without .env it has no database settings")
 	} else {
 		detail := "It shares the database of " + s.Name
 		if db, _ := parentDB(s); db != "" {
@@ -442,11 +495,16 @@ func dbCopyName(db, branch string, taken func(string) bool) string {
 }
 
 // worktreeCopyDB copies the project's database for a worktree, points its .env at the copy and records it.
-func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy string) (bool, string) {
+func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch string, entry config.Site) (bool, string) {
 	db, pg := parentDB(parent)
 	wp, err := wpCopyPlan(parent, path, e.Store.Get().Settings.MySQLPort)
 	if err != nil {
 		return false, err.Error()
+	}
+	if wp != nil && len(entry.Overrides) > 0 { // a pull request without the project's secrets: wp-config.php may hold others
+		if wp.sample, err = os.ReadFile(filepath.Join(parent.Path, "wp-config-sample.php")); err != nil {
+			return false, "wp-config-sample.php is missing, so LocalSites can't write a wp-config.php without the project's own keys"
+		}
 	}
 	if wp != nil { // what WordPress really uses
 		db, pg = wp.database, false
@@ -474,7 +532,7 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy str
 			return false, err.Error()
 		}
 		if err := e.setWorktreeEnvDB(id, path, newName); err != nil {
-			e.recordDBCopy(id, createdBy, newName)
+			e.recordDBCopy(id, entry, newName)
 			return true, fmt.Sprintf("Copied database %s to %s (%v)", db, newName, err)
 		}
 	} else {
@@ -499,7 +557,7 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy str
 		if _, err := e.DuplicateDatabase(db, newName); err != nil {
 			return false, err.Error()
 		}
-		e.recordDBCopy(id, createdBy, newName)
+		e.recordDBCopy(id, entry, newName)
 		if wp != nil {
 			note, err := e.wpFinishCopy(wp, parent, id, path, newName)
 			if err != nil {
@@ -512,14 +570,55 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch, createdBy str
 			return true, fmt.Sprintf("Copied database %s to %s (.env not changed: %v)", db, newName, err)
 		}
 	}
-	e.recordDBCopy(id, createdBy, newName) // ConnectDatabase saved every setting; keep only the database and notes
+	e.recordDBCopy(id, entry, newName) // ConnectDatabase saved every setting; keep only the database and notes
 	return true, fmt.Sprintf("Copied database %s to %s", db, newName)
 }
 
-// recordDBCopy saves the worktree's database copy and who made it, leaving every other setting inherited.
-func (e *Engine) recordDBCopy(id, createdBy, db string) {
+// makeWorktree makes the folder, with its entry saved first: a pull request must never be served on the
+// project's settings, not even until the entry is there.
+func (e *Engine) makeWorktree(main, path, id, branch string, o WorktreeAddOptions, entry config.Site) (string, error) {
+	e.wtMu.Lock()
+	defer e.wtMu.Unlock()
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("%s already exists", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if o.PR != 0 {
+		if err := gitops.FetchPR(main, o.PR); err != nil {
+			return "", err
+		}
+	}
+	if err := e.Store.Update(func(c *config.Config) error { c.Sites[id] = &entry; return nil }); err != nil {
+		return "", err
+	}
+	forget := func() { _ = e.Store.Update(func(c *config.Config) error { delete(c.Sites, id); return nil }) }
+	used, err := gitops.WorktreeAdd(main, path, branch, o.Base)
+	if err != nil {
+		forget()
+		return "", err
+	}
+	if o.PR != 0 {
+		if err := os.WriteFile(filepath.Join(gitFolder(path), prFile), []byte(strconv.Itoa(o.PR)), 0o600); err != nil {
+			if rerr := gitops.WorktreeRemove(main, path, true); rerr == nil {
+				forget()
+			}
+			return "", err
+		}
+	}
+	return used, nil
+}
+
+// recordDBCopy saves the worktree's database copy with the entry it was made with, leaving every other
+// setting inherited.
+func (e *Engine) recordDBCopy(id string, entry config.Site, db string) {
+	entry.WorktreeDBCopy, entry.Database = db, db
 	_ = e.Store.Update(func(c *config.Config) error {
-		c.Sites[id] = &config.Site{WorktreeCreatedBy: createdBy, WorktreeDBCopy: db, Database: db}
+		if cur := c.Sites[id]; entry.PerField && cur != nil {
+			entry.Enabled = cur.Enabled // switched meanwhile
+		}
+		c.Sites[id] = &entry
 		return nil
 	})
 }
@@ -639,6 +738,7 @@ func (e *Engine) WorktreePrune(folder string) ([]string, error) {
 	if err := gitops.WorktreePrune(parent.Path); err != nil {
 		return nil, err
 	}
+	e.wtMu.Lock()
 	live := map[string]bool{}
 	for _, w := range worktreesOf(parent.Path) {
 		live[parent.Folder+"@"+w.Name] = true
@@ -653,6 +753,7 @@ func (e *Engine) WorktreePrune(folder string) ([]string, error) {
 		}
 		return nil
 	})
+	e.wtMu.Unlock()
 	sort.Strings(gone)
 	e.Apply()
 	if len(gone) == 0 {
@@ -664,6 +765,11 @@ func (e *Engine) WorktreePrune(folder string) ([]string, error) {
 // resetEntry is what a full reset leaves saved: switching on or off is the worktree's own switch, so it is
 // kept (PerField with no overrides follows the project in everything else), and so are the notes.
 func resetEntry(s SiteView) *config.Site {
+	if s.PullRequest != 0 { // what was held back stays held back; one setting can still be reset by name
+		e := prEntry(s.WorktreeCreatedBy, s.Enabled, slices.Contains(s.Overrides, "env_vars") && len(s.EnvVars) == 0)
+		e.WorktreeDBCopy, e.Database = s.WorktreeDBCopy, s.WorktreeDBCopy
+		return &e
+	}
 	return &config.Site{PerField: true, Enabled: s.Enabled, WorktreeCreatedBy: s.WorktreeCreatedBy, WorktreeDBCopy: s.WorktreeDBCopy, Database: s.WorktreeDBCopy}
 }
 

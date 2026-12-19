@@ -48,3 +48,28 @@ esac
 		t.Fatalf("gh was not told the repository and branch: %s", b)
 	}
 }
+
+func TestPullRequests(t *testing.T) {
+	dir := t.TempDir()
+	for _, a := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@personal:acme/shop.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%s", out)
+		}
+	}
+	bin := filepath.Join(t.TempDir(), "gh")
+	os.WriteFile(bin, []byte(`#!/bin/sh
+case "$*" in *"--repo acme/shop"*) ;; *) exit 1;; esac
+echo '[{"number":12,"title":"A","author":{"login":"ann"},"isCrossRepository":true},{"number":11,"title":"B","isCrossRepository":false},{"number":10,"title":"C"}]'
+`), 0o755)
+	old := GHPath
+	defer func() { GHPath = old }()
+	GHPath = func() (string, bool) { return bin, true }
+	h, err := PullRequests(dir)
+	if err != nil || len(h.PRs) != 3 || h.PRs[0].Author.Login != "ann" || !*h.PRs[0].Fork || *h.PRs[1].Fork || h.PRs[2].Fork != nil {
+		t.Fatalf("%+v %v", h, err)
+	}
+	GHPath = func() (string, bool) { return "", false }
+	if h, err := PullRequests(dir); err != nil || h.Problem == "" {
+		t.Fatalf("without the CLI: %+v %v", h, err)
+	}
+}

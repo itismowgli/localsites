@@ -34,6 +34,9 @@ inherits the project's settings; its saved entry in `config.json` holds only `wo
 - `worktree.status {folder}` returns a list of `{id, branch, path, domain, url, enabled, ahead, behind, base, dirty, dirty_files, unpushed, merged, last_commit, created_by, missing, error}`.
 - `worktree.branches {folder}` returns `{current, branches: [{name, ref, remote, current, has_local, worktree, subject, when}]}`.
 - `worktree.add {folder, branch, base, copy_env, install, database}` returns `{log, folder, url, steps: [{step, ok, detail}]}`.
+- `worktree.add {folder, pr, enabled, copy_env, install, database}` does the same for a GitHub pull request, fetched with
+  git into the branch `pr-<number>`. It is often a stranger's code, so its entry is saved as switched off before the folder
+  exists, everything not asked for with `true` is left out, and agents and scripts need approval.
 - `worktree.remove {folder, force, delete_branch, delete_database}`, `worktree.prune {folder}`, `worktree.reset {folder}` return `{log}`.
 
 ## API method groups added in 1.8.0

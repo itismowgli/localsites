@@ -68,6 +68,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Worktree: per-field Override and Reset; switching on or off doesn't count as an override | ✅ | E UI | `worktree.reset` with `field` |
 | Worktree: status (ahead/behind, changed files, unpushed, merged), branches incl. remote ones (`origin/x`) | ✅ | E UI | `worktree.status`, `worktree.branches` |
 | Worktree: add with `.env` copy (own `APP_URL`), background dependency install, optional database copy; waits for the address before Ready | 🟡 | E UI | MySQL and PostgreSQL copies are tested (a PostgreSQL database in use is refused, naming the apps); WordPress databases are not copied |
+| Worktree from a GitHub pull request: a list (GitHub CLI) or just the number; off and without secrets unless asked for; agents need approval | ✅ | E UI | `worktree.add` with `pr`, `git.pull_requests`; stays at the commits it was made from |
 | Worktree: remove with a list of what would be lost, optional branch and database delete (backed up first); prune; agent tag | ✅ | E UI | `worktree.remove`, `worktree.prune`; `created_by` marks worktrees made by an agent |
 | Project pane: fixed header (ring, address, Open menu, ⋯ menu, branch), short list of places that open inside the pane, Back with Esc, ⌘[ or the arrow | ✅ | UI | places: Settings, Database, Git, Logs, Share, Worktrees |
 | Needs attention: every problem of a project in one list, each with its fix button | ✅ | UI | |

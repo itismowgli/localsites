@@ -697,6 +697,7 @@ function describe(a) {
     case 'share.stop': return 'Stopped sharing';
     case 'addons.install': return 'Installed an add-on';
     case 'git.pull': return `Pulled ${name}`;
+    case 'worktree.add': return p.pr ? `Check out pull request #${p.pr} of ${name}${p.enabled ? ', switched on' : ''}${p.copy_env ? `${p.enabled ? ' and' : ','} with its .env` : ''}` : `Added a worktree to ${name}`;
     case 'git.checkout': return `Switched branch in ${name}`;
     case 'update.install': return 'Installed an update';
     case 'agents.connect': return 'Connected an AI agent';
@@ -1611,13 +1612,18 @@ async function newWorktree(folder, prefill = '') {
   const opts = [...byName.values()], locals = opts.filter(b => !b.remote);
   const dbn = p.database || p.env?.database || p.wp_database;
   const hasDB = !!dbn && p.db_server !== 'mamp' && ((S.dbs || []).some(d => d.name === dbn) || (S.pgdbs || []).some(d => d.name === dbn));
+  const ghost = p.git?.host || '', onGitHub = ghost === 'github.com' || !!ghost && !ghost.includes('.'); // an SSH alias counts as GitHub, as in the service
+  let prs = null; // the open pull requests, once asked for
   const token = String(Date.now());
-  const done = dialog(`<h3>New worktree</h3><p class="note">Check a branch out into its own folder and address, next to ${esc(p.name)}.</p>
+  const done = dialog(`<h3>New worktree</h3><p class="note">Check a branch${onGitHub ? ' or pull request' : ''} out into its own folder and address, next to ${esc(p.name)}.</p>
     <div id="wtForm">
       <label class="c-field"><span>Branch</span><input class="input" id="wtBranch" style="width:100%" placeholder="feature/login" spellcheck="false" autocomplete="off" aria-label="Branch"></label>
       <div class="wt-list" id="wtList"></div>
+      ${onGitHub ? `<button class="wt-opt" id="wtPRs">${icon.merge}<span>Pull requests…</span></button>` : ''}
       <div class="note wt-new" id="wtNewBox" hidden>New branch from <select class="input sm" id="wtBase" aria-label="Start from">${locals.map(b => `<option value="${esc(b.name)}" ${b.current || b.name === br.current ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
       <p class="note" style="margin:8px 0">Address <code id="wtAddr"></code></p>
+      <p class="note" id="wtWhose" hidden></p>
+      <div id="wtOnBox" hidden><label class="form-row note"><input type="checkbox" id="wtOn"> Switch it on</label></div>
       <label class="form-row note"><input type="checkbox" id="wtEnv" ${p.env ? 'checked' : 'disabled'}> Copy .env${p.env ? '' : ' (this project has none)'}</label>
       <label class="form-row note"><input type="checkbox" id="wtInstall" checked> Install dependencies</label>
       ${hasDB ? `<div class="note" style="margin-top:8px">Database</div>
@@ -1629,8 +1635,31 @@ async function newWorktree(folder, prefill = '') {
   const box = $('#keysDialog'); box.dataset.wt = token;
   const inp = $('#wtBranch'), list = $('#wtList'), err = $('#wtErr'), q = (id) => document.getElementById(id);
   const current = () => byName.get(inp.value.trim());
+  const prNo = () => onGitHub ? +((prs ? /^#?(\d{1,9})$/ : /^#(\d{1,9})$/).exec(inp.value.trim())?.[1] || 0) : 0; // with the list open, 12 means #12
+  let chosen = 0, usual = [!!p.env, true]; // the boxes as the person left them for a branch
+  // A pull request from a fork (or one we know nothing about) starts with every box empty
+  const updPR = () => {
+    const n = prNo(), pr = prs?.find(x => x.number === n), own = pr?.isCrossRepository === false;
+    if (n !== chosen || q('wtWhose').dataset.own !== String(own)) {
+      if (!chosen) usual = [q('wtEnv').checked, q('wtInstall').checked];
+      chosen = n; q('wtWhose').dataset.own = own;
+      [q('wtEnv').checked, q('wtInstall').checked] = n ? [!!p.env && own, own] : usual; q('wtOn').checked = own && p.enabled;
+    }
+    q('wtOnBox').hidden = !n;
+    q('wtWhose').hidden = !n || own;
+    q('wtWhose').textContent = `${pr?.isCrossRepository ? `From a fork by ${pr.author?.login || 'someone else'}.` : 'LocalSites doesn’t know who wrote this.'} Read the changes before you switch it on: code that runs can read your files.`;
+  };
   const upd = () => {
-    const v = inp.value.trim(), m = current(), low = v.toLowerCase();
+    const v = inp.value.trim(), m = current(), low = v.toLowerCase(), n = prNo();
+    updPR();
+    if (n || prs && (!v || /^#?\d*$/.test(v))) {
+      const shownPRs = n && prs?.some(x => x.number === n) ? [] : (prs || []).filter(x => `#${x.number}`.startsWith(v && '#' + v.replace('#', ''))).slice(0, 50);
+      list.innerHTML = shownPRs.map(x => { const open = byName.get(`pr-${x.number}`)?.worktree; return `<button class="wt-opt" data-wtpick="#${x.number}" ${open ? 'disabled' : ''}>${icon.merge}<span title="${esc(x.title)}">#${x.number} ${esc(x.title)}</span><span class="note">${open ? 'already open' : x.isCrossRepository ? 'fork' : x.isDraft ? 'draft' : ''}</span></button>`; }).join('');
+      q('wtNewBox').hidden = true;
+      q('wtAddr').textContent = `https://${n ? `pr-${n}` : 'pr-<number>'}.${p.domain}`;
+      err.hidden = true;
+      return;
+    }
     const shown = opts.filter(b => !low || b.name.toLowerCase().includes(low)).slice(0, 8);
     list.innerHTML = v && m && !m.worktree && shown.length === 1 ? '' : shown.map(b => `<button class="wt-opt" data-wtpick="${esc(b.name)}" ${b.worktree ? 'disabled' : ''}>${icon.branch}<span>${esc(b.name)}</span><span class="note">${b.worktree ? 'already open' : b.remote ? 'remote' : b.current ? 'current' : ''}</span></button>`).join('');
     q('wtNewBox').hidden = !v || !!m;
@@ -1643,20 +1672,31 @@ async function newWorktree(folder, prefill = '') {
   list.onclick = (e) => { const b = e.target.closest('[data-wtpick]'); if (b && !b.disabled) { inp.value = b.dataset.wtpick; upd(); inp.focus(); } };
   upd();
   const fail = (m) => { err.textContent = m; err.hidden = false; };
+  if (onGitHub) q('wtPRs').onclick = async (e) => {
+    const b = e.currentTarget, typed = inp.value; b.disabled = true;
+    const r = await bridge.call('git.pull_requests', { folder: p.folder }).catch(x => ({ problem: x.message }));
+    if (box.dataset.wt !== token || !b.isConnected) return;
+    b.disabled = false;
+    if (r.problem) return fail(`${r.problem}. You can also type a pull request’s number, such as #12.`);
+    if (!r.pull_requests?.length) return fail('There are no open pull requests.');
+    prs = r.pull_requests; b.remove(); if (inp.value === typed) inp.value = ''; upd(); inp.focus();
+  };
   q('wtCreate').onclick = () => create();
 
   async function create() {
-    const name = inp.value.trim(), m = current();
+    const n = prNo(), m = n ? byName.get(`pr-${n}`) : current(), name = n ? `Pull request #${n}` : inp.value.trim();
     if (!name) return fail('Type a branch name.');
+    if (!n && name.startsWith('#')) return fail('Type a pull request’s number, such as #12.');
     if (m?.worktree) return fail(`${name} is already open as a worktree.`);
     const env = q('wtEnv').checked, install = q('wtInstall').checked, db = document.querySelector('input[name="wtdb"]:checked')?.value || 'share';
     const params = { folder: p.folder, branch: m ? m.ref : name, copy_env: env, install, database: db };
-    if (!m) params.base = q('wtBase').value;
+    if (n) { delete params.branch; params.pr = n; params.enabled = q('wtOn').checked; }
+    else if (!m) params.base = q('wtBase').value;
     const plan = [['worktree', 'Creating worktree'], ...(env ? [['env', 'Copying .env']] : []), ...(db === 'copy' ? [['database', 'Copying database']] : []), ...(install ? [['install', 'Installing packages']] : []), ['start', 'Starting'], ['ready', 'Ready']];
     const st = Object.fromEntries(plan.map(([id]) => [id, { s: 'wait', d: '' }]));
     const live = () => box.dataset.wt === token && $('#keysOverlay').classList.contains('open');
     let foot = `<button class="btn ghost" data-dlg="cancel">Close</button>`;
-    const draw = (head = `Creating ${name}`) => {
+    const draw = (head = n ? `Opening pull request #${n}` : `Creating ${name}`) => {
       if (!live()) return;
       box.innerHTML = `<h3>${esc(head)}</h3><ul class="wt-steps">${plan.map(([id, label]) => { const x = st[id];
         return `<li class="${x.s}"><span class="wt-ic">${x.s === 'run' ? SPIN : x.s === 'done' ? icon.check : x.s === 'warn' ? icon.alertCircle : x.s === 'skip' ? '–' : ''}</span><span>${esc(label)}${x.d ? `<span class="note"> · ${esc(x.d)}</span>` : ''}</span></li>`; }).join('')}</ul>
@@ -1684,7 +1724,7 @@ async function newWorktree(folder, prefill = '') {
       const installing = !!w?.installing;
       if (sawInstall) st.install.s = installing ? 'run' : 'done';
       if (w?.enabled) st.start = { s: 'done', d: '' };
-      else if (w) st.start = { s: 'skip', d: `off, like ${p.name}` };
+      else if (w) st.start = { s: 'skip', d: n ? 'off until you switch it on' : `off, like ${p.name}` };
       if (w && !installing) break;
       draw(); await new Promise(r => setTimeout(r, 1000));
     }

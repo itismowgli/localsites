@@ -28,6 +28,8 @@ func (e *Engine) Git(method, folder string, p GitParams) (any, error) {
 	switch method {
 	case "git.hosting":
 		return gitops.GetHosting(dir)
+	case "git.pull_requests":
+		return gitops.PullRequests(dir)
 	case "git.status":
 		return gitops.GetStatus(dir)
 	case "git.branches":
