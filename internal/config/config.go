@@ -283,8 +283,14 @@ type ProjectSettings struct {
 	Database string `yaml:"database"`
 }
 
-// LoadProject reads <dir>/localsites.yaml if present.
-func LoadProject(dir string) (*ProjectSettings, error) {
+var (
+	phpRe     = regexp.MustCompile(`^\d{1,2}\.\d{1,2}$`)
+	docrootRe = regexp.MustCompile(`^[\p{L}\p{N} ._/@+-]*$`)
+)
+
+// LoadProject reads <dir>/localsites.yaml if present. The file comes with the project, so others may have
+// written it, and a git pull can change it: every value is checked on each read, as for settings saved in the app.
+func LoadProject(dir, tld string) (*ProjectSettings, error) {
 	b, err := os.ReadFile(filepath.Join(dir, ProjectFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -295,6 +301,28 @@ func LoadProject(dir string) (*ProjectSettings, error) {
 	var p ProjectSettings
 	if err := yaml.Unmarshal(b, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", ProjectFile, err)
+	}
+	bad := func(what string) (*ProjectSettings, error) {
+		return nil, fmt.Errorf("%s isn't used: %s", ProjectFile, what)
+	}
+	if label, rest, ok := strings.Cut(p.Domain, "."); p.Domain != "" && !ValidDomain(p.Domain, tld) && !(ok && labelRe.MatchString(label) && ValidDomain(rest, tld)) {
+		return bad("domain must look like name." + tld)
+	}
+	if p.PHP != "" && !phpRe.MatchString(p.PHP) {
+		return bad("php must be a version such as 8.4")
+	}
+	if p.Database != "" && !ValidDatabaseName(p.Database) {
+		return bad("database may use letters, digits and _ only")
+	}
+	if p.Docroot != "" {
+		inside := filepath.IsLocal(p.Docroot) && docrootRe.MatchString(p.Docroot)
+		if real, err := filepath.EvalSymlinks(filepath.Join(dir, p.Docroot)); inside && err == nil { // not there yet is fine
+			base, _ := filepath.EvalSymlinks(dir)
+			inside = real == base || strings.HasPrefix(real, base+string(os.PathSeparator))
+		}
+		if !inside {
+			return bad("docroot must be a folder inside the project")
+		}
 	}
 	return &p, nil
 }
