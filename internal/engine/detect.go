@@ -53,6 +53,7 @@ type candidate struct {
 	ID, Name, Group, Path string
 	RootIdx               int
 	RootLabel             string
+	PR                    int // a git worktree made from this pull request
 }
 
 var skipDirs = map[string]bool{"node_modules": true, "vendor": true, ".git": true, ".idea": true, ".vscode": true}

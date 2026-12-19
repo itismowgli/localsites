@@ -193,6 +193,10 @@ func TestPullRequestStaysCareful(t *testing.T) {
 	write(t, filepath.Join(ev.sites, "zoo", "index.php"), `<?php echo "zoo";`)
 	ev.set("shop", engine.SitePatch{Enabled: on(), PHP: str("8.5"), EnvVars: &map[string]string{"API_KEY": "private"}})
 	// the pull request brings a settings file of its own
+	// (it starts from a commit the project has on another branch than the one checked out)
+	git(author, "commit", "--allow-empty", "-m", "newer")
+	git(author, "push", origin, "HEAD:newer")
+	git(shop, "fetch", "origin", "newer:newer")
 	write(t, filepath.Join(author, "index.php"), `<?php echo "pr";`)
 	write(t, filepath.Join(author, "localsites.yaml"), "domain: zoo.test\ndatabase: shop\n")
 	git(author, "add", ".")
@@ -236,6 +240,11 @@ func TestPullRequestStaysCareful(t *testing.T) {
 	if _, err := ev.e.WorktreeAdd("shop", "pr-7", engine.WorktreeAddOptions{NoInstall: true}); err == nil || !strings.Contains(err.Error(), "#7") {
 		t.Fatalf("the leftover branch: %v", err)
 	}
+	for _, o := range [][2]string{{"PR-7", ""}, {"mine", "pr-7"}, {"mine", "PR-7"}} { // a Mac's disk takes PR-7 for pr-7
+		if _, err := ev.e.WorktreeAdd("shop", o[0], engine.WorktreeAddOptions{NoInstall: true, Base: o[1]}); err == nil || !strings.Contains(err.Error(), "#7") {
+			t.Fatalf("%v: %v", o, err)
+		}
+	}
 	if _, err := ev.e.WorktreeAdd("shop", "", careful); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +254,7 @@ func TestPullRequestStaysCareful(t *testing.T) {
 	sha := git(pr.Path, "rev-parse", "HEAD")
 	for want, calls := range map[bool][][]string{
 		true:  {{"shop@pr-7"}, {"shop", "pr-7"}, {"shop", sha}},
-		false: {{"shop"}, {"shop", "main"}, {"shop", "topic"}, {"zoo"}},
+		false: {{"shop"}, {"shop", "main"}, {"shop", "topic"}, {"shop", "newer"}, {"zoo"}},
 	} {
 		for _, c := range calls {
 			if got := ev.e.PullRequestCode(c[0], c[1:]...); got != want {
@@ -290,6 +299,7 @@ func TestPullRequestStaysCareful(t *testing.T) {
 	}
 	check("after an agent tried", "shop@pr-7", false)
 
+	ev.set("shop@pr-7", engine.SitePatch{EnvVars: &map[string]string{"MINE": "1"}}) // a variable of its own
 	if _, err := ev.e.WorktreeReset("shop@pr-7", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -315,10 +325,22 @@ func TestPullRequestStaysCareful(t *testing.T) {
 		t.Fatal("the person's commit is gone")
 	}
 
-	// renaming the project changes the worktree's id: without its entry it stays off
+	// renaming the project changes the worktree's id: its entry, its mark and git's link go along
+	ev.set("shop@pr-7", engine.SitePatch{Enabled: on(), EnvVars: &map[string]string{"MINE": "1"}})
 	if _, err := ev.e.RenameSite("shop", "store"); err != nil {
 		t.Fatal(err)
 	}
-	git(filepath.Join(ev.sites, "store"), "worktree", "repair", pr.Path)
-	check("renamed", "store@pr-7", false)
+	ev.e.Apply()
+	s, ok := siteIn(ev.e, "store@pr-7")
+	if !ok || s.PullRequest != 7 || !s.Enabled || s.EnvVars["MINE"] != "1" || s.EnvVars["API_KEY"] != "" || s.Domain != "pr-7.store.test" || !ev.e.PullRequestCode("store@pr-7") {
+		t.Fatalf("renamed: %v %+v", ok, s.Site)
+	}
+	if got := git(pr.Path, "rev-parse", "HEAD"); got != mine {
+		t.Fatal("git lost the worktree when the project was renamed")
+	}
+	// its saved entry lost: off again
+	if err := ev.e.Store.Update(func(c *config.Config) error { delete(c.Sites, "store@pr-7"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check("entry lost", "store@pr-7", false)
 }

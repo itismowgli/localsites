@@ -51,6 +51,7 @@ type Branch struct {
 	Track    string `json:"track,omitempty"` // "ahead 1, behind 2"
 	Subject  string `json:"subject"`
 	When     string `json:"when"`
+	PR       int    `json:"pull_request,omitempty"` // fetched from this pull request
 }
 
 // Commit is one line of the history graph.
@@ -251,6 +252,7 @@ func Branches(dir string) ([]Branch, error) {
 	if err != nil {
 		return nil, err
 	}
+	prs := PullRequestBranches(dir)
 	var list []Branch
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "\t")
@@ -260,6 +262,7 @@ func Branches(dir string) ([]Branch, error) {
 		b := Branch{Current: f[1] == "*", Upstream: f[2], Track: f[3], Subject: f[4], When: f[5]}
 		if strings.HasPrefix(f[0], "refs/heads/") {
 			b.Name = strings.TrimPrefix(f[0], "refs/heads/")
+			b.PR = prs[b.Name]
 		} else {
 			b.Name, b.Remote = strings.TrimPrefix(f[0], "refs/remotes/"), true
 			if strings.HasSuffix(b.Name, "/HEAD") {
@@ -567,4 +570,10 @@ var plainHelper = regexp.MustCompile(`^[A-Za-z0-9._-]*$`) // osxkeychain, manage
 func Ignored(dir, file string) bool {
 	_, err := run(dir, 10*time.Second, "check-ignore", "-q", "--", file)
 	return err == nil
+}
+
+// WorktreeRepair renews the links between the project in dir and its worktrees after either was moved.
+func WorktreeRepair(dir string, worktrees ...string) error {
+	_, err := run(dir, 20*time.Second, append([]string{"worktree", "repair"}, worktrees...)...)
+	return err
 }

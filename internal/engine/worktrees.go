@@ -26,18 +26,16 @@ import (
 type worktree struct {
 	Name, Path, Branch string
 	Missing            bool // the folder is gone (git worktree prune forgets it)
+	PR                 int  // made from this pull request
 }
 
 // prFile, in git's own folder for a worktree, marks one made from a pull request. It stays right when the
 // project is renamed or LocalSites' settings are lost, and goes when the worktree does.
 const prFile = "localsites-pull-request"
 
-// pullRequestOf is the number of the pull request the worktree in dir was made from, or 0.
-func pullRequestOf(dir string) int {
-	admin := gitFolder(dir)
-	if admin == "" {
-		return 0
-	}
+// pullRequestOf reads prFile: the number of the pull request, or 0. It is read from the project's side (admin),
+// which still works when the worktree's own link to the project is broken.
+func pullRequestOf(admin string) int {
 	b, err := os.ReadFile(filepath.Join(admin, prFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0
@@ -87,7 +85,7 @@ func readWorktrees(main string, withMissing bool) []worktree {
 		if !filepath.IsAbs(dir) || (!isDir(dir) && !withMissing) {
 			continue
 		}
-		w := worktree{Name: filepath.Base(dir), Path: dir, Missing: !isDir(dir)}
+		w := worktree{Name: filepath.Base(dir), Path: dir, Missing: !isDir(dir), PR: pullRequestOf(admin)}
 		if h, err := os.ReadFile(filepath.Join(admin, "HEAD")); err == nil {
 			head := strings.TrimSpace(string(h))
 			if strings.HasPrefix(head, "ref: refs/heads/") {
@@ -325,8 +323,12 @@ func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (Workt
 			return res, errors.New("choose a branch or a pull request, not both")
 		}
 		branch = fmt.Sprintf("pr-%d", o.PR)
-	} else if n := gitops.PullRequestBranches(s.Path)[branch]; n != 0 {
-		return res, fmt.Errorf("the branch %s is pull request #%d. Open it by its number (#%d)", branch, n, n)
+	} else {
+		for b, n := range gitops.PullRequestBranches(s.Path) {
+			if strings.EqualFold(b, branch) || strings.EqualFold(b, o.Base) { // a Mac's disk takes PR-7 for pr-7
+				return res, fmt.Errorf("the branch %s is pull request #%d. Open it by its number (#%d)", b, n, n)
+			}
+		}
 	}
 	if o.Database == "" {
 		o.Database = "share"
@@ -766,7 +768,7 @@ func (e *Engine) WorktreePrune(folder string) ([]string, error) {
 // kept (PerField with no overrides follows the project in everything else), and so are the notes.
 func resetEntry(s SiteView) *config.Site {
 	if s.PullRequest != 0 { // what was held back stays held back; one setting can still be reset by name
-		e := prEntry(s.WorktreeCreatedBy, s.Enabled, slices.Contains(s.Overrides, "env_vars") && len(s.EnvVars) == 0)
+		e := prEntry(s.WorktreeCreatedBy, s.Enabled, slices.Contains(s.Overrides, "env_vars"))
 		e.WorktreeDBCopy, e.Database = s.WorktreeDBCopy, s.WorktreeDBCopy
 		return &e
 	}

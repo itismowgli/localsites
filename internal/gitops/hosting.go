@@ -164,14 +164,25 @@ func PullRequestBranches(dir string) map[string]int {
 	return m
 }
 
-// FromPullRequest: is ref (a branch or commit) a fetched pull request's code that the project in dir doesn't have itself?
+// FromPullRequest: is ref (a branch or commit) a fetched pull request's code, which no other branch of the project has?
 func FromPullRequest(dir, ref string) bool {
-	for b := range PullRequestBranches(dir) {
-		if ref == b || IsAncestor(dir, ref, b) && !IsAncestor(dir, ref, "HEAD") {
+	prs, from := PullRequestBranches(dir), false
+	for b := range prs {
+		if strings.EqualFold(ref, b) {
 			return true
 		}
+		from = from || IsAncestor(dir, ref, b)
 	}
-	return false
+	if !from {
+		return false
+	}
+	out, _ := run(dir, 10*time.Second, "for-each-ref", "--format=%(refname)", "--contains="+ref, "refs/heads", "refs/remotes/origin")
+	for _, r := range strings.Fields(out) {
+		if prs[strings.TrimPrefix(r, "refs/heads/")] == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // FetchPR brings a pull request's commits into the local branch pr-<n>, with git and its own login. A branch

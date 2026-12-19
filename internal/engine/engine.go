@@ -193,7 +193,7 @@ func (e *Engine) Sites() []SiteView {
 				v.Branch = v.Git.Branch
 			}
 			v.sortName = parent.sortName + "\x00" + strings.ToLower(c.Name)
-			v.PullRequest = pullRequestOf(c.Path)
+			v.PullRequest = c.PR
 		} else {
 			v.sortName = strings.ToLower(c.Name)
 		}
@@ -310,7 +310,7 @@ func (e *Engine) Sites() []SiteView {
 			for _, w := range worktreesOf(c.Path) {
 				if real := realPath(w.Path); !listed[real] && !hidden[v.Folder+"@"+w.Name] {
 					listed[real] = true
-					queue = append(queue, candidate{ID: v.Folder + "@" + w.Name, Name: w.Name, Group: v.Group, Path: w.Path, RootIdx: v.RootIdx, RootLabel: v.Root})
+					queue = append(queue, candidate{ID: v.Folder + "@" + w.Name, Name: w.Name, Group: v.Group, Path: w.Path, RootIdx: v.RootIdx, RootLabel: v.Root, PR: w.PR})
 				}
 			}
 		}

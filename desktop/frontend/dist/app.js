@@ -1620,7 +1620,7 @@ async function newWorktree(folder, prefill = '') {
       <label class="c-field"><span>Branch</span><input class="input" id="wtBranch" style="width:100%" placeholder="feature/login" spellcheck="false" autocomplete="off" aria-label="Branch"></label>
       <div class="wt-list" id="wtList"></div>
       ${onGitHub ? `<button class="wt-opt" id="wtPRs">${icon.merge}<span>Pull requests…</span></button>` : ''}
-      <div class="note wt-new" id="wtNewBox" hidden>New branch from <select class="input sm" id="wtBase" aria-label="Start from">${locals.map(b => `<option value="${esc(b.name)}" ${b.current || b.name === br.current ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
+      <div class="note wt-new" id="wtNewBox" hidden>New branch from <select class="input sm" id="wtBase" aria-label="Start from">${locals.filter(b => !b.pull_request).map(b => `<option value="${esc(b.name)}" ${b.current || b.name === br.current ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
       <p class="note" style="margin:8px 0">Address <code id="wtAddr"></code></p>
       <p class="note" id="wtWhose" hidden></p>
       <div id="wtOnBox" hidden><label class="form-row note"><input type="checkbox" id="wtOn"> Switch it on</label></div>

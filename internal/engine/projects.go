@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/gitops"
 )
 
 // Removing and renaming projects. Projects are folders, so files are only ever moved (renamed, or to the
@@ -150,6 +152,7 @@ func (e *Engine) RenameSite(folder, newName string) ([]string, error) {
 	}
 
 	e.stopSite(s)
+	oldReal := realPath(s.Path)
 	if caseOnly { // "Shop" → "shop" on a case-insensitive disk: go through a temporary name
 		tmp := s.Path + ".renaming-" + fmt.Sprint(time.Now().UnixNano())
 		if err := os.Rename(s.Path, tmp); err != nil {
@@ -167,6 +170,22 @@ func (e *Engine) RenameSite(folder, newName string) ([]string, error) {
 	}
 
 	log := []string{fmt.Sprintf("Renamed %s to %s", s.Name, newName)}
+	var moved []string // its git worktrees, where they are now: one inside the project moved along
+	for _, w := range readWorktrees(target, true) {
+		for _, old := range []string{oldReal, s.Path} {
+			if rest, ok := strings.CutPrefix(w.Path, old+string(os.PathSeparator)); ok {
+				w.Path = filepath.Join(target, rest)
+			}
+		}
+		if isDir(w.Path) {
+			moved = append(moved, w.Path)
+		}
+	}
+	if len(moved) > 0 {
+		if err := gitops.WorktreeRepair(target, moved...); err != nil {
+			log = append(log, "git couldn't find all its worktrees again: "+err.Error())
+		}
+	}
 	tld := "." + cfg.Settings.TLD
 	oldDefault := config.Slug(s.Name) + tld
 	newDomain := ""
@@ -178,6 +197,15 @@ func (e *Engine) RenameSite(folder, newName string) ([]string, error) {
 				newDomain = site.Domain
 			}
 			c.Sites[newID] = site
+		}
+		for id, w := range c.Sites { // its worktrees are named after it
+			if name, ok := strings.CutPrefix(id, folder+"@"); ok {
+				delete(c.Sites, id)
+				if label, ok := strings.CutSuffix(w.Domain, "."+oldDefault); ok && newDomain != "" && !slices.Contains(w.Overrides, "domain") {
+					w.Domain = label + "." + newDomain
+				}
+				c.Sites[newID+"@"+name] = w
+			}
 		}
 		for i, h := range c.Settings.Hidden {
 			if h == folder {
