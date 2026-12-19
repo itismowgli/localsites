@@ -7,8 +7,31 @@ const fs = require('fs'), os = require('os'), path = require('path'), net = requ
 const root = path.resolve(__dirname, '..', '..');
 const freePort = () => new Promise(res => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
+// macOS allows 65536 graphics buffers for the whole Mac. The test WebKit has used them all up (seen with the
+// display off), which ends the person's login session. So: keep the display on, and stop the run long before that.
+function guardMac(max = Number(process.env.LS_MAX_BUFFERS || 8000)) {
+  if (process.platform !== 'darwin') return;
+  spawn('caffeinate', ['-d', '-w', String(process.pid)], { stdio: 'ignore' }).unref();
+  const count = () => Number(/IOSurface = (\d+)/.exec(execFileSync('ioclasscount', ['IOSurface'], { encoding: 'utf8' }))?.[1]);
+  const before = count();
+  if (!Number.isFinite(before)) throw new Error("can't read how many graphics buffers the Mac uses, so the run could harm it");
+  const timer = setInterval(() => {
+    const now = count();
+    if (now - before <= max) return;
+    clearInterval(timer);
+    console.error(`\nSTOPPED: the tests took ${now - before} graphics buffers (${max} allowed); more would crash the Mac's screen\n`);
+    const ps = execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n').map(l => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean);
+    const mine = new Set([String(process.pid)]);
+    for (let n = 0; n !== mine.size;) { n = mine.size; for (const [, pid, ppid] of ps) if (mine.has(ppid)) mine.add(pid); }
+    for (const [, pid, , cmd] of ps) if (mine.has(pid) && cmd.includes('ms-playwright')) { try { process.kill(Number(pid), 'SIGKILL'); } catch (_) { /* gone */ } }
+    process.kill(process.pid, 'SIGINT'); // Playwright then stops the sandbox as usual
+  }, 500);
+  timer.unref();
+}
+
 // A failed setup must not leave the sandbox home or the detached devui behind.
 module.exports = async () => {
+  guardMac();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lsui'));
   let devui;
   try {
