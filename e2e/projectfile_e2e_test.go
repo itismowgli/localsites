@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,8 +35,39 @@ func TestProjectFileIsChecked(t *testing.T) {
 			t.Errorf("%q: zoo.test shows %q", y, body)
 		}
 	}
-	// a proper file still works
+	// one refused value doesn't take the others with it; a slash or capitals are forgiven
 	write(t, filepath.Join(ev.sites, "hello", "web", "index.php"), `<?php echo "from web";`)
+	write(t, filepath.Join(ev.sites, "hello", "localsites.yaml"), "domain: example.com\ndocroot: /web\n")
+	ev.e.Apply()
+	if _, body := ev.get("https://hello.test/"); body != "from web" {
+		t.Fatalf("a refused domain dropped the web root: %q", body)
+	}
+	write(t, filepath.Join(ev.sites, "hello", "localsites.yaml"), "domain: Hi.test\n")
+	if s, _ := siteIn(ev.e, "hello"); s.Domain != "hi.test" {
+		t.Fatalf("capitals: %s %v", s.Domain, s.Problems)
+	}
+	// an address another project's file gave it, or a worktree's, is taken too
+	write(t, filepath.Join(ev.sites, "zoo", "localsites.yaml"), "domain: zoonew.test\n")
+	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", filepath.Join(ev.sites, "zoo"), "-c", "user.name=T", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	if _, err := ev.e.WorktreeAdd("zoo", "topic", engine.WorktreeAddOptions{NoInstall: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := siteIn(ev.e, "zoo@topic"); s.Domain != "topic.zoonew.test" {
+		t.Fatalf("the worktree is at %s", s.Domain)
+	}
+	// (two files that ask for the same one: neither gets it)
+	for d, zoo := range map[string]string{"zoonew.test": "zoo.test", "topic.zoonew.test": "zoonew.test"} {
+		write(t, filepath.Join(ev.sites, "hello", "localsites.yaml"), "domain: "+d+"\n")
+		s, _ := siteIn(ev.e, "hello")
+		if z, _ := siteIn(ev.e, "zoo"); s.Domain != "hello.test" || s.URL != "https://hello.test" || z.Domain != zoo || !strings.Contains(strings.Join(s.Problems, "\n"), d) {
+			t.Errorf("%s: hello is at %s (%v), zoo at %s", d, s.Domain, s.Problems, z.Domain)
+		}
+	}
+	// a proper file still works
 	write(t, filepath.Join(ev.sites, "hello", "localsites.yaml"), "domain: hi.test\nphp: \"8.5\"\ndocroot: web\ndatabase: hi\n")
 	ev.e.Apply()
 	if _, body := ev.get("https://hi.test/"); body != "from web" {
