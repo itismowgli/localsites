@@ -125,7 +125,8 @@ on macOS, Windows and Linux, with optional Docker per project.
 | MAMP-compatible `sql_mode`, `lower_case_table_names=2` | ✅ | M | |
 | Create database + login limited to it | ✅ | E UI | |
 | Backup (gzip) | ✅ | E | |
-| Restore from backup | 🟡 | | engine function exists; no API/UI yet |
+| Restore from backup | ✅ | E UI | MySQL and the PostgreSQL add-on |
+| Automatic backup before row edits and queries that change data | ✅ | E UI | kept for 7 days, at most 20 for each database |
 | Delete database | ⬜ | | confirm + automatic backup first |
 | **Database browser (Data)**: MySQL/MariaDB, PostgreSQL, SQLite; tables, rows (sort, filter, paging), structure, SQL | ✅ | U E UI | TablePlus-style; MAMP PRO MySQL built in |
 | Read-only by default (statement allowlist + server read-only transaction) | ✅ | U E UI | e2e caught MySQL DDL bypass; fixed |

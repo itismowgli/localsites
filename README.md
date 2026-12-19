@@ -127,7 +127,8 @@ open a project in an editor, LocalSites asks which one you use instead of guessi
   column, undo with <kbd>⌘</kbd><kbd>Z</kbd>, and see it as SQL, JSON or plain English. Values are always passed
   as parameters
 - **Database tools.** Export (`.sql`, `.sql.gz`; full, structure or data), import (`.sql`, `.sql.gz`, `.zip`),
-  backups and restore, duplicate, empty, delete. Anything that removes data is backed up first
+  backups and restore, duplicate, empty, delete. Anything that removes data is backed up first,
+  and so are row edits and queries that change data
 - **Open in TablePlus or Sequel Ace** with the details filled in. **Adminer** at `https://adminer.test` (a
   checked copy, downloaded on first use)
 
