@@ -173,6 +173,7 @@ func (e *Engine) Sites() []SiteView {
 	}
 	parents := map[string]SiteView{} // by real folder
 	inherited := map[string]string{} // worktree id -> the address it got from its project
+	before := map[string]string{}    // addresses that a localsites.yaml replaced
 	for qi := 0; qi < len(queue); qi++ {
 		c := queue[qi]
 		if hidden[c.ID] {
@@ -225,19 +226,20 @@ func (e *Engine) Sites() []SiteView {
 				}
 			}
 		}
-		if ps, err := config.LoadProject(c.Path, cfg.Settings.TLD); err != nil {
+		ps, err := config.LoadProject(c.Path, cfg.Settings.TLD)
+		if err != nil {
 			v.Problems = append(v.Problems, err.Error())
-		} else if ps != nil {
+		}
+		if ps != nil {
 			v.ManagedBy = config.ProjectFile
 			if v.PullRequest != 0 {
 				ps.Domain, ps.Database = "", "" // its author doesn't choose an address or a database here
 			}
 			if ps.Domain != "" && (parent == nil || ps.Domain != parent.Domain) { // a worktree carries its project's copy
-				if o := servedAt(cfg, ps.Domain, c.ID); o != "" {
-					v.Problems = append(v.Problems, config.ProjectFile+" asks for "+ps.Domain+", which "+o+" uses")
-				} else {
-					v.Domain = ps.Domain
+				if ps.Domain != v.Domain {
+					before[c.ID] = v.Domain
 				}
+				v.Domain = ps.Domain
 			}
 			if ps.PHP != "" {
 				v.PHP = ps.PHP
@@ -341,28 +343,35 @@ func (e *Engine) Sites() []SiteView {
 	}
 	// A worktree's address follows its project's final address
 	byID := map[string]SiteView{}
-	for _, v := range out {
-		byID[v.Folder] = v
+	follow := func() {
+		for _, v := range out {
+			byID[v.Folder] = v
+		}
+		for i := range out {
+			v := &out[i]
+			p, ok := byID[v.WorktreeOf]
+			if !ok {
+				continue
+			}
+			if (!v.Saved || v.PerField && !slices.Contains(v.Overrides, "domain")) && v.Domain == inherited[v.Folder] {
+				v.Domain = config.Slug(v.Branch) + "." + p.Domain
+				inherited[v.Folder] = v.Domain
+				if v.Enabled {
+					v.URL = "https://" + v.Domain
+				}
+			}
+			if v.Saved {
+				if v.PerField {
+					v.Overridden = len(v.Overrides) > 0
+				} else {
+					v.Overridden = worktreeOverridden(v.Site, p, v.Branch)
+				}
+			}
+		}
 	}
-	for i := range out {
-		v := &out[i]
-		p, ok := byID[v.WorktreeOf]
-		if !ok {
-			continue
-		}
-		if (!v.Saved || v.PerField && !slices.Contains(v.Overrides, "domain")) && v.Domain == inherited[v.Folder] {
-			v.Domain = config.Slug(v.Branch) + "." + p.Domain
-			if v.Enabled {
-				v.URL = "https://" + v.Domain
-			}
-		}
-		if v.Saved {
-			if v.PerField {
-				v.Overridden = len(v.Overrides) > 0
-			} else {
-				v.Overridden = worktreeOverridden(v.Site, p, v.Branch)
-			}
-		}
+	follow()
+	for undoTakenAddresses(out, before) { // again: an address given back may be one that another file asks for
+		follow()
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -483,14 +492,32 @@ func validWorktreeDomain(domain, tld string) bool {
 	return ok && config.ValidDomain(label+"."+tld, tld) && config.ValidDomain(rest, tld)
 }
 
-// servedAt is the other project that is switched on at domain, if any.
-func servedAt(cfg config.Config, domain, not string) string {
-	for id, s := range cfg.Sites {
-		if id != not && s.Enabled && s.Domain == domain {
-			return id
+// undoTakenAddresses gives a project its own address back (before) when its localsites.yaml asks for one that
+// another project or worktree is served at. When two files ask for the same address neither gets it: which was
+// first isn't known, and a project must not take over another's address.
+func undoTakenAddresses(out []SiteView, before map[string]string) bool {
+	taken := map[int]string{}
+	for i, v := range out {
+		if _, asked := before[v.Folder]; !asked {
+			continue
+		}
+		for j, o := range out {
+			if i != j && o.Enabled && o.Domain == v.Domain {
+				taken[i] = o.Folder
+				break
+			}
 		}
 	}
-	return ""
+	for i, by := range taken {
+		v := &out[i]
+		v.Problems = append(v.Problems, config.ProjectFile+" asks for "+v.Domain+", which "+by+" uses too")
+		v.Domain = before[v.Folder]
+		if v.Enabled {
+			v.URL = "https://" + v.Domain
+		}
+		delete(before, v.Folder)
+	}
+	return len(taken) > 0
 }
 
 // UpdateSite validates and saves settings for one folder.

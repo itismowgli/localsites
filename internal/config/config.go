@@ -290,6 +290,7 @@ var (
 
 // LoadProject reads <dir>/localsites.yaml if present. The file comes with the project, so others may have
 // written it, and a git pull can change it: every value is checked on each read, as for settings saved in the app.
+// Values that are refused come back empty, with an error that names them.
 func LoadProject(dir, tld string) (*ProjectSettings, error) {
 	b, err := os.ReadFile(filepath.Join(dir, ProjectFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -302,17 +303,17 @@ func LoadProject(dir, tld string) (*ProjectSettings, error) {
 	if err := yaml.Unmarshal(b, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
-	bad := func(what string) (*ProjectSettings, error) {
-		return nil, fmt.Errorf("%s isn't used: %s", ProjectFile, what)
-	}
+	var errs []string
+	bad := func(v *string, what string) { *v = ""; errs = append(errs, what) }
+	p.Domain, p.Docroot = strings.ToLower(p.Domain), strings.Trim(p.Docroot, "/")
 	if label, rest, ok := strings.Cut(p.Domain, "."); p.Domain != "" && !ValidDomain(p.Domain, tld) && !(ok && labelRe.MatchString(label) && ValidDomain(rest, tld)) {
-		return bad("domain must look like name." + tld)
+		bad(&p.Domain, "domain must look like name."+tld)
 	}
 	if p.PHP != "" && !phpRe.MatchString(p.PHP) {
-		return bad("php must be a version such as 8.4")
+		bad(&p.PHP, "php must be a version such as 8.4")
 	}
 	if p.Database != "" && !ValidDatabaseName(p.Database) {
-		return bad("database may use letters, digits and _ only")
+		bad(&p.Database, "database may use letters, digits and _ only")
 	}
 	if p.Docroot != "" {
 		inside := filepath.IsLocal(p.Docroot) && docrootRe.MatchString(p.Docroot)
@@ -321,8 +322,11 @@ func LoadProject(dir, tld string) (*ProjectSettings, error) {
 			inside = real == base || strings.HasPrefix(real, base+string(os.PathSeparator))
 		}
 		if !inside {
-			return bad("docroot must be a folder inside the project")
+			bad(&p.Docroot, "docroot must be a folder inside the project")
 		}
+	}
+	if len(errs) > 0 {
+		return &p, fmt.Errorf("%s: %s", ProjectFile, strings.Join(errs, "; "))
 	}
 	return &p, nil
 }
