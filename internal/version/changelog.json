@@ -1,7 +1,7 @@
 [
   {
     "version": "1.8.3",
-    "date": "2026-12-18",
+    "date": "2026-12-19",
     "title": "Steadier worktrees, services and data filters",
     "items": [
       "Copying a PostgreSQL database for a worktree keeps its owner, and says which apps are using the database when it can't be copied",
@@ -19,8 +19,8 @@
       "fixed",
       "fixed",
       "fixed",
-      "fixed",
-      "fixed",
+      "security",
+      "security",
       "fixed"
     ]
   },

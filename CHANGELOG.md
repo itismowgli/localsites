@@ -4,7 +4,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
-## 1.8.3 (2026-12-18): Steadier worktrees, services and data filters
+## 1.8.3 (2026-12-19): Steadier worktrees, services and data filters
 
 ### Improved
 
@@ -16,9 +16,12 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - A service left running from 1.8.1 after installing a new version by hand is stopped first, so two never run on the same data
 - Data browser: typing in a filter is no longer cut off when the rows reload, and a slow older answer no longer replaces newer rows
 - The PHP row on the Overview page counts only the projects PHP serves, and says Stopped when it is
+- Git commands in your terminal no longer fail now and then because LocalSites was reading the same repository
+
+### Security
+
 - Agents and scripts can no longer get around the approval that some settings need, such as a project's start command
 - Values in a project's localsites.yaml are checked before they are used, and it can't take the address of another project that is switched on
-- Git commands in your terminal no longer fail now and then because LocalSites was reading the same repository
 
 ## 1.8.2 (2026-12-13): One background service at a time
 
