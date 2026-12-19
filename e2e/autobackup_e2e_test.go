@@ -106,6 +106,18 @@ func TestAutomaticBackups(t *testing.T) {
 		t.Fatalf("another database: %+v %v", r.Backups, err)
 	}
 
+	// a procedure can write anywhere: every database is backed up
+	if _, err := e.RunQuery("localsites", dbclient.QueryRequest{Schema: "shop", SQL: "CREATE PROCEDURE tidy() INSERT INTO other.t VALUES (1)", AllowWrite: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.RunQuery("localsites", dbclient.QueryRequest{Schema: "shop", SQL: "CALL tidy()", AllowWrite: true}, false); err != nil || len(r.Backups) != 2 {
+		t.Fatalf("a procedure: %+v %v", r.Backups, err)
+	}
+	// a system database can't be backed up, so it isn't changed unasked
+	if _, err := e.RunQuery("localsites", dbclient.QueryRequest{Schema: "mysql", SQL: "CREATE TABLE zz (id int)", AllowWrite: true}, false); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+		t.Fatalf("a system database: %v", err)
+	}
+
 	// no backup, no change; the person can go on without one, agents can't
 	if err := os.Rename(e.P.Backups, e.P.Backups+"-away"); err != nil {
 		t.Fatal(err)
@@ -168,6 +180,14 @@ func TestAutomaticBackups(t *testing.T) {
 		f := filepath.Join(e.P.Backups, fmt.Sprintf("other-20260101-0000%02d.sql.gz", i))
 		write(t, f, "x")
 		write(t, f+".note", "before a query that can change data")
+	}
+	e.CleanAutoBackups()
+	if all, _ := filepath.Glob(filepath.Join(e.P.Backups, "other-20260101-*.sql.gz")); len(all) != 25 {
+		t.Fatalf("a burst of changes pushed out backups from today: %d of 25 left", len(all))
+	}
+	for i := 0; i < 25; i++ {
+		two := time.Now().AddDate(0, 0, -2)
+		_ = os.Chtimes(filepath.Join(e.P.Backups, fmt.Sprintf("other-20260101-0000%02d.sql.gz", i)), two, two)
 	}
 	e.CleanAutoBackups()
 	left, _ := filepath.Glob(filepath.Join(e.P.Backups, "other-*.sql.gz"))

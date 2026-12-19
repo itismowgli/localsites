@@ -18,7 +18,7 @@ import (
 
 const (
 	autoBackupWindow = 10 * time.Minute // one backup covers the edits that follow it
-	autoBackupKeep   = 20               // for each database
+	autoBackupKeep   = 20               // for each database, not counting the last day's: a burst of changes must not push out the good one
 	autoBackupDays   = 7
 	autoBackupSpare  = 512 << 20 // disk space that must stay free
 
@@ -28,9 +28,10 @@ const (
 
 // DataBackup is the backup made before a change.
 type DataBackup struct {
-	Kind     string `json:"kind"` // mysql | pg
-	Database string `json:"database"`
-	File     string `json:"file"`
+	Kind     string    `json:"kind"` // mysql | pg
+	Database string    `json:"database"`
+	File     string    `json:"file"`
+	Time     time.Time `json:"time"`
 }
 
 // DataSaved and DataResult are the data browser's answers, with the backups that can undo them.
@@ -80,16 +81,13 @@ func (e *Engine) RunQuery(conn string, r dbclient.QueryRequest, noBackup bool) (
 }
 
 var (
-	bigChangeRe = regexp.MustCompile(`(?i)\b(drop|truncate|alter|rename)\b`)
-	rowChangeRe = regexp.MustCompile(`(?i)\b(delete|update)\b`)
-	whereRe     = regexp.MustCompile(`(?i)\bwhere\b`)
+	bigChangeRe = regexp.MustCompile(`(?i)\b(drop|truncate|alter|rename|delete|update|replace)\b`)
+	callRe      = regexp.MustCompile(`(?i)\bcall\b`)
 )
 
-// bigChange: a statement that can remove or restructure a whole table always gets a backup of its own.
-// A word inside a text or comment can match too; that only costs an extra backup.
-func bigChange(sql string) bool {
-	return bigChangeRe.MatchString(sql) || rowChangeRe.MatchString(sql) && !whereRe.MatchString(sql)
-}
+// bigChange: a statement that can remove or overwrite many rows always gets a backup of its own. Whether a
+// WHERE limits it isn't looked at: that word can be in a text. A match in a text only costs an extra backup.
+func bigChange(sql string) bool { return bigChangeRe.MatchString(sql) }
 
 func (e *Engine) backupBefore(conn, schema, sql, note string) ([]DataBackup, error) {
 	c, err := e.Data.Get(conn)
@@ -120,32 +118,35 @@ func (e *Engine) backupBefore(conn, schema, sql, note string) ([]DataBackup, err
 	default:
 		return nil, nil
 	}
+	if _, ok := size[schema]; !ok && schema != "" {
+		return nil, BackupFailed{fmt.Errorf("LocalSites doesn't make backups of the database %s", schema)}
+	}
 	var out []DataBackup
 	for name, mb := range size {
-		// a MySQL statement can also name another database
-		if name != schema && (kind != "mysql" || !regexp.MustCompile(`(?i)(^|[^\w$])`+regexp.QuoteMeta(name)+`($|[^\w$])`).MatchString(sql)) {
+		// a MySQL statement can also name another database, and a procedure can write to any
+		if name != schema && !(kind == "mysql" && callRe.MatchString(sql)) && (kind != "mysql" || !regexp.MustCompile(`(?i)(^|[^\w$])`+regexp.QuoteMeta(name)+`($|[^\w$])`).MatchString(sql)) {
 			continue
 		}
-		f, err := e.autoBackup(kind, prefix, name, note, mb, bigChange(sql))
+		b, err := e.autoBackup(kind, prefix, name, note, mb, bigChange(sql))
 		if err != nil {
 			return nil, BackupFailed{err}
 		}
-		out = append(out, DataBackup{Kind: kind, Database: name, File: f})
+		out = append(out, DataBackup{Kind: kind, Database: name, File: b.file, Time: b.at})
 	}
 	slices.SortFunc(out, func(a, b DataBackup) int { return strings.Compare(a.Database, b.Database) })
 	return out, nil
 }
 
-func (e *Engine) autoBackup(kind, prefix, name, note string, mb float64, always bool) (string, error) {
+func (e *Engine) autoBackup(kind, prefix, name, note string, mb float64, always bool) (autoBackupDone, error) {
 	e.autoMu.Lock()
 	defer e.autoMu.Unlock()
 	if last, ok := e.autoLast[prefix+name]; ok && !always && time.Since(last.at) < autoBackupWindow && exists(last.file) {
-		return last.file, nil
+		return last, nil
 	}
 	_ = os.MkdirAll(e.P.Backups, 0o700)
 	e.cleanAutoBackups()
 	if free, ok := platform.FreeDisk(e.P.Backups); ok && free < int64(mb*(1<<20))+autoBackupSpare {
-		return "", fmt.Errorf("the disk has only %s free. Free some space, then try again", human(free))
+		return autoBackupDone{}, fmt.Errorf("the disk has only %s free. Free some space, then try again", human(free))
 	}
 	var f string
 	var err error
@@ -155,13 +156,13 @@ func (e *Engine) autoBackup(kind, prefix, name, note string, mb float64, always 
 		f, err = e.backupNote(name, note)
 	}
 	if err != nil {
-		return "", err
+		return autoBackupDone{}, err
 	}
 	if e.autoLast == nil {
 		e.autoLast = map[string]autoBackupDone{}
 	}
 	e.autoLast[prefix+name] = autoBackupDone{f, time.Now()}
-	return f, nil
+	return e.autoLast[prefix+name], nil
 }
 
 type autoBackupDone struct {
@@ -185,8 +186,9 @@ func (e *Engine) CleanAutoBackups() {
 
 func (e *Engine) cleanAutoBackups() {
 	notes, _ := filepath.Glob(filepath.Join(e.P.Backups, "*.sql.gz.note"))
-	slices.Sort(notes)
-	slices.Reverse(notes) // the time is in the name: newest first for each database
+	slices.SortFunc(notes, func(a, b string) int { // the time is in the name: newest first for each database
+		return strings.Compare(strings.TrimSuffix(b, ".sql.gz.note"), strings.TrimSuffix(a, ".sql.gz.note"))
+	})
 	seen := map[string]int{}
 	for _, n := range notes {
 		b, _ := os.ReadFile(n)
@@ -197,7 +199,7 @@ func (e *Engine) cleanAutoBackups() {
 		db := backupStampRe.ReplaceAllString(filepath.Base(f), "")
 		st, err := os.Stat(f)
 		seen[db]++
-		if err != nil || seen[db] > autoBackupKeep || time.Since(st.ModTime()) > autoBackupDays*24*time.Hour {
+		if err != nil || seen[db] > autoBackupKeep && time.Since(st.ModTime()) > 24*time.Hour || time.Since(st.ModTime()) > autoBackupDays*24*time.Hour {
 			_ = os.Remove(f)
 			_ = os.Remove(n)
 		}

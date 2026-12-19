@@ -126,7 +126,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Create database + login limited to it | ✅ | E UI | |
 | Backup (gzip) | ✅ | E | |
 | Restore from backup | ✅ | E UI | MySQL and the PostgreSQL add-on |
-| Automatic backup before row edits and queries that change data | ✅ | E UI | kept for 7 days, at most 20 for each database |
+| Automatic backup before row edits and queries that change data | ✅ | E UI | kept for up to 7 days: the last day, and the newest 20 for each database |
 | Delete database | ⬜ | | confirm + automatic backup first |
 | **Database browser (Data)**: MySQL/MariaDB, PostgreSQL, SQLite; tables, rows (sort, filter, paging), structure, SQL | ✅ | U E UI | TablePlus-style; MAMP PRO MySQL built in |
 | Read-only by default (statement allowlist + server read-only transaction) | ✅ | U E UI | e2e caught MySQL DDL bypass; fixed |

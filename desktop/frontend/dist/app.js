@@ -2721,7 +2721,7 @@ async function backupsDialog(name, kind = 'mysql') {
   const pre = kind === 'pg' ? 'pg' : 'db';
   const list = await act(() => bridge.call(pre + '.backups', { name }), 'Backups'); if (!list) return;
   const ov = $('#keysOverlay'), box = $('#keysDialog');
-  box.innerHTML = `<h3>Backups of ${esc(name)}</h3><p class="note">Made with Back up now, and automatically before imports, restores, emptying, deleting, row edits and queries that change data. Those for row edits and queries are kept for 7 days. Restoring backs up what is there first.</p>
+  box.innerHTML = `<h3>Backups of ${esc(name)}</h3><p class="note">Made with Back up now, and automatically before imports, restores, emptying, deleting, row edits and queries that change data. Those for row edits and queries are kept for up to 7 days. Restoring backs up what is there first.</p>
     ${list.length ? `<div class="bk-list">${list.map(b => `<div class="bk"><div><div>${esc(new Date(b.time).toLocaleString())}</div><div class="note">${esc(sizeOf(b.bytes))}${b.note ? ' · ' + esc(b.note) : ''}</div></div>${UI.btn('Restore', { attrs: `data-r="restore" data-file="${esc(b.file)}"` })}</div>`).join('')}</div>` : '<p class="note">No backups yet.</p>'}
     <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-r="now">${icon.backup}Back up now</button><button class="btn primary" data-r="close">Close</button></div>`;
   ov.classList.add('open');
@@ -2807,7 +2807,7 @@ async function dchange(method, p) {
     return dcall(method, { ...p, no_backup: true });
   }
 }
-const putBack = (res) => { const b = res.backups?.find(x => x.database === (D().conn === 'localsites' ? D().schema : x.database)) || res.backups?.[0]; return b ? { label: 'Put it back', attrs: `data-dbputback="${esc([b.kind, b.database, b.file].join('|'))}"` } : null; };
+const putBack = (res) => { const b = res.backups?.find(x => D().conn !== 'localsites' || x.database === D().schema); return b ? { label: 'Put it back', attrs: `data-dbputback="${esc([b.kind, b.database, b.file].join('|'))}"` } : null; };
 const pending = () => { const e = D().ed; return Object.keys(e.upd).length + e.del.size + e.ins.length; };
 // Ask before throwing away staged edits (table switch, paging, sort, filter, leaving Edit)
 async function guardEdits() {
@@ -2885,7 +2885,7 @@ async function dataRunSQL() {
   d.busy = true; d.qerr = ''; d.ac = null; renderView();
   try {
     d.qres = await dchange('data.query', { schema: d.schema, sql: d.sql, allow_write: d.allowWrite });
-    if (d.qres.backups) toast('The query ran. A backup from before it is kept.', 'ok', putBack(d.qres));
+    if (d.qres.backups) toast(`The query ran. The backup from ${new Date(d.qres.backups[0].time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} is kept.`, 'ok', putBack(d.qres));
     const h = store.get('sqlHistory', []).filter(x => x.sql !== d.sql.trim());
     h.unshift({ sql: d.sql.trim(), conn: d.conn, schema: d.schema, at: Date.now() }); store.set('sqlHistory', h.slice(0, SQLHIST));
   } catch (e) { d.qres = null; d.qerr = e.message; }

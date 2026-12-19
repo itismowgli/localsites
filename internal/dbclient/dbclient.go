@@ -1076,9 +1076,10 @@ func returnsRows(q string) bool {
 	return rowsRe.MatchString(q) || strings.Contains(strings.ToUpper(q), " RETURNING ")
 }
 
-// CanChangeData: could the statement change data? Unsure means yes (WITH can start a DELETE).
+// CanChangeData: could the statement change data? Unsure means yes: WITH can start a DELETE, and a function
+// can do anything, so even count(*) counts.
 func CanChangeData(q string) bool {
-	return !plainReadRe.MatchString(q) || sideEffectRe.MatchString(q) || dataWordRe.MatchString(q)
+	return !plainReadRe.MatchString(q) || sideEffectRe.MatchString(q) || dataWordRe.MatchString(q) || strings.Contains(q, "(")
 }
 func looksLikeWrite(q string) bool { return writeRe.MatchString(q) }
 

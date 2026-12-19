@@ -18,14 +18,16 @@ func TestAutoBackupNeedsDiskSpace(t *testing.T) {
 func TestWhichQueriesGetABackup(t *testing.T) {
 	for q, want := range map[string][2]bool{ // can change data, always its own backup
 		"SELECT 1":                         {false, false},
+		"SELECT tidy_up()":                 {true, false}, // a function can change data
+		"UPDATE posts SET a='where am i'":  {true, true},
 		"select * from posts where id = 2": {false, false},
 		"INSERT INTO posts VALUES (1)":     {true, false},
-		"UPDATE posts SET a=1 WHERE id=2":  {true, false},
+		"UPDATE posts SET a=1 WHERE id=2":  {true, true},
 		"UPDATE posts SET a=1":             {true, true},
 		"delete from posts":                {true, true},
 		"/* tidy */ DROP TABLE posts":      {true, true},
 		"-- x\nTRUNCATE posts":             {true, true},
-		"WITH x AS (SELECT 1) DELETE FROM posts WHERE id IN (SELECT * FROM x)": {true, false},
+		"WITH x AS (SELECT 1) DELETE FROM posts WHERE id IN (SELECT * FROM x)": {true, true},
 		"EXPLAIN ANALYZE DELETE FROM posts":                                    {true, true},
 		"CALL tidy()":                                                          {true, false},
 	} {
