@@ -199,3 +199,28 @@ func TestNewProjectTrust(t *testing.T) {
 		}
 	}
 }
+
+// Go reads field names in any letter case, so a spelling the approval check doesn't know must not get through.
+func TestUnusualFieldNamesAreRefused(t *testing.T) {
+	s := &Server{E: &engine.Engine{P: paths.Paths{Logs: t.TempDir()}}, token: "tok"}
+	for method, bodies := range map[string][]string{
+		"sites.update":    {`{"folder":"x","Command":"y"}`, `{"folder":"x","ENV_VARS":{}}`, `{"folder":"x","\u212aind":"node"}`},
+		"settings.update": {`{"Sites_Root":"/"}`, `{"\u017ftart_at_login":true}`},
+		"db.import":       {`{"name":"shop","Name":"other"}`},
+	} {
+		for _, body := range bodies {
+			r := httptest.NewRequest("POST", "/call/"+method, strings.NewReader(body))
+			r.SetPathValue("method", method)
+			r.Header.Set("Authorization", "Bearer tok")
+			r.Header.Set("X-LocalSites-Client", "mcp")
+			w := httptest.NewRecorder()
+			s.handle(w, r)
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "lower case") {
+				t.Errorf("%s %s: %d %s", method, body, w.Code, w.Body)
+			}
+		}
+	}
+	if !plainFields([]byte(`{"folder":"x","env_vars":{"NODE_ENV":"test"}}`)) || !plainFields(nil) {
+		t.Error("an ordinary request is refused")
+	}
+}

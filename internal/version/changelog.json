@@ -8,11 +8,13 @@
       "The menu of a service on the Overview page stops only that service; it starts again when a project needs it",
       "A service left running from 1.8.1 after installing a new version by hand is stopped first, so two never run on the same data",
       "Data browser: typing in a filter is no longer cut off when the rows reload, and a slow older answer no longer replaces newer rows",
-      "The PHP row on the Overview page counts only the projects PHP serves, and says Stopped when it is"
+      "The PHP row on the Overview page counts only the projects PHP serves, and says Stopped when it is",
+      "Agents and scripts can no longer get around the approval that some settings need, such as a project's start command"
     ],
     "kinds": [
       "improved",
       "improved",
+      "fixed",
       "fixed",
       "fixed",
       "fixed"
