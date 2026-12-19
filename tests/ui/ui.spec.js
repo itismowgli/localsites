@@ -337,6 +337,28 @@ test('settings: php.ini change saves and reaches the server; bad values show nex
   await page.locator('[data-cmd="setrevert"]').click();
 });
 
+test('a refresh that lands while you are in a field keeps the cursor there', async ({ page }) => {
+  await page.goto('/#settings');
+  await page.locator('[data-setsec="php"]').click();
+  const f = page.locator('[data-setting="php_ini.memory_limit"]');
+  await expect(f).toBeVisible();
+  // a refresh starts, and its answer takes a while
+  let release, asked; const held = new Promise(r => { release = r; }), started = new Promise(r => { asked = r; });
+  await page.route('**/__call/sites.list', async r => { asked(); await held; await r.continue(); });
+  await call(page, 'sites.update', { folder: 'hello', php: '8.5' });
+  await started;
+  await f.click();
+  await page.keyboard.type('00M');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await f.evaluate(el => { el.dataset.old = '1'; });
+  release();
+  await expect(page.locator('[data-old]')).toHaveCount(0); // the page was drawn again
+  await page.keyboard.type('3');
+  await expect(f).toHaveValue('300M');
+  await page.unroute('**/__call/sites.list');
+  await page.locator('[data-cmd="setrevert"]').click();
+});
+
 test('settings: appearance switch', async ({ page }) => {
   await page.goto('/#settings');
   await page.locator('[data-theme-set="light"]').click();
