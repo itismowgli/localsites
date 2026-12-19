@@ -29,7 +29,11 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
   await expect(page.locator('#statusbar')).toContainText('Apache');
 });
-test.afterEach(async ({ page }) => { expect(page.errors, 'page errors').toEqual([]); });
+test.afterEach(async ({ page }, info) => {
+  // a failed run says what the app's own health checks found: the screenshot only shows how many
+  if (info.status !== info.expectedStatus) console.log('health checks:', await page.evaluate(() => JSON.stringify(Object.entries(window.__localsites.state().checks).map(([f, c]) => [f, c.filter(x => x.status === 'fail')]))).catch(() => 'not available'));
+  expect(page.errors, 'page errors').toEqual([]);
+});
 
 test('boots cleanly and never overwrites the Wails bridge globals', async ({ page }) => {
   // Regression: a top-level function named go() once replaced window.go and broke the Mac app
