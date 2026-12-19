@@ -225,12 +225,16 @@ func (e *Engine) Sites() []SiteView {
 				}
 			}
 		}
-		if ps, err := config.LoadProject(c.Path); err != nil {
+		if ps, err := config.LoadProject(c.Path, cfg.Settings.TLD); err != nil {
 			v.Problems = append(v.Problems, err.Error())
 		} else if ps != nil {
 			v.ManagedBy = config.ProjectFile
 			if ps.Domain != "" && (parent == nil || ps.Domain != parent.Domain) { // a worktree carries its project's copy
-				v.Domain = ps.Domain
+				if o := servedAt(cfg, ps.Domain, c.ID); o != "" {
+					v.Problems = append(v.Problems, config.ProjectFile+" asks for "+ps.Domain+", which "+o+" uses")
+				} else {
+					v.Domain = ps.Domain
+				}
 			}
 			if ps.PHP != "" {
 				v.PHP = ps.PHP
@@ -474,6 +478,16 @@ func loaderEnv(k string) bool {
 func validWorktreeDomain(domain, tld string) bool {
 	label, rest, ok := strings.Cut(domain, ".")
 	return ok && config.ValidDomain(label+"."+tld, tld) && config.ValidDomain(rest, tld)
+}
+
+// servedAt is the other project that is switched on at domain, if any.
+func servedAt(cfg config.Config, domain, not string) string {
+	for id, s := range cfg.Sites {
+		if id != not && s.Enabled && s.Domain == domain {
+			return id
+		}
+	}
+	return ""
 }
 
 // UpdateSite validates and saves settings for one folder.

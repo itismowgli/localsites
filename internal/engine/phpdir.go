@@ -70,7 +70,7 @@ func resolvePHP(cfg config.Config, dir string, installed []string) (version, pro
 	if s, ok := cfg.Sites[best.ID]; ok {
 		version = s.PHP
 	}
-	if ps, _ := config.LoadProject(best.Path); ps != nil && ps.PHP != "" {
+	if ps, _ := config.LoadProject(best.Path, cfg.Settings.TLD); ps != nil && ps.PHP != "" {
 		version = ps.PHP // localsites.yaml wins over the saved setting, as in Sites()
 	}
 	if version == "" {

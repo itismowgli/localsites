@@ -17,6 +17,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Data browser: typing in a filter is no longer cut off when the rows reload, and a slow older answer no longer replaces newer rows
 - The PHP row on the Overview page counts only the projects PHP serves, and says Stopped when it is
 - Agents and scripts can no longer get around the approval that some settings need, such as a project's start command
+- Values in a project's localsites.yaml are checked before they are used, and it can't take the address of another project that is switched on
 
 ## 1.8.2 (2026-12-13): One background service at a time
 
