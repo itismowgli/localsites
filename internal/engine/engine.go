@@ -229,6 +229,9 @@ func (e *Engine) Sites() []SiteView {
 			v.Problems = append(v.Problems, err.Error())
 		} else if ps != nil {
 			v.ManagedBy = config.ProjectFile
+			if v.PullRequest != 0 {
+				ps.Domain, ps.Database = "", "" // its author doesn't choose an address or a database here
+			}
 			if ps.Domain != "" && (parent == nil || ps.Domain != parent.Domain) { // a worktree carries its project's copy
 				if o := servedAt(cfg, ps.Domain, c.ID); o != "" {
 					v.Problems = append(v.Problems, config.ProjectFile+" asks for "+ps.Domain+", which "+o+" uses")
