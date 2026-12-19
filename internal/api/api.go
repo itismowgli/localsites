@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -407,6 +408,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	var res any
 	var err error
 	switch {
+	case !trusted && !plainFields(body):
+		err = errors.New("field names must be written as documented, in lower case")
 	case method == "events.wait":
 		var w struct {
 			Since uint64 `json:"since"`
@@ -1197,6 +1200,21 @@ func personOnly(method string) bool {
 		return true
 	}
 	return false
+}
+
+var fieldName = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// plainFields: every field is named the way the checks below (and the approval prompt) look for it. Go also
+// reads "Command" into command, so any other spelling would slip past them.
+func plainFields(body []byte) bool {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(body, &m) // what isn't an object is refused when the call reads it
+	for k := range m {
+		if !fieldName.MatchString(k) {
+			return false
+		}
+	}
+	return true
 }
 
 func needsApproval(trusted bool, method string, body []byte) bool {
