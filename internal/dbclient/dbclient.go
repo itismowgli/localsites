@@ -1067,11 +1067,18 @@ var (
 	// these PostgreSQL functions end sessions, write files, change sequences or reach other servers
 	// (a read-only transaction doesn't stop them)
 	sideEffectRe = regexp.MustCompile(`(?is)\binto\s+(outfile|dumpfile)\b|\b(pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|dblink_exec|dblink_connect|dblink|lo_export|lo_import|lo_unlink|pg_file_write|pg_file_unlink|pg_advisory_lock|pg_advisory_xact_lock|pg_try_advisory_lock|pg_notify|set_config|nextval|setval|load_file)\s*\(`)
+	plainReadRe  = regexp.MustCompile(`(?is)^\s*(select|show|describe|desc|explain|with|values|table)\b`)
+	dataWordRe   = regexp.MustCompile(`(?i)\b(insert|update|delete|replace|merge|into|drop|truncate|alter|create|call)\b`)
 	writeRe      = regexp.MustCompile(`(?is)^\s*(insert|update|delete|replace|create|alter|drop|truncate|rename|grant|revoke)\b`)
 )
 
 func returnsRows(q string) bool {
 	return rowsRe.MatchString(q) || strings.Contains(strings.ToUpper(q), " RETURNING ")
+}
+
+// CanChangeData: could the statement change data? Unsure means yes (WITH can start a DELETE).
+func CanChangeData(q string) bool {
+	return !plainReadRe.MatchString(q) || sideEffectRe.MatchString(q) || dataWordRe.MatchString(q)
 }
 func looksLikeWrite(q string) bool { return writeRe.MatchString(q) }
 

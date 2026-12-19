@@ -145,10 +145,10 @@ var Methods = []Method{
 	{Name: "data.rows", Description: "Rows of a table, paged, sorted and filtered (read-only)", Sensitive: true, Params: []Param{pConnID, pSchema, pTable,
 		{Name: "limit", Type: "integer"}, {Name: "offset", Type: "integer"}, {Name: "order_by", Type: "string"}, {Name: "desc", Type: "boolean"},
 		{Name: "filters", Type: "array", Description: "[{column, op (eq|ne|contains|starts|gt|lt|null|notnull), value}]"}}},
-	{Name: "data.query", Description: "Run one SQL statement. Read-only unless the connection allows changes and allow_write is true", Mutates: true, Destructive: true, Sensitive: true, Params: []Param{pConnID, pSchema,
+	{Name: "data.query", Description: "Run one SQL statement. Before one that can change data, LocalSites' own databases are backed up (see db.backups and pg.backups). Read-only unless the connection allows changes and allow_write is true", Mutates: true, Destructive: true, Sensitive: true, Params: []Param{pConnID, pSchema,
 		{Name: "sql", Type: "string", Required: true}, {Name: "allow_write", Type: "boolean"}}},
 	{Name: "data.preview", Description: "Show the SQL that saving staged row edits would run", Sensitive: true, Params: dataChanges},
-	{Name: "data.save", Description: "Save staged row edits in one transaction (each update/delete must match exactly one row)", Mutates: true, Destructive: true, Sensitive: true, Params: dataChanges},
+	{Name: "data.save", Description: "Save staged row edits in one transaction, after a backup of LocalSites' own databases (each update/delete must match exactly one row)", Mutates: true, Destructive: true, Sensitive: true, Params: dataChanges},
 	{Name: "git.status", Description: "A project's branch, upstream, ahead/behind and changed files", Params: []Param{pFolder}},
 	{Name: "git.hosting", Description: "Open pull requests and recent CI runs for the project's current branch (GitHub, through the gh CLI's login)", Params: []Param{pFolder}},
 	{Name: "git.branches", Description: "Local and remote branches of a project", Params: []Param{pFolder}},
@@ -266,6 +266,9 @@ var Methods = []Method{
 	{Name: "pg.create", Description: "Create a database in the PostgreSQL add-on", Mutates: true, Params: []Param{pDB}},
 	{Name: "pg.export", Approve: true, Description: "Export a PostgreSQL add-on database to a .sql or .sql.gz file", Mutates: true, Params: []Param{pDB, pFile, pMode, pOverwrite}},
 	{Name: "pg.import", Description: "Load a .sql, .sql.gz or .zip file into a PostgreSQL add-on database (backed up first)", Mutates: true, Destructive: true, Params: []Param{pDB, pFile}},
+	{Name: "pg.backup", Description: "Write a compressed backup of a PostgreSQL add-on database and return its file path", Mutates: true, Params: []Param{pDB}},
+	{Name: "pg.backups", Description: "Saved backups of a PostgreSQL add-on database, newest first", Params: []Param{pDB}},
+	{Name: "pg.restore", Description: "Replace a PostgreSQL add-on database with one of its backups (what is there now is backed up first)", Mutates: true, Destructive: true, Params: []Param{pDB, pFile}},
 	{Name: "pg.duplicate", Description: "Copy a PostgreSQL add-on database into a new one", Mutates: true, Params: []Param{pDB, pNewName}},
 	{Name: "pg.empty", Description: "Remove every table from a PostgreSQL add-on database (backed up first)", Mutates: true, Destructive: true, Params: []Param{pDB}},
 	{Name: "pg.drop", Description: "Delete a PostgreSQL add-on database (backed up first)", Mutates: true, Destructive: true, Params: []Param{pDB}},
@@ -413,6 +416,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
+	case !trusted && withoutBackup(body):
+		err = errors.New("only the person using LocalSites can change data without a backup, in the app")
 	case method == "events.wait":
 		var w struct {
 			Since uint64 `json:"since"`
@@ -503,6 +508,7 @@ type args struct {
 	Mode           string   `json:"mode"`
 	Overwrite      bool     `json:"overwrite"`
 	NewName        string   `json:"new_name"`
+	NoBackup       bool     `json:"no_backup"`
 	AppPID         int      `json:"app_pid"`
 	Then           string   `json:"then"`
 	Bundle         bool     `json:"bundle"`
@@ -707,7 +713,7 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		if method == "data.preview" {
 			return e.Data.Preview(a.ID, ch)
 		}
-		return e.Data.SaveChanges(a.ID, ch)
+		return e.SaveRows(a.ID, ch, a.NoBackup)
 	case "git.hosting", "git.pull_requests", "git.status", "git.branches", "git.log", "git.fetch", "git.pull", "git.checkout", "git.branch",
 		"git.push", "git.commit", "git.stash", "git.stash_pop", "git.stash_list", "git.discard", "git.diff":
 		return e.Git(method, a.Folder, engine.GitParams{Name: a.Name, Lines: a.Lines, Message: a.Message, File: a.File, Files: a.Files, SetUpstream: a.SetUpstream, Stash: a.Stash})
@@ -745,7 +751,7 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 	case "data.query":
 		var r dbclient.QueryRequest
 		_ = json.Unmarshal(body, &r)
-		return e.Data.Query(a.ID, r)
+		return e.RunQuery(a.ID, r, a.NoBackup)
 	case "version":
 		return map[string]any{"version": version.Version, "changelog": version.Changelog()}, nil
 	case "terminal.status":
@@ -828,6 +834,14 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		return e.Backups(a.Name)
 	case "db.restore":
 		log, err := e.RestoreBackup(a.Name, a.File)
+		return map[string]any{"log": log}, err
+	case "pg.backups":
+		return e.PGBackups(a.Name)
+	case "pg.backup":
+		f, err := e.PGBackup(a.Name)
+		return map[string]string{"file": f}, err
+	case "pg.restore":
+		log, err := e.PGRestore(a.Name, a.File)
 		return map[string]any{"log": log}, err
 	case "db.duplicate":
 		log, err := e.DuplicateDatabase(a.Name, a.NewName)
@@ -1223,6 +1237,14 @@ func (s *Server) changesPullRequest(method string, body []byte) bool {
 		a.Name = "" // a branch only there
 	}
 	return a.Folder != "" && s.E.PullRequestCode(a.Folder, a.Branch, a.Base, a.Name)
+}
+
+func withoutBackup(body []byte) bool {
+	var a struct {
+		NoBackup bool `json:"no_backup"`
+	}
+	_ = json.Unmarshal(body, &a)
+	return a.NoBackup
 }
 
 var fieldName = regexp.MustCompile(`^[a-z0-9_]+$`)

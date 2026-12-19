@@ -62,6 +62,8 @@ type Engine struct {
 	pgList       []string          // PostgreSQL add-on databases (see pgtools.go)
 	updOnce      sync.Once
 
+	autoMu      sync.Mutex // automatic backups, see autobackup.go
+	autoLast    map[string]autoBackupDone
 	wtMu        sync.Mutex // one worktree is made or forgotten at a time: its folder and its saved entry belong together
 	applyMu     sync.Mutex
 	lastRoutes  []frontdoor.Route // front door routes from the last apply

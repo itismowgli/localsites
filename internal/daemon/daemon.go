@@ -93,6 +93,7 @@ func Run() error {
 			for _, f := range e.RotateLogs() {
 				log.Printf("Rotated %s", f)
 			}
+			e.CleanAutoBackups()
 			time.Sleep(30 * time.Minute)
 		}
 	}()

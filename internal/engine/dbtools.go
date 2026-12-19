@@ -157,6 +157,7 @@ func (e *Engine) ImportFile(name, file string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.forgetAutoBackup(name)
 	// the database's own login, which can only reach this database (made now if it has none)
 	own, err := e.CreateDatabase(name)
 	if err != nil {
@@ -172,15 +173,20 @@ func (e *Engine) ImportFile(name, file string) ([]string, error) {
 	}, nil
 }
 
-// Backups lists saved backups of a database, newest first.
-func (e *Engine) Backups(name string) ([]BackupFile, error) {
+// Backups lists saved backups of a LocalSites MySQL database, newest first.
+func (e *Engine) Backups(name string) ([]BackupFile, error) { return e.backupsOf("", name) }
+
+// PGBackups does the same for a database of the PostgreSQL add-on.
+func (e *Engine) PGBackups(name string) ([]BackupFile, error) { return e.backupsOf("pg-", name) }
+
+func (e *Engine) backupsOf(prefix, name string) ([]BackupFile, error) {
 	if !config.ValidDatabaseName(name) {
 		return nil, errors.New("invalid database name")
 	}
-	files, _ := filepath.Glob(filepath.Join(e.P.Backups, name+"-*.sql.gz"))
+	files, _ := filepath.Glob(filepath.Join(e.P.Backups, prefix+name+"-*.sql.gz"))
 	out := []BackupFile{}
 	for _, f := range files {
-		rest := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), name+"-"), ".sql.gz")
+		rest := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), prefix+name+"-"), ".sql.gz")
 		if len(rest) > 15 && rest[15] == '-' { // "-2": a second backup in the same second
 			rest = rest[:15]
 		}
@@ -214,18 +220,19 @@ func (e *Engine) RestoreBackup(name, file string) ([]string, error) {
 	if chosen == nil {
 		return nil, errors.New("that backup isn't in the list for this database")
 	}
-	before, err := e.backupNote(name, "before restoring "+chosen.Name)
-	if err != nil {
-		return nil, err
-	}
-	if err := e.recreate(name); err != nil {
-		return nil, err
-	}
 	r, err := sqlfile.Open(chosen.File)
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
+	before, err := e.backupNote(name, "before restoring "+chosen.Name)
+	if err != nil {
+		return nil, err
+	}
+	e.forgetAutoBackup(name)
+	if err := e.recreate(name); err != nil {
+		return nil, err
+	}
 	_, m, pw, err := e.admin()
 	if err != nil {
 		return nil, err
@@ -255,6 +262,7 @@ func (e *Engine) EmptyDatabase(name string) ([]string, error) {
 	if err := e.checkDB(name); err != nil {
 		return nil, err
 	}
+	e.forgetAutoBackup(name)
 	before, err := e.backupNote(name, "before emptying")
 	if err != nil {
 		return nil, err
@@ -304,6 +312,7 @@ func (e *Engine) DropDatabase(name string) ([]string, error) {
 	if err := e.checkDB(name); err != nil {
 		return nil, err
 	}
+	e.forgetAutoBackup(name)
 	before, err := e.backupNote(name, "before deleting")
 	if err != nil {
 		return nil, err

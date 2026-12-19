@@ -966,10 +966,59 @@ test('data browser: Edit mode stages changes, shows the SQL, saves in one go', a
   await page.locator('[data-cmd="dreview"]').click();
   await expect(page.locator('#keysDialog .sqlprev')).toContainText("UPDATE");
   await expect(page.locator('#keysDialog .sqlprev')).toContainText("DELETE");
+  await expect(page.locator('#keysDialog')).toContainText('No backup is made for this server.');
   await page.locator('#keysDialog [data-dlg="ok"]').click();
   await expect.poll(async () => (await call(page, 'data.query', { id, sql: "SELECT group_concat(name) FROM items" })).rows[0][0]).toBe('bolt M6');
   await expect(page.locator('table.grid tbody tr')).toHaveCount(1);
   await call(page, 'data.connection.delete', { id });
+});
+
+test('data browser: a change is backed up first, and can be put back', async ({ page }) => {
+  const shot = async (n) => { if (process.env.LS_SHOTS) for (const s of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, s); await page.waitForTimeout(250); await page.screenshot({ path: path.join(process.env.LS_SHOTS, `${n}-${s}.png`) }); } };
+  await call(page, 'db.drop', { name: 'backdb' }).catch(() => {});
+  await call(page, 'db.create', { name: 'backdb' });
+  const id = 'localsites', q = (sql) => call(page, 'data.query', { id, schema: 'backdb', sql, allow_write: true });
+  await call(page, 'data.readonly', { id, read_only: false });
+  await q('CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(40))');
+  await q("INSERT INTO items VALUES (1, 'bolt'), (2, 'nut')");
+  await page.goto('/#databases'); await page.reload();
+  await page.locator('tr[data-dbopen="backdb"]').click();
+  await page.locator('.tlist [data-dtable="items"]').click();
+  await expect(page.locator('table.grid tbody tr')).toHaveCount(2);
+  await page.locator('[data-dtab="sql"]').click();
+  await expect(page.locator('#dBackupNote')).toHaveText('A backup is made first.');
+  await page.locator('#dAllowWrite').check();
+  await page.locator('#dSQL').fill("UPDATE items SET name = 'oops'");
+  await page.locator('[data-cmd="drun"]').click();
+  const back = page.locator('#toasts [data-dbputback]');
+  await expect(back).toHaveText('Put it back', { timeout: 30_000 });
+  await shot('query');
+  await back.click();
+  await expect(page.locator('#keysDialog')).toContainText('Restore backdb?');
+  await shot('restore');
+  await page.locator('#keysDialog [data-dlg="ok"]').click();
+  await expect.poll(async () => (await q('SELECT name FROM items ORDER BY id')).rows.map(r => r[0]).join(), { timeout: 30_000 }).toBe('bolt,nut');
+  // no backup: nothing changes until the person says so
+  let tries = 0;
+  await page.route('**/__call/data.query', (r) => {
+    const b = JSON.parse(r.request().postData());
+    if (b.no_backup || !/DELETE/.test(b.sql)) return r.continue();
+    tries++; return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Nothing was changed, because the backup before it failed: the disk is full' }) });
+  });
+  await page.locator('#dSQL').fill('DELETE FROM items WHERE id = 1');
+  await page.locator('[data-cmd="drun"]').click();
+  await expect(page.locator('#keysDialog')).toContainText('Go on without a backup?');
+  await shot('without');
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  await expect(page.locator('[role="alert"]').first()).toContainText('the disk is full');
+  expect((await q('SELECT count(*) FROM items')).rows[0][0]).toBe('2');
+  await page.locator('[data-cmd="drun"]').click();
+  await page.locator('#keysDialog [data-dlg="ok"]').click();
+  await expect.poll(async () => (await q('SELECT count(*) FROM items')).rows[0][0]).toBe('1');
+  expect(tries).toBe(2);
+  await page.unroute('**/__call/data.query');
+  await call(page, 'data.readonly', { id, read_only: true });
+  await call(page, 'db.drop', { name: 'backdb' });
 });
 
 test('git panel shows branch, changes, branches and history', async ({ page }) => {

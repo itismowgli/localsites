@@ -691,7 +691,7 @@ function describe(a) {
     case 'db.empty': case 'pg.empty': return `Emptied database ${p.name || ''}`.trim();
     case 'db.import': case 'pg.import': case 'data.import': return 'Imported data';
     case 'db.export': case 'pg.export': case 'data.export': return 'Exported data';
-    case 'db.restore': return 'Restored a backup';
+    case 'db.restore': case 'pg.restore': return 'Restored a backup';
     case 'data.save': return 'Saved table changes';
     case 'share.start': return `Shared ${name || 'a project'}`;
     case 'share.stop': return 'Stopped sharing';
@@ -2709,10 +2709,19 @@ async function importFlow(label, backedUp, call) {
   return r?.kind !== 'err' && !!r;
 }
 const sizeOf = (b) => b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
-async function backupsDialog(name) {
-  const list = await act(() => bridge.call('db.backups', { name }), 'Backups'); if (!list) return;
+// Replace a database with one of its backups, after asking
+async function restoreBackup(kind, name, file, time) {
+  if (!await confirmBox(`Restore ${name}?`, `${name} goes back to how it was on ${new Date(time).toLocaleString()}. Every change since then is undone, including what your site saved. What is there now is backed up first.`, 'Restore')) return;
+  const r = await longOp(`Restoring ${name}`, async () => { const out = await bridge.call(kind === 'pg' ? 'pg.restore' : 'db.restore', { name, file }); return { text: (out?.log || []).join('\n') || `${name} restored` }; });
+  if (r?.kind === 'err') return;
+  await loadDBs(); render();
+  if (cur().view === 'data' && D().table) await dataLoadRows();
+}
+async function backupsDialog(name, kind = 'mysql') {
+  const pre = kind === 'pg' ? 'pg' : 'db';
+  const list = await act(() => bridge.call(pre + '.backups', { name }), 'Backups'); if (!list) return;
   const ov = $('#keysOverlay'), box = $('#keysDialog');
-  box.innerHTML = `<h3>Backups of ${esc(name)}</h3><p class="note">Made with Back up now, and automatically before imports, restores, emptying and deleting. Restoring backs up what is there first.</p>
+  box.innerHTML = `<h3>Backups of ${esc(name)}</h3><p class="note">Made with Back up now, and automatically before imports, restores, emptying, deleting, row edits and queries that change data. Those for row edits and queries are kept for 7 days. Restoring backs up what is there first.</p>
     ${list.length ? `<div class="bk-list">${list.map(b => `<div class="bk"><div><div>${esc(new Date(b.time).toLocaleString())}</div><div class="note">${esc(sizeOf(b.bytes))}${b.note ? ' · ' + esc(b.note) : ''}</div></div>${UI.btn('Restore', { attrs: `data-r="restore" data-file="${esc(b.file)}"` })}</div>`).join('')}</div>` : '<p class="note">No backups yet.</p>'}
     <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-r="now">${icon.backup}Back up now</button><button class="btn primary" data-r="close">Close</button></div>`;
   ov.classList.add('open');
@@ -2720,12 +2729,10 @@ async function backupsDialog(name) {
   ov.onmousedown = (e) => { if (e.target === ov) close(); };
   box.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   box.querySelector('[data-r="close"]').onclick = close;
-  box.querySelector('[data-r="now"]').onclick = async () => { close(); const r = await longOp(`Backing up ${name}`, async () => ({ text: 'Backup saved: ' + baseName((await bridge.call('db.backup', { name })).file) })); if (r?.kind !== 'err') backupsDialog(name); };
+  box.querySelector('[data-r="now"]').onclick = async () => { close(); const r = await longOp(`Backing up ${name}`, async () => ({ text: 'Backup saved: ' + baseName((await bridge.call(pre + '.backup', { name })).file) })); if (r?.kind !== 'err') backupsDialog(name, kind); };
   box.querySelectorAll('[data-r="restore"]').forEach(b => { b.onclick = async () => {
     close();
-    if (!await confirmBox(`Restore ${name}?`, `${name} is replaced with the backup from ${new Date(list.find(x => x.file === b.dataset.file).time).toLocaleString()}. What is there now is backed up first.`, 'Restore')) return;
-    const r = await longOp(`Restoring ${name}`, async () => { const out = await bridge.call('db.restore', { name, file: b.dataset.file }); return { text: (out?.log || []).join('\n') || `${name} restored` }; });
-    if (r?.kind !== 'err') { await loadDBs(); render(); }
+    await restoreBackup(kind, name, b.dataset.file, list.find(x => x.file === b.dataset.file).time);
   }; });
   box.querySelector('[data-r="close"]').focus();
 }
@@ -2739,7 +2746,7 @@ function showDbMenu(anchor, kind, name) {
     kind === 'pg' ? item('copyurl', 'copy', 'Copy connection URL') : '',
     '<hr>',
     item('export', 'download2', 'Export…'), item('import', 'import', 'Import SQL file…'),
-    kind === 'mysql' ? item('backups', 'history2', 'Backups and restore…') : '',
+    item('backups', 'history2', 'Backups and restore…'),
     '<hr>',
     item('duplicate', 'copy', 'Duplicate…'), item('empty', 'eraser', 'Empty…'), item('drop', 'trash', 'Delete…', 'class="danger"'),
   ].join('').replace(/^<hr>|<hr>(?=<hr>)/g, ''));
@@ -2751,7 +2758,7 @@ async function dbAction(action, kind, name) {
     case 'copyurl': { const port = (S.status?.addons || []).find(a => a.id === 'postgres')?.port || 5433; await act(() => bridge.copy(`postgresql://postgres@127.0.0.1:${port}/${name}`)); return toast('Connection URL copied'); }
     case 'export': return exportFlow(label, name, (o) => bridge.call(api + '.export', { name, ...o }));
     case 'import': if (await importFlow(label, `A backup of ${name} is made first, so you can undo this from Backups.`, (file) => bridge.call(api + '.import', { name, file }))) await after(); return;
-    case 'backups': return backupsDialog(name);
+    case 'backups': return backupsDialog(name, kind);
     case 'duplicate': {
       const nn = await askText(`Duplicate ${name}`, `${name}_copy`, 'Duplicate'); if (!nn) return;
       const r = await act(() => bridge.call(api + '.duplicate', { name, new_name: nn }), 'Duplicate'); if (r) { logToast(r); await after(); } return;
@@ -2790,6 +2797,17 @@ function viewDatabases() {
 /* --- data (database browser) --- */
 const D = () => S.data;
 const dcall = (m, p = {}) => bridge.call(m, { id: D().conn, ...p });
+// LocalSites backs up its own databases before a change; on other servers there is no backup, and the window says so
+const ownServer = () => D().conn === 'localsites' || D().conn.startsWith('localsites-pg-');
+const backupNote = () => ownServer() ? 'A backup is made first.' : 'No backup is made for this server.';
+// A change that gets a backup first. When the backup fails nothing was changed, and the person may go on without it.
+async function dchange(method, p) {
+  try { return await dcall(method, p); } catch (e) {
+    if (!/^Nothing was changed, because the backup/.test(e.message) || !await confirmBox('Go on without a backup?', `${e.message}. Without a backup this change can’t be undone.`, 'Change without a backup')) throw e;
+    return dcall(method, { ...p, no_backup: true });
+  }
+}
+const putBack = (res) => { const b = res.backups?.find(x => x.database === (D().conn === 'localsites' ? D().schema : x.database)) || res.backups?.[0]; return b ? { label: 'Put it back', attrs: `data-dbputback="${esc([b.kind, b.database, b.file].join('|'))}"` } : null; };
 const pending = () => { const e = D().ed; return Object.keys(e.upd).length + e.del.size + e.ins.length; };
 // Ask before throwing away staged edits (table switch, paging, sort, filter, leaving Edit)
 async function guardEdits() {
@@ -2866,7 +2884,8 @@ async function dataRunSQL() {
   if (!d.sql.trim() || d.busy) return;
   d.busy = true; d.qerr = ''; d.ac = null; renderView();
   try {
-    d.qres = await dcall('data.query', { schema: d.schema, sql: d.sql, allow_write: d.allowWrite });
+    d.qres = await dchange('data.query', { schema: d.schema, sql: d.sql, allow_write: d.allowWrite });
+    if (d.qres.backups) toast('The query ran. A backup from before it is kept.', 'ok', putBack(d.qres));
     const h = store.get('sqlHistory', []).filter(x => x.sql !== d.sql.trim());
     h.unshift({ sql: d.sql.trim(), conn: d.conn, schema: d.schema, at: Date.now() }); store.set('sqlHistory', h.slice(0, SQLHIST));
   } catch (e) { d.qres = null; d.qerr = e.message; }
@@ -2956,14 +2975,14 @@ async function reviewAndSave() {
   if (!sql) return;
   const n = ch.updates.length + ch.deletes.length + ch.inserts.length;
   const ok = await dialog(`<h3>Save ${plural(n, 'change')} to ${esc(D().table)}?</h3>
-    <p class="note">These statements run in one transaction. If any row changed or disappeared since you loaded it, nothing is saved.</p>
+    <p class="note">These statements run in one transaction. If any row changed or disappeared since you loaded it, nothing is saved. ${backupNote()}</p>
     <pre class="mini sqlprev">${esc(sql.join('\n'))}</pre>
     ${ch.deletes.length ? `<p class="note warn">${icon.alert} ${plural(ch.deletes.length, 'row')} will be deleted.</p>` : ''}
     <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Keep editing</button><button class="btn primary ${ch.deletes.length ? 'danger-fill' : ''}" data-dlg="ok">Save ${plural(n, 'change')}</button></div>`);
   if (!ok) return;
-  const res = await act(() => dcall('data.save', ch), 'Save');
+  const res = await act(() => dchange('data.save', ch), 'Save');
   if (!res) return;
-  toast(`Saved to ${D().table}: ${[res.updated && res.updated + ' updated', res.inserted && res.inserted + ' added', res.deleted && res.deleted + ' deleted'].filter(Boolean).join(', ')} · ${res.ms} ms`);
+  toast(`Saved to ${D().table}: ${[res.updated && res.updated + ' updated', res.inserted && res.inserted + ' added', res.deleted && res.deleted + ' deleted'].filter(Boolean).join(', ')} · ${res.ms} ms`, 'ok', putBack(res));
   D().ed = newEdits();
   await dataLoadRows();
   D().tables = await act(() => dcall('data.tables', { schema: D().schema })) || D().tables; renderView();
@@ -3383,7 +3402,7 @@ function viewData() {
       body = `<div class="sqlbox"><div class="sqlwrap"><textarea id="dSQL" class="sql" spellcheck="false" autocomplete="off" placeholder="SELECT * FROM ${esc(d.table || 'table')} LIMIT 50   (${MOD}↵ to run, Tab to complete)">${esc(d.sql)}</textarea><div class="acbox" id="acBox" hidden></div></div>
         <div class="dbar"><button class="btn primary" data-cmd="drun" ${d.busy ? 'disabled' : ''}>${icon.play}Run</button><span class="note">${MOD}↵</span>
           <button class="btn ghost sm" data-cmd="dhistory">${icon.history2}History</button>
-          ${conn && !conn.read_only ? `<label class="form-row note" style="gap:6px"><input type="checkbox" id="dAllowWrite" ${d.allowWrite ? 'checked' : ''}> Allow this query to change data</label>` : '<span class="note">Read-only: queries can’t change anything.</span>'}
+          ${conn && !conn.read_only ? `<label class="form-row note" style="gap:6px"><input type="checkbox" id="dAllowWrite" ${d.allowWrite ? 'checked' : ''}> Allow this query to change data</label><span class="note" id="dBackupNote">${backupNote()}</span>` : '<span class="note">Read-only: queries can’t change anything.</span>'}
           <span class="spacer"></span>${d.qres ? `<span class="note">${d.qres.columns ? `${d.qres.rows.length.toLocaleString()} row${d.qres.rows.length === 1 ? '' : 's'}${d.qres.truncated ? ' (first 1,000)' : ''}` : ''} · ${d.qres.ms} ms</span><button class="tb-btn" data-cmd="dexportq" title="Export result">${icon.download2}</button>` : ''}</div></div>
         ${d.qerr ? `<p class="note warn" role="alert" style="padding:12px 20px">${esc(d.qerr)}</p>` : grid(d.qres, false)}`;
     }
@@ -3488,7 +3507,8 @@ const LOCKED = {
   'db.drop': 'Backed up first: restore it from Databases → Backups', 'db.empty': 'Backed up first: restore it from Databases → Backups',
   'db.import': 'Backed up first: restore it from Databases → Backups', 'db.restore': 'What was there is in Databases → Backups',
   'pg.drop': 'Backed up first', 'pg.empty': 'Backed up first', 'pg.import': 'Backed up first', 'data.import': 'What was there was exported first',
-  'data.save': 'Row changes can’t be undone here', 'data.query': 'A query can’t be undone here', 'storage.clean': 'Removed files can’t come back',
+  'pg.restore': 'What was there is in Databases → Backups',
+  'data.save': 'LocalSites’ own databases are backed up first: Databases → Backups', 'data.query': 'LocalSites’ own databases are backed up before a query that changes data: Databases → Backups', 'storage.clean': 'Removed files can’t come back',
   'addons.flush': 'The cache is empty; projects refill it', 'restart': '', 'stop': 'Start services again from Services',
 };
 const undone = new Set();
@@ -4565,7 +4585,7 @@ document.addEventListener('change', (e) => {
 // The mouse's back button goes back inside the pane first, like Esc
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
-const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
+const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
@@ -4769,6 +4789,11 @@ document.addEventListener('click', async (e) => {
   if (d.suggest) { S.filter = d.suggest; renderHead(); renderView(); return $('#filter')?.focus(); }
   if (d.goarea) { document.getElementById(d.goarea)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (d.dbbackups) return backupsDialog(d.dbbackups);
+  if (d.dbputback) {
+    const [kind, name, ...f] = d.dbputback.split('|'), file = f.join('|');
+    const b = (await act(() => bridge.call(kind === 'pg' ? 'pg.backups' : 'db.backups', { name }), 'Backups'))?.find(x => x.file === file);
+    return b ? restoreBackup(kind, name, file, b.time) : toast('That backup is no longer there', 'err');
+  }
   if (d.dbmamp) return openDatabase('mamp-pro', d.dbmamp);
   if (d.rlopen) { rlOpen = rlOpen === d.rlopen ? '' : d.rlopen; return renderView(); }
   if (d.rlfilter) { rlFilter = d.rlfilter; rlOpen = ''; return renderView(); }

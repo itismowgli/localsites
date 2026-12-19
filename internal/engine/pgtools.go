@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,6 +201,14 @@ END $$;
 	return role, err
 }
 
+// PGBackup makes a backup because the person asked for one.
+func (e *Engine) PGBackup(name string) (string, error) {
+	if err := e.pgCheck(name, true); err != nil {
+		return "", err
+	}
+	return e.pgBackup(name, "")
+}
+
 // pgBackup saves a compressed dump in the backups folder ("pg-<name>-<time>.sql.gz").
 func (e *Engine) pgBackup(name, note string) (string, error) {
 	_ = os.MkdirAll(e.P.Backups, 0o700)
@@ -269,8 +279,48 @@ func (e *Engine) PGImport(name, file string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	port, _ := e.pgPort()
+	e.forgetAutoBackup("pg-" + name)
+	role, err := e.pgOwner(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.pgLoad(name, role, r); err != nil {
+		return nil, fmt.Errorf("%v. It stopped at the first error; the backup from just before is %s", err, filepath.Base(before))
+	}
+	return []string{"Imported " + filepath.Base(file) + " into " + name, "Backup made first: " + filepath.Base(before)}, nil
+}
+
+// pgLoad runs a dump as the database's owner (no superuser rights) and with psql's own commands off.
+func (e *Engine) pgLoad(name, role string, r io.Reader) error {
+	port, err := e.pgPort()
+	if err != nil {
+		return err
+	}
 	bin, err := psqlRestricted()
+	if err != nil {
+		return err
+	}
+	return run(bin, []string{"--host=" + e.pgSocketDir(), "--port=" + strconv.Itoa(port), "--username=" + role, "--dbname=" + name, "--no-password", "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--file=-"},
+		nil, sqlfile.ForPsql(r, secrets.Generate(32)), nil)
+}
+
+// PGRestore replaces a database with one of its backups, after backing up what is there now. The backup is
+// loaded into a new database first, so one that can't be loaded changes nothing.
+func (e *Engine) PGRestore(name, file string) ([]string, error) {
+	if err := e.pgCheck(name, true); err != nil {
+		return nil, err
+	}
+	list, _ := e.PGBackups(name)
+	i := slices.IndexFunc(list, func(b BackupFile) bool { return b.File == filepath.Clean(file) || b.Name == filepath.Base(file) })
+	if i < 0 {
+		return nil, errors.New("that backup isn't in the list for this database")
+	}
+	r, err := sqlfile.Open(list[i].File)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	before, err := e.pgBackup(name, "before restoring "+list[i].Name)
 	if err != nil {
 		return nil, err
 	}
@@ -278,13 +328,25 @@ func (e *Engine) PGImport(name, file string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// as the database's owner (no superuser rights) and with psql's own commands off
-	err = run(bin, []string{"--host=" + e.pgSocketDir(), "--port=" + strconv.Itoa(port), "--username=" + role, "--dbname=" + name, "--no-password", "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--file=-"},
-		nil, sqlfile.ForPsql(r, secrets.Generate(32)), nil)
-	if err != nil {
-		return nil, fmt.Errorf("%v. It stopped at the first error; the backup from just before is %s", err, filepath.Base(before))
+	tmp := "ls_restore_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=CREATE DATABASE %q OWNER %q TEMPLATE template0 ENCODING 'UTF8'", tmp, role)); err != nil {
+		return nil, err
 	}
-	return []string{"Imported " + filepath.Base(file) + " into " + name, "Backup made first: " + filepath.Base(before)}, nil
+	if err := e.pgLoad(tmp, role, r); err != nil {
+		_, _ = e.pgRun("postgres", nil, fmt.Sprintf("--command=DROP DATABASE %q WITH (FORCE)", tmp))
+		return nil, fmt.Errorf("the backup couldn't be loaded, so nothing was changed: %v", err)
+	}
+	e.forgetAutoBackup("pg-" + name)
+	e.Data.CloseConn("localsites-pg")
+	e.Data.CloseConn(PGConnID(name))
+	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=DROP DATABASE %q WITH (FORCE)", name)); err != nil {
+		_, _ = e.pgRun("postgres", nil, fmt.Sprintf("--command=DROP DATABASE %q WITH (FORCE)", tmp))
+		return nil, err
+	}
+	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=ALTER DATABASE %q RENAME TO %q", tmp, name)); err != nil {
+		return nil, fmt.Errorf("the restored data is in the database %s, which couldn't be renamed: %v", tmp, err)
+	}
+	return []string{"Restored " + name + " from " + list[i].Time.Format("2 Jan 15:04"), "What was there before is kept as " + filepath.Base(before)}, nil
 }
 
 // pgUsedBy names the apps connected to a database ("" when there are none).
@@ -329,6 +391,7 @@ func (e *Engine) PGEmpty(name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.forgetAutoBackup("pg-" + name)
 	if _, err := e.pgRun(name, nil, "--command=DROP SCHEMA public CASCADE; CREATE SCHEMA public;"); err != nil {
 		return nil, err
 	}
@@ -344,6 +407,7 @@ func (e *Engine) PGDrop(name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.forgetAutoBackup("pg-" + name)
 	e.Data.CloseConn("localsites-pg")
 	if _, err := e.pgRun("postgres", nil, fmt.Sprintf("--command=DROP DATABASE %q WITH (FORCE)", name)); err != nil {
 		return nil, err
