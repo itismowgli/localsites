@@ -25,6 +25,11 @@ func PHPIni(p FPMPool, phpDir string, mysqlPort int) string {
 	}
 	fmt.Fprintf(&b, "log_errors = On\nerror_log = %s\nsys_temp_dir = %s\nupload_tmp_dir = %s\nsession.save_path = %s\nmysqli.default_port = %d\n",
 		iniPath(p.ErrorLog), iniPath(p.TmpDir), iniPath(p.TmpDir), iniPath(p.TmpDir), mysqlPort)
+	// PHP starts fresh for each page, so it keeps its compiled code in files (PHP 8.5 has opcache built in)
+	if fileExists(filepath.Join(ext, "php_opcache.dll")) {
+		b.WriteString("zend_extension = php_opcache.dll\n")
+	}
+	fmt.Fprintf(&b, "opcache.enable = 1\nopcache.file_cache = %s\nopcache.file_cache_only = 1\nopcache.validate_timestamps = 1\nopcache.revalidate_freq = 0\n", iniPath(p.TmpDir))
 	vals := maps.Clone(PHPDefaults)
 	maps.Copy(vals, p.Overrides)
 	for _, k := range slices.Sorted(maps.Keys(vals)) {

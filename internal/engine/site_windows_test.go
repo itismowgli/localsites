@@ -41,7 +41,7 @@ func TestRealSites(t *testing.T) {
 	write("hello/front.php", `<?php echo implode(" ", [$_SERVER["REQUEST_URI"], $_SERVER["SCRIPT_NAME"], $_SERVER["PHP_SELF"], basename($_SERVER["SCRIPT_FILENAME"]), $_SERVER["HTTPS"] ?? "no", $_SERVER["REMOTE_ADDR"], $_SERVER["HTTP_HOST"]]);`)
 	write("hello/.env", "SECRET=never-served\n")
 	write("hello/post.php", `<?php echo $_POST["name"] . " " . strlen($_POST["big"]);`)
-	write("hello/slow.php", `<?php sleep(4); echo "done";`)
+	write("hello/slow.php", `<?php sleep(12); echo "done";`)
 	write("hello/ext.php", `<?php echo implode(" ", array_filter(["curl","fileinfo","gd","intl","mbstring","mysqli","openssl","pdo_mysql","pdo_sqlite","zip"], fn($e) => !extension_loaded($e))), "|", ini_get("memory_limit"), "|", php_ini_loaded_file();`)
 	write("broken/index.php", `<?php throw new Exception("boom");`)
 	write("old/public/index.php", `<?php echo "php=" . PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION . " " . ini_get("memory_limit");`)
@@ -130,7 +130,7 @@ func TestRealSites(t *testing.T) {
 	// while PHP runs, it listens on nothing
 	done := make(chan string, 1)
 	go func() { _, body := get("https://hello.test/slow.php"); done <- body }()
-	time.Sleep(2 * time.Second)
+	time.Sleep(time.Second)
 	out, err := exec.Command("powershell", "-NoProfile", "-Command",
 		`$p = @(Get-Process php-cgi); "running $($p.Count)"; "listening $(@(Get-NetTCPConnection -State Listen | Where-Object { $_.OwningProcess -in $p.Id }).Count + @(Get-NetUDPEndpoint | Where-Object { $_.OwningProcess -in $p.Id }).Count)"`).CombinedOutput()
 	if got := strings.Join(strings.Fields(string(out)), " "); got != "running 1 listening 0" {
@@ -156,6 +156,10 @@ func TestRealSites(t *testing.T) {
 			get("https://hello.test/" + page)
 		}
 		t.Logf("%s: %v a page", page, (time.Since(began) / 20).Round(time.Millisecond))
+		write("hello/"+page, `<?php echo "edited";`) // an edit shows at once, whatever PHP keeps from the last run
+		if _, body := get("https://hello.test/" + page); body != "edited" {
+			t.Errorf("%s after an edit: %.60q", page, body)
+		}
 	}
 	if n, _ := os.ReadFile(filepath.Join(e.P.Logs, "apache-error.log")); strings.Contains(string(n), "AH00428") {
 		t.Errorf("Apache's workers crashed:\n%s", tailOf(filepath.Join(e.P.Logs, "apache-error.log")))
