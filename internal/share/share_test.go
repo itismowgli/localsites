@@ -7,12 +7,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 // A stand-in tunnel client: prints an address like cloudflared does, then waits.
 func fakeProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in tunnel client is a shell script")
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "fake-tunnel")
 	os.WriteFile(bin, []byte("#!/bin/sh\necho 'starting'\necho 'INF |  https://test-abc.trycloudflare.com  |'\nsleep 60\n"), 0o755)

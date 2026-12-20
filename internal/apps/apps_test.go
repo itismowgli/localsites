@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -73,6 +74,9 @@ func TestMacFindsBundles(t *testing.T) {
 }
 
 func TestLinuxFindsCommandsAndDesktopFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux programs are found by their execute permission")
+	}
 	_, bin, apps := fakeSystem(t, "linux")
 	write(t, filepath.Join(bin, "code"), "#!/bin/sh\n", 0o755)
 	write(t, filepath.Join(bin, "subl"), "not executable", 0o644) // ignored: not a program
@@ -110,6 +114,9 @@ Exec=flatpak run dev.zed.Zed --new
 }
 
 func TestReadDesktop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux programs are found by their execute permission")
+	}
 	_, bin, apps := fakeSystem(t, "linux")
 	write(t, filepath.Join(bin, "subl"), "#!/bin/sh\n", 0o755)
 	cases := []struct {
@@ -147,6 +154,9 @@ func TestReadDesktop(t *testing.T) {
 }
 
 func TestTerminalsStartInTheFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux programs are found by their execute permission")
+	}
 	_, bin, _ := fakeSystem(t, "linux")
 	for _, b := range []string{"gnome-terminal", "kitty", "wezterm", "warp-terminal"} {
 		write(t, filepath.Join(bin, b), "#!/bin/sh\n", 0o755)

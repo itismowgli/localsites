@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,7 +38,7 @@ func TestOptions(t *testing.T) {
 	if a := strings.Join(m.Args(Options{Port: 1025, UIPort: 8025}, "/d"), " "); strings.Contains(a, "--database") {
 		t.Errorf("mail kept without asking: %s", a)
 	}
-	if a := strings.Join(m.Args(Options{Port: 1025, UIPort: 8025, KeepMail: true}, "/d"), " "); !strings.Contains(a, "--database /d/mailpit.db") {
+	if a := strings.Join(m.Args(Options{Port: 1025, UIPort: 8025, KeepMail: true}, "/d"), " "); !strings.Contains(a, "--database "+filepath.Join("/d", "mailpit.db")) {
 		t.Errorf("keep mail: %s", a)
 	}
 	v, _ := Find("valkey")

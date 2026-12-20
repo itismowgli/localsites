@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -185,7 +186,8 @@ func TestRealPanicIsCaptured(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("the child should have crashed")
 	}
-	CaptureCrashes(dir, "service") // the next start keeps the trace for collection
+	defer debug.SetCrashOutput(nil, debug.CrashOptions{}) // lets go of the file: Windows can't delete an open one
+	CaptureCrashes(dir, "service")                        // the next start keeps the trace for collection
 	s := Open(dir, "1.0.0")
 	s.Collect("")
 	list := s.List()

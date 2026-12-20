@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -88,6 +89,9 @@ func TestDefaultApps(t *testing.T) {
 }
 
 func TestDevPathOrder(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Unix folders")
+	}
 	home := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(home, ".nvm", "versions", "node", "v22.11.0", "bin"), 0o755)
 	_ = os.MkdirAll(filepath.Join(home, ".nvm", "alias"), 0o755)

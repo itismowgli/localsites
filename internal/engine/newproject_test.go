@@ -37,7 +37,7 @@ func TestNewProjectGitURLValidation(t *testing.T) {
 
 func TestNewProjectLocalRepoOnlyInsideSandbox(t *testing.T) {
 	home, outside := t.TempDir(), t.TempDir()
-	repo := filepath.Join(home, "repo.git")
+	repo := filepath.ToSlash(filepath.Join(home, "repo.git"))
 	os.MkdirAll(repo, 0o755)
 	t.Setenv("LOCALSITES_HOME", "")
 	if validateGitURL(repo) == nil {
@@ -104,7 +104,7 @@ func TestNewProjectGitProbeLocal(t *testing.T) {
 	gitIn(t, work, "add", ".")
 	gitIn(t, work, "commit", "-m", "one")
 	gitIn(t, work, "branch", "feature")
-	bare := filepath.Join(home, "bare.git")
+	bare := filepath.ToSlash(filepath.Join(home, "bare.git"))
 	gitIn(t, home, "clone", "--bare", work, bare)
 	e := &Engine{}
 	r, err := e.GitProbe(bare)

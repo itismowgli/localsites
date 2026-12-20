@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,7 @@ func TestConnectKeepsOtherSettings(t *testing.T) {
 	if servers["github"] == nil || m["other"] == nil {
 		t.Fatalf("other settings lost: %s", b)
 	}
-	if st, _ := os.Stat(cursor); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(cursor); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode changed: %v", st.Mode())
 	}
 	backups, _ := filepath.Glob(cursor + ".localsites-backup-*")
