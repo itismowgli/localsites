@@ -28,6 +28,7 @@ type Spec struct {
 type child struct {
 	spec     Spec
 	cmd      *exec.Cmd
+	group    group // the program and everything it started
 	done     chan struct{}
 	stopping bool
 	started  time.Time
@@ -83,13 +84,13 @@ func (s *Supervisor) launch(c *child) error {
 	cmd.Dir = c.spec.Dir
 	cmd.Env = append(os.Environ(), c.spec.Env...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	ownGroup(cmd)
-	if err := cmd.Start(); err != nil {
+	g, err := startGroup(cmd)
+	if err != nil {
 		logf.Close()
 		c.lastErr = err.Error()
 		return fmt.Errorf("%s: %w", c.spec.Name, err)
 	}
-	c.cmd, c.done, c.started, c.stopping = cmd, make(chan struct{}), time.Now(), false
+	c.cmd, c.group, c.done, c.started, c.stopping = cmd, g, make(chan struct{}), time.Now(), false
 	go s.wait(c, logf)
 	s.changed()
 	return nil
@@ -99,10 +100,11 @@ func (s *Supervisor) wait(c *child, logf *os.File) {
 	err := c.cmd.Wait()
 	// The main process is gone: end anything it left behind in its process group (PHP-FPM workers,
 	// Apache children), so no orphan keeps running and holding memory.
-	killGroup(c.cmd.Process.Pid)
+	c.group.kill(c.cmd.Process.Pid)
 	logf.Close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer c.group.release()
 	defer s.changed()
 	close(c.done)
 	if c.stopping || s.children[c.spec.Name] != c {
@@ -117,10 +119,10 @@ func (s *Supervisor) wait(c *child, logf *os.File) {
 		if err == nil {
 			c.lastErr = "finished"
 		}
-		killGroup(c.cmd.Process.Pid)
+		c.group.kill(c.cmd.Process.Pid)
 		return
 	}
-	killGroup(c.cmd.Process.Pid) // the crashed process's own children (e.g. PHP workers) would hold its sockets
+	c.group.kill(c.cmd.Process.Pid) // the crashed process's own children (e.g. PHP workers) would hold its sockets
 	// Crashed: restart with backoff; give up after 5 quick failures
 	if time.Since(c.started) > time.Minute {
 		c.restarts = 0
@@ -191,7 +193,11 @@ func (s *Supervisor) Stop(name string, timeout time.Duration) {
 	select {
 	case <-done:
 	case <-time.After(timeout):
-		killGroup(c.cmd.Process.Pid)
+		s.mu.Lock()
+		if c.running() { // its group is released once it has ended
+			c.group.kill(c.cmd.Process.Pid)
+		}
+		s.mu.Unlock()
 		<-done
 	}
 }
