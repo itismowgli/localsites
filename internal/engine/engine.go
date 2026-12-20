@@ -754,7 +754,7 @@ func (e *Engine) Apply() []string {
 
 	httpd, modules, mime, ok := runtime.Apache()
 	if !ok {
-		return []string{"Apache is not installed (brew install httpd)"}
+		return []string{"Apache is not installed (" + installCommand("httpd") + ")"}
 	}
 
 	// PHP-FPM: one master per PHP version, one pool per site
@@ -907,7 +907,7 @@ func (e *Engine) Apply() []string {
 	} else if e.Sup.Status(procApache).Running {
 		_ = e.Sup.Signal(procApache, proc.SigReloadApache) // graceful
 		add("Reloaded Apache")
-	} else if err := e.Sup.Start(proc.Spec{Name: procApache, Cmd: httpd, Args: []string{"-f", conf, "-DFOREGROUND"}, Log: filepath.Join(e.P.Logs, "apache-stdout.log")}); err != nil {
+	} else if err := e.Sup.Start(proc.Spec{Name: procApache, Cmd: httpd, Args: []string{"-f", conf, "-DFOREGROUND"}, Log: filepath.Join(e.P.Logs, "apache-stdout.log"), StopEvent: "ap%d_shutdown"}); err != nil {
 		add("Apache failed to start: %v", err)
 	} else {
 		add("Started Apache")
@@ -1059,7 +1059,7 @@ func (e *Engine) EnsureMySQL() error {
 	defer e.mysqlMu.Unlock()
 	m, ok := e.mysqlSvc()
 	if !ok {
-		return errors.New("MySQL 8.4 is not installed (brew install mysql@8.4)")
+		return errors.New("MySQL 8.4 is not installed (" + installCommand("mysql@8.4") + ")")
 	}
 	if err := m.WriteCnf(); err != nil {
 		return err
@@ -1085,7 +1085,7 @@ func (e *Engine) EnsureMySQL() error {
 		return m.WaitReady(pw, 10*time.Second)
 	}
 	if !e.Sup.Status(procMySQL).Running {
-		if err := e.Sup.Start(proc.Spec{Name: procMySQL, Cmd: m.Bin("mysqld"), Args: m.Args(initFile), Log: filepath.Join(e.P.Logs, "mysql-stdout.log")}); err != nil {
+		if err := e.Sup.Start(proc.Spec{Name: procMySQL, Cmd: m.Bin("mysqld"), Args: m.Args(initFile), Log: filepath.Join(e.P.Logs, "mysql-stdout.log"), StopEvent: "mysqld%d_shutdown"}); err != nil {
 			return err
 		}
 	}

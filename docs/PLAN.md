@@ -208,7 +208,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 |---|---|
 | Code compiles for Windows and Linux | ✅ |
 | Runtime providers: static PHP builds (all OSes) | ⬜ |
-| Apache / MySQL packages for Windows and Linux | ⬜ |
+| Apache, PHP and MySQL on Windows: from their makers, checked before use (`internal/programs`) | ✅ |
 | Built-in front door OS setup (Windows hosts/DNS, Linux resolved) | ⬜ |
 | Native secret stores (Windows Credential Manager, libsecret) | ⬜ | 
 | Installers: signed & notarized `.dmg`, `.msi`, `.deb/.rpm/AppImage` | ⬜ |

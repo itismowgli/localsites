@@ -23,6 +23,9 @@ type Spec struct {
 	OneShot  bool   // a job (e.g. npm install): never restarted
 	// Reload, if set, is sent to the running process instead of restarting on Ensure with a changed config.
 	Reload syscall.Signal
+	// StopEvent names the Windows event that asks this program to stop ("ap%d_shutdown", with its process id).
+	// Without one it gets Ctrl+Break, which makes Apache restart and ends MySQL before it has saved everything.
+	StopEvent string
 }
 
 type child struct {

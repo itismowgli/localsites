@@ -21,7 +21,8 @@
 | `internal/secrets` | macOS Keychain through the Security framework (cgo) when the build is signed with a fixed certificate: only the program that saved an item can read it; items saved the old way through `/usr/bin/security` move on first read (service "LocalSites passwords"), and `MoveBack` returns them before the app switches back to a version older than 1.9.0. Unsigned or ad hoc builds and `secrets.Keychain()` (release tool) use `/usr/bin/security` (values on stdin, never in `ps`). Only `ErrNotFound` means missing: use `secrets.GetOrCreate`, never generate a password after any other error. Owner-only file elsewhere until native stores land |
 | `internal/importers` | Read MAMP PRO / MAMP / XAMPP hosts; copy databases read-only and verify row by row |
 | `internal/api` | Local API (one method list shared by the app, the CLI and agents) |
-| `internal/runtime` | Finds PHP, Apache, MySQL (Homebrew now; static builds and Linux/Windows packages next) |
+| `internal/runtime` | Finds PHP, Apache, MySQL (Homebrew; on Windows what `internal/programs` installed) |
+| `internal/programs` | Windows only: downloads Apache, PHP and MySQL from their makers, checks size and SHA-256, unpacks |
 | `desktop/` | Wails app: native window using the OS web view; plain HTML/CSS/JS UI, no build step |
 
 ## Git worktrees

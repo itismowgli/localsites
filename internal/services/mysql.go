@@ -1,9 +1,12 @@
 package services
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"database/sql"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -34,11 +37,24 @@ const SQLMode = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_
 func (m MySQL) Bin(name string) string { return filepath.Join(m.Base, "bin", name) }
 
 // lowerCaseTableNames: macOS file systems are case-insensitive; 2 matches MAMP and must be set at init.
+// 1 is MySQL's own default on Windows.
 func lowerCaseTableNames() string {
-	if goruntime.GOOS == "darwin" {
+	switch goruntime.GOOS {
+	case "darwin":
 		return "2"
+	case "windows":
+		return "1"
 	}
 	return "0"
+}
+
+// resolve: root may only log in from "localhost". Windows connects to 127.0.0.1 instead of a unix socket, which
+// MySQL knows as localhost only when it may look names up; it answers for that address itself, without DNS.
+func resolve() string {
+	if goruntime.GOOS == "windows" {
+		return "# no skip-name-resolve: root may log in from \"localhost\" only"
+	}
+	return "skip-name-resolve"
 }
 
 // WriteCnf writes my.cnf. Network access is limited to 127.0.0.1; X Protocol and LOAD DATA LOCAL are off.
@@ -58,7 +74,7 @@ sql_mode = %s
 character-set-server = utf8mb4
 collation-server = utf8mb4_0900_ai_ci
 local_infile = OFF
-skip-name-resolve
+%s
 max_allowed_packet = 64M
 # Sized for local development (production defaults use ~460 MB of memory and ~200 MB of disk on day one).
 # Crash safety is unchanged: every commit is still written to disk.
@@ -78,7 +94,7 @@ table_open_cache = 400
 table_definition_cache = 400
 thread_cache_size = 4
 max_connections = 50
-`, m.Base, m.DataDir, m.Socket, m.Port, m.PIDFile, m.LogFile, lowerCaseTableNames(), SQLMode)
+`, m.Base, m.DataDir, m.Socket, m.Port, m.PIDFile, m.LogFile, lowerCaseTableNames(), SQLMode, resolve())
 	return os.WriteFile(m.CnfFile, []byte(cnf), 0o600)
 }
 
@@ -122,17 +138,39 @@ func (m MySQL) Admin(rootPassword string) (*sql.DB, error) {
 	return m.Login("root", rootPassword, "")
 }
 
-// Login opens a connection as user, in database when one is given.
+// Login opens a connection as user, in database when one is given (Windows: over 127.0.0.1).
 func (m MySQL) Login(user, password, database string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.DBName, cfg.Net, cfg.Addr = user, password, database, "unix", m.Socket
+	if goruntime.GOOS == "windows" {
+		cfg.Net, cfg.Addr, cfg.TLS = "tcp", fmt.Sprintf("127.0.0.1:%d", m.Port), m.onlyOurs()
+	}
 	cfg.Timeout = 5 * time.Second
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	c, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, err
 	}
+	db := sql.OpenDB(c)
 	db.SetMaxOpenConns(2)
 	return db, nil
+}
+
+// onlyOurs accepts only the server that holds the certificate MySQL made in its data folder. Any user of the PC can
+// listen on a port while MySQL is off, and would otherwise be sent the root password.
+func (m MySQL) onlyOurs() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, // the certificate names no host; it is compared below instead
+		VerifyConnection: func(s tls.ConnectionState) error {
+			b, err := os.ReadFile(filepath.Join(m.DataDir, "server-cert.pem")) // made at the first start
+			if err != nil {
+				return err
+			}
+			if p, _ := pem.Decode(b); p == nil || len(s.PeerCertificates) == 0 || !bytes.Equal(p.Bytes, s.PeerCertificates[0].Raw) {
+				return errors.New("another program answers on MySQL's port")
+			}
+			return nil
+		},
+	}
 }
 
 // WaitReady waits until the server accepts root logins.

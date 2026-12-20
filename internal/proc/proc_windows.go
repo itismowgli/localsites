@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -78,7 +79,32 @@ func sendSignal(c *child, sig syscall.Signal) (restart bool, err error) { return
 // terminate asks the program to stop, as Ctrl+Break does in a terminal. That works between programs that share a
 // console, so the service has a hidden one (see detach) and its programs use it. If it can't be asked, it is ended.
 func terminate(c *child) {
+	if c.spec.StopEvent != "" {
+		go setStopEvent(fmt.Sprintf(c.spec.StopEvent, c.cmd.Process.Pid), c.done)
+		return
+	}
 	if windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(c.cmd.Process.Pid)) != nil {
 		c.group.kill(c.cmd.Process.Pid)
+	}
+}
+
+// setStopEvent sets the event, which a program that has only just started may not have made yet. A program that
+// never makes it is ended by Stop, after its time limit.
+func setStopEvent(name string, done chan struct{}) {
+	n, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return
+	}
+	for {
+		if h, err := windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, n); err == nil {
+			_ = windows.SetEvent(h)
+			_ = windows.CloseHandle(h)
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }

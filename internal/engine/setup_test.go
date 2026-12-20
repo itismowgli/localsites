@@ -138,3 +138,15 @@ func TestRunSetupSteps(t *testing.T) {
 		t.Fatalf("results %v running %v", r, e.setup.running)
 	}
 }
+
+func TestWindowsPlan(t *testing.T) {
+	items := windowsPlan(func(id string) bool { return id == "php@8.4" })
+	for _, id := range []string{"httpd", "mysql@8.4", "php@8.5"} {
+		if it := find(items, id); it == nil || len(it.steps) != 1 || it.steps[0].fetch == nil || it.steps[0].fetch.ID != id || !strings.HasPrefix(steps(*it), "download ") {
+			t.Fatalf("%s: %+v", id, it)
+		}
+	}
+	if len(items) != 3 {
+		t.Fatalf("PHP 8.4 is installed already: %+v", items)
+	}
+}

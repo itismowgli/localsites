@@ -1,6 +1,5 @@
 // Package runtime finds the server software LocalSites runs: PHP, Apache, MySQL.
-// Phase 1 uses Homebrew on macOS. Other providers (static PHP builds, Linux packages,
-// Windows zips) plug in behind the same functions later.
+// macOS and Linux use Homebrew, Windows the makers' own files (package programs).
 package runtime
 
 import (
@@ -9,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/localsites/localsites/internal/platform"
+	"github.com/localsites/localsites/internal/programs"
 )
 
 // brewPrefixes are where Homebrew lives on this system (tests replace it).
@@ -62,36 +63,32 @@ func PHPVersions() []PHP {
 	}
 	seen := map[string]PHP{}
 	var broken []BrokenPHP
-	for _, prefix := range brewPrefixes {
-		dirs, _ := filepath.Glob(filepath.Join(prefix, "opt", "php@*"))
-		dirs = append(dirs, filepath.Join(prefix, "opt", "php"))
-		for _, dir := range dirs {
-			fpm, cli := filepath.Join(dir, "sbin", "php-fpm"), filepath.Join(dir, "bin", "php")
-			if !isExec(fpm) || !isExec(cli) {
-				continue
-			}
-			if b, ok := knownBroken(dir, fpm); ok {
-				broken = append(broken, b)
-				continue // don't start it again: each try leaves a macOS crash report
-			}
-			full, startErr := runCombined(cli, "-n", "-r", "echo PHP_VERSION;")
-			if !verRe.MatchString(full) {
-				b := brokenBuild(dir, cli, startErr+full)
-				broken = append(broken, b)
-				rememberBroken(dir, fpm, b)
-				continue
-			}
-			mm := strings.Join(strings.SplitN(full, ".", 3)[:2], ".")
-			if _, dup := seen[mm]; dup && filepath.Base(dir) == "php" {
-				continue // prefer the versioned php@X.Y path
-			}
-			p := PHP{Version: mm, Full: verRe.FindString(full), FPM: fpm, CLI: cli}
-			// startup warnings go to stdout for the CLI, so read both streams
-			if out, errOut := runCombined(cli, "-v"); strings.Contains(out+errOut, "Unable to load") || strings.Contains(out+errOut, "Warning") {
-				p.Warning = extensionWarning(out+errOut, dir)
-			}
-			seen[mm] = p
+	for _, build := range phpBuilds() {
+		dir, fpm, cli := build.dir, build.fpm, build.cli
+		if !isExec(fpm) || !isExec(cli) {
+			continue
 		}
+		if b, ok := knownBroken(dir, fpm); ok {
+			broken = append(broken, b)
+			continue // don't start it again: each try leaves a macOS crash report
+		}
+		full, startErr := runCombined(cli, "-n", "-r", "echo PHP_VERSION;")
+		if !verRe.MatchString(full) {
+			b := brokenBuild(dir, cli, startErr+full)
+			broken = append(broken, b)
+			rememberBroken(dir, fpm, b)
+			continue
+		}
+		mm := strings.Join(strings.SplitN(full, ".", 3)[:2], ".")
+		if _, dup := seen[mm]; dup && (filepath.Base(dir) == "php" || goruntime.GOOS == "windows") {
+			continue // prefer the versioned php@X.Y path; on Windows the newest comes first
+		}
+		p := PHP{Version: mm, Full: verRe.FindString(full), FPM: fpm, CLI: cli}
+		// startup warnings go to stdout for the CLI, so read both streams
+		if out, errOut := runCombined(cli, "-v"); strings.Contains(out+errOut, "Unable to load") || strings.Contains(out+errOut, "Warning") {
+			p.Warning = extensionWarning(out+errOut, dir)
+		}
+		seen[mm] = p
 	}
 	list := make([]PHP, 0, len(seen))
 	for _, p := range seen {
@@ -302,18 +299,34 @@ func ForgetBroken() {
 // phpSignature names every PHP build and its modification time: cheap stat calls only.
 func phpSignature() string {
 	var b strings.Builder
+	for _, build := range phpBuilds() {
+		real, _ := filepath.EvalSymlinks(build.dir)
+		b.WriteString(real)
+		if st, err := os.Stat(build.fpm); err == nil {
+			b.WriteString(st.ModTime().String())
+		}
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
+type phpBuild struct{ dir, fpm, cli string }
+
+// phpBuilds lists where PHP may be installed. Windows has no PHP-FPM: php-cgi answers requests there.
+func phpBuilds() (out []phpBuild) {
+	if goruntime.GOOS == "windows" {
+		for _, dir := range programs.Find("php") {
+			out = append(out, phpBuild{dir, filepath.Join(dir, "php-cgi.exe"), filepath.Join(dir, "php.exe")})
+		}
+		return out
+	}
 	for _, prefix := range brewPrefixes {
 		dirs, _ := filepath.Glob(filepath.Join(prefix, "opt", "php@*"))
 		for _, dir := range append(dirs, filepath.Join(prefix, "opt", "php")) {
-			real, _ := filepath.EvalSymlinks(dir)
-			b.WriteString(real)
-			if st, err := os.Stat(filepath.Join(dir, "sbin", "php-fpm")); err == nil {
-				b.WriteString(st.ModTime().String())
-			}
-			b.WriteByte(0)
+			out = append(out, phpBuild{dir, filepath.Join(dir, "sbin", "php-fpm"), filepath.Join(dir, "bin", "php")})
 		}
 	}
-	return b.String()
+	return out
 }
 
 // FindPHP returns the installed version "X.Y".
@@ -343,6 +356,14 @@ func ClosestPHP(full string) string {
 
 // Apache returns the httpd binary and its module dir.
 func Apache() (bin, modules, mimeTypes string, ok bool) {
+	if goruntime.GOOS == "windows" {
+		for _, dir := range programs.Find("apache") {
+			if bin = filepath.Join(dir, "bin", "httpd.exe"); isExec(bin) {
+				return bin, filepath.Join(dir, "modules"), filepath.Join(dir, "conf", "mime.types"), true
+			}
+		}
+		return "", "", "", false
+	}
 	for _, prefix := range brewPrefixes {
 		bin = filepath.Join(prefix, "opt", "httpd", "bin", "httpd")
 		if isExec(bin) {
@@ -369,6 +390,14 @@ func Nginx() (bin, mime, fastcgi string, ok bool) {
 }
 
 func MySQL() (base string, ok bool) {
+	if goruntime.GOOS == "windows" {
+		for _, base = range programs.Find("mysql") {
+			if isExec(filepath.Join(base, "bin", "mysqld.exe")) {
+				return base, true
+			}
+		}
+		return "", false
+	}
 	for _, prefix := range brewPrefixes {
 		base = filepath.Join(prefix, "opt", "mysql@8.4")
 		if isExec(filepath.Join(base, "bin", "mysqld")) {
@@ -391,7 +420,7 @@ func Valet() (string, bool) {
 
 func isExec(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
+	return err == nil && !st.IsDir() && (st.Mode()&0o111 != 0 || goruntime.GOOS == "windows") // Windows has no such mode
 }
 
 func run(name string, args ...string) string {
