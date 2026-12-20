@@ -3,11 +3,15 @@ package notify
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 // The service only hands notifications to the real LocalSites app recorded in AppFile.
 func TestAppExe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Mac app bundle")
+	}
 	installedApps = func() []string { return nil }
 	dir := t.TempDir()
 	AppFile = filepath.Join(dir, "app-path")

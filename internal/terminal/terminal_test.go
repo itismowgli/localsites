@@ -22,6 +22,9 @@ func fakeCLI(t *testing.T, dir string) string {
 }
 
 func TestSetupIdempotentAndReplacesStale(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh shims and shell settings files")
+	}
 	d := t.TempDir()
 	cli := fakeCLI(t, d)
 	bin := filepath.Join(d, "bin")
@@ -53,6 +56,9 @@ func TestSetupIdempotentAndReplacesStale(t *testing.T) {
 }
 
 func TestOnPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh shims and shell settings files")
+	}
 	home := t.TempDir()
 	bin := filepath.Join(home, "Library", "Application Support", "LocalSites", "bin")
 	if OnPath(bin, home) {

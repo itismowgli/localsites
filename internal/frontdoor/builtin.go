@@ -267,7 +267,7 @@ func listenLocal(addr string) (net.Listener, error) {
 }
 
 func describeListenErr(addr string, err error) error {
-	if errors.Is(err, syscall.EADDRINUSE) {
+	if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.Errno(10048)) { // 10048: what Windows answers
 		_, port, _ := net.SplitHostPort(addr)
 		return fmt.Errorf("port %s is already used by another app", port)
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 func TestTunnlArgs(t *testing.T) {
 	a := strings.Join(tunnlArgs(4321, "/data/logs"), " ")
-	for _, want := range []string{"-F /dev/null", "IdentitiesOnly=yes", "IdentityAgent=none", "UserKnownHostsFile=/data/logs/tunnl-known-hosts",
+	for _, want := range []string{"-F /dev/null", "IdentitiesOnly=yes", "IdentityAgent=none", "UserKnownHostsFile=" + filepath.Join("/data/logs", "tunnl-known-hosts"),
 		"StrictHostKeyChecking=accept-new", "PasswordAuthentication=no", "-R 80:127.0.0.1:4321 proxy.tunnl.gg"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("missing %q in %s", want, a)

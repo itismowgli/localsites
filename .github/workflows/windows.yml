@@ -1,0 +1,41 @@
+name: Windows
+# The unit tests of the engine and the command line on a real Windows machine. There is no Windows version yet.
+on:
+  push:
+    branches: ["**"]
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Unit tests
+        run: go test ./cmd/... ./internal/...
+      - name: Start the service and ask it something
+        shell: pwsh
+        env:
+          LOCALSITES_HOME: ${{ runner.temp }}\ls
+          LOCALSITES_SECRETS: file
+        run: |
+          go build -o ls.exe ./cmd/localsites
+          $p = Start-Process .\ls.exe daemon -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          foreach ($i in 1..20) {
+            Start-Sleep 1
+            if ($p.HasExited) { break }
+            $answer = .\ls.exe version --json
+            if ($LASTEXITCODE -eq 0) { "The service answered: $answer"; Stop-Process $p; exit 0 }
+          }
+          "exited: $($p.HasExited)"; Get-Content out.txt, err.txt; exit 1

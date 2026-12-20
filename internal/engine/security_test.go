@@ -40,7 +40,11 @@ func TestWriteFileAtomicRefusesLinks(t *testing.T) {
 func TestExportPathFollowsLinks(t *testing.T) {
 	home := t.TempDir()
 	e := &Engine{P: paths.Paths{Home: home}}
-	_ = os.Symlink("/usr", filepath.Join(home, "sys"))
+	outside := "/usr"
+	if w := os.Getenv("SystemRoot"); w != "" { // Windows
+		outside = w
+	}
+	_ = os.Symlink(outside, filepath.Join(home, "sys"))
 	if err := e.exportPath(filepath.Join(home, "sys", "x.sql"), false); err == nil || !strings.Contains(err.Error(), "home") {
 		t.Fatalf("export through a link out of home: %v", err)
 	}
