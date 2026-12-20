@@ -40,5 +40,6 @@ jobs:
           }
           "exited: $($p.HasExited)"; Get-Content out.txt, err.txt; exit 1
       - name: Another user of the PC can't read LocalSites' files
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./tests/windows/second-user.ps1
