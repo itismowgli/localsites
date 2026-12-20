@@ -4,7 +4,7 @@ name: Windows programs
 on:
   push:
     branches: ["**"]
-    paths: ["internal/programs/**", "internal/proc/**", "internal/paths/**", "internal/services/**", "internal/engine/**", "tests/windows/**", ".github/workflows/windows-programs.yml"]
+    paths: ["internal/programs/**", "internal/proc/**", "internal/paths/**", "internal/services/**", "internal/engine/engine.go", "internal/engine/setup*.go", "internal/engine/*_windows_test.go", "tests/windows/**", ".github/workflows/windows-programs.yml"]
   workflow_dispatch:
 
 permissions:

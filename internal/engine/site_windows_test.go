@@ -43,6 +43,8 @@ func TestRealSites(t *testing.T) {
 	write("hello/post.php", `<?php echo $_POST["name"] . " " . strlen($_POST["big"]);`)
 	write("hello/slow.php", `<?php sleep(12); echo "done";`)
 	write("hello/ext.php", `<?php echo implode(" ", array_filter(["curl","fileinfo","gd","intl","mbstring","mysqli","openssl","pdo_mysql","pdo_sqlite","zip"], fn($e) => !extension_loaded($e))), "|", ini_get("memory_limit"), "|", php_ini_loaded_file();`)
+	write("hello/env.php", `<?php echo "[", getenv("LS_TEST_PRIVATE"), getenv("LOCALSITES_HOME"), "] ", getenv("SystemRoot") ? "ok" : "no SystemRoot";`)
+	t.Setenv("LS_TEST_PRIVATE", "only for the service")
 	write("broken/index.php", `<?php throw new Exception("boom");`)
 	write("old/public/index.php", `<?php echo "php=" . PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION . " " . ini_get("memory_limit");`)
 	write("old/secret.txt", "outside the web root")
@@ -104,6 +106,19 @@ func TestRealSites(t *testing.T) {
 	}
 	if code, body := read(client.PostForm("https://hello.test/post.php", map[string][]string{"name": {"Zoë"}, "big": {strings.Repeat("x", 3<<20)}})); body != "Zoë 3145728" {
 		t.Errorf("post: %d %.200q", code, body)
+	}
+
+	if _, body := get("https://hello.test/env.php"); body != "[] ok" {
+		t.Errorf("a project sees the service's own environment: %s", body)
+	}
+	if err := e.UpdateSite("old", SitePatch{PHP: &v85}); err != nil { // a change while everything runs
+		t.Fatal(err)
+	}
+	for _, l := range e.Apply() {
+		t.Log("apply again: ", l)
+	}
+	if code, body := get("https://old.test/"); body != "php=8.5 300M" {
+		t.Errorf("after a change: %d %q", code, body)
 	}
 
 	// what must never be served
