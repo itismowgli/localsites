@@ -2,9 +2,9 @@
   {
     "version": "1.8.4",
     "date": "2026-12-21",
-    "title": "A security fix for how project files are served",
+    "title": "Private project files stay private",
     "items": [
-      "Private project files, such as .env and the Git folder, are no longer served in some cases where they were. Update if you share projects through a public link"
+      "Private files in PHP projects, such as .env and the Git folder, could be opened through the project's address in some cases. They can't be any more. If you shared a project through a public link, change the passwords in its .env"
     ],
     "kinds": [
       "security"
