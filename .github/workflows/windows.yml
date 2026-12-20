@@ -3,7 +3,7 @@ name: Windows
 on:
   push:
     branches: ["**"]
-    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+    paths: ["**.go", "go.mod", "go.sum", "tests/windows/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
@@ -39,3 +39,7 @@ jobs:
             if ($LASTEXITCODE -eq 0) { "The service answered: $answer"; Stop-Process $p; exit 0 }
           }
           "exited: $($p.HasExited)"; Get-Content out.txt, err.txt; exit 1
+      - name: Another user of the PC can't read LocalSites' files
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./tests/windows/second-user.ps1
