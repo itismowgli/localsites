@@ -1,0 +1,26 @@
+name: Windows
+# The unit tests of the engine and the command line on a real Windows machine. There is no Windows version yet.
+on:
+  push:
+    branches: ["**"]
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Unit tests
+        run: go test ./cmd/... ./internal/...
