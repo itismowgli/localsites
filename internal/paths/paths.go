@@ -62,6 +62,9 @@ func Default() Paths {
 
 // Ensure creates all directories with owner-only permissions.
 func (p Paths) Ensure() error {
+	if err := private(p.Data); err != nil { // first: what is made inside it is then private too
+		return err
+	}
 	for _, d := range []string{p.Data, p.Run, p.Config, p.Generated, p.Logs, p.SiteLogs, p.MySQLData, p.Backups, p.CA} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err

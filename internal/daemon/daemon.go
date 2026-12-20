@@ -26,6 +26,9 @@ import (
 
 // Run starts every service and serves the API until SIGINT/SIGTERM, then stops everything.
 func Run() error {
+	if err := paths.Default().Ensure(); err != nil { // before anything is written there
+		return err
+	}
 	// a fatal Go crash of this process is written to a file and becomes a problem on the next start
 	problems.CaptureCrashes(filepath.Join(paths.Default().Data, "problems"), "service")
 	e, err := engine.New()
