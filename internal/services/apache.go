@@ -54,18 +54,22 @@ ErrorLog %q
 LogLevel warn ssl:error
 LogFormat "%%a %%l %%u %%t \"%%r\" %%>s %%b \"%%{Referer}i\" \"%%{User-Agent}i\" %%D" combined
 DefaultRuntimeDir %q
-Mutex file:%s default
+<IfModule !mpm_winnt.c>
+    Mutex file:%s default
+</IfModule>
 ServerTokens Prod
 TraceEnable Off
 Timeout 300
 KeepAlive On
 # Small for local work: one process with a few threads, grows when needed
-StartServers 1
-ServerLimit 4
-ThreadsPerChild 16
-MinSpareThreads 4
-MaxSpareThreads 16
-MaxRequestWorkers 64
+<IfModule !mpm_winnt.c>
+    StartServers 1
+    ServerLimit 4
+    ThreadsPerChild 16
+    MinSpareThreads 4
+    MaxSpareThreads 16
+    MaxRequestWorkers 64
+</IfModule>
 DirectoryIndex index.php index.html index.htm
 AddDefaultCharset Off
 
@@ -96,7 +100,7 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
     </Directory>
 </VirtualHost>
 `, c.MimeTypes, filepath.Join(c.LogDir, "apache-error.log"), c.RunDir, c.RunDir, c.CertFile, c.KeyFile,
-		filepath.Join(c.RunDir, "ssl_scache"), c.Port, c.DefaultRoot, c.DefaultRoot)
+		filepath.ToSlash(filepath.Join(c.RunDir, "ssl_scache")), c.Port, c.DefaultRoot, c.DefaultRoot)
 
 	for _, s := range c.Sites {
 		w(`

@@ -23,7 +23,8 @@ function As-Other($script) {
 $env:LOCALSITES_HOME = $data
 $service = Start-Process .\ls.exe daemon -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
 foreach ($i in 1..20) { Start-Sleep 1; if (Test-Path "$data\run\api.token") { break } }
-$files = @(Get-ChildItem $data -Recurse -File -Force | ForEach-Object FullName)
+# the programs themselves are the makers' public files
+$files = @(Get-ChildItem $data -Recurse -File -Force | ForEach-Object FullName | Where-Object { $_ -notlike "$data\programs\*" })
 "LocalSites made $($files.Count) files:"; $files
 Set-Content "$open\list.txt" (@("$open\control.txt") + $files)
 As-Other @"
@@ -43,6 +44,7 @@ $read = @(Get-Content "$open\read.txt" -ErrorAction SilentlyContinue)
 "Refused:"; Get-Content "$open\refused.txt" -ErrorAction SilentlyContinue
 $bad = @()
 if (-not ($files -like '*api.token') -or -not ($files -like '*config*')) { $bad += 'the service never made its token and settings, so nothing was tested' }
+if ((Test-Path "$data\mysql\8.4") -and -not ($files -like '*mysql.ibd')) { $bad += 'the database files were not found, so they were not tested' }
 if ($read -notcontains "$open\control.txt") { $bad += 'the second user could not even read the open file, so nothing was tested' }
 if ($read.Count -gt 1) { $bad += "the second user got in $($read.Count - 1) ways" }
 

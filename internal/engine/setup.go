@@ -21,6 +21,7 @@ import (
 
 	"github.com/localsites/localsites/internal/addons"
 	"github.com/localsites/localsites/internal/notices"
+	"github.com/localsites/localsites/internal/programs"
 	"github.com/localsites/localsites/internal/runtime"
 )
 
@@ -66,6 +67,7 @@ type step struct {
 	clean []string // leftover folders to delete after chown (a reinstall that stopped half way)
 	// domains: send .test lookups to LocalSites and trust its certificate (asks for the password)
 	domains *domainsStep
+	fetch   *programs.Program // Windows: download, check and unpack this program
 }
 
 type planItem struct {
@@ -273,7 +275,44 @@ func brewEnv(brew, home string) []string {
 		"HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_INSTALL_CLEANUP=1", "HOMEBREW_NO_ENV_HINTS=1", "NONINTERACTIVE=1"}
 }
 
+// installCommand is what a person can run to install one of setup's items.
+func installCommand(id string) string {
+	if goruntime.GOOS == "windows" {
+		return "localsites setup fix " + id
+	}
+	return "brew install " + id
+}
+
+// windowsPlan lists the programs that aren't there yet. Homebrew isn't involved.
+func windowsPlan(installed func(id string) bool) (out []planItem) {
+	for _, p := range programs.Catalog {
+		if installed(p.ID) {
+			continue
+		}
+		label := fmt.Sprintf("download %s from %s (%d MB), check it and unpack it", p.Title, p.Maker, (p.Size+500_000)/1_000_000)
+		out = append(out, planItem{SetupItem{ID: p.ID, Title: p.Title, Why: p.Why, Kind: "install", Required: p.Require, Steps: []string{label}},
+			[]step{{label: label, fetch: &p}}})
+	}
+	return out
+}
+
+func windowsInstalled(id string) (ok bool) {
+	switch id {
+	case "httpd":
+		_, _, _, ok = runtime.Apache()
+	case "mysql@8.4":
+		_, ok = runtime.MySQL()
+	default:
+		_, ok = runtime.FindPHP(strings.TrimPrefix(id, "php@"))
+	}
+	return ok
+}
+
+// plan returns what to do, and whether the installer it needs (Homebrew; nothing on Windows) is there.
 func (e *Engine) plan() ([]planItem, bool) {
+	if goruntime.GOOS == "windows" {
+		return windowsPlan(windowsInstalled), true
+	}
 	brew, ok := addons.Brew()
 	in := planInput{users: map[string]int{}, tapOf: func(string) string { return "" }, rootOwned: func(string) ([]string, []string) { return nil, nil }}
 	_, _, _, in.apache = runtime.Apache()
@@ -327,6 +366,9 @@ var setupExec = func(ctx context.Context, brew string, args []string, log io.Wri
 	return cmd.Run()
 }
 
+// setupFetch installs one program on Windows (replaced in tests).
+var setupFetch = programs.Install
+
 // setupApply looks for PHP again and restarts what the fixes touched (replaced in tests).
 var setupApply = func(e *Engine) {
 	runtime.ForgetBroken()
@@ -367,11 +409,14 @@ func (e *Engine) RunSetup(ids []string) (SetupView, error) {
 	if len(chosen) == 0 {
 		return e.Setup(), errors.New("nothing to install or repair")
 	}
-	if !ok {
-		for _, it := range chosen {
-			for _, s := range it.steps {
-				if len(s.brew) > 0 {
-					return e.Setup(), errors.New("Homebrew is needed first: use Install Homebrew")
+	for _, it := range chosen {
+		for _, s := range it.steps {
+			if len(s.brew) > 0 && !ok {
+				return e.Setup(), errors.New("Homebrew is needed first: use Install Homebrew")
+			}
+			if s.fetch != nil {
+				if err := programs.CheckVC(); err != nil {
+					return e.Setup(), err
 				}
 			}
 		}
@@ -430,6 +475,8 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 				}
 			case len(s.brew) > 0:
 				failed = setupExec(ctx, brew, s.brew, log)
+			case s.fetch != nil:
+				failed = setupFetch(ctx, *s.fetch)
 			}
 			if failed == nil {
 				for _, p := range s.clean {

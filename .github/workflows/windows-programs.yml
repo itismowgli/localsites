@@ -1,0 +1,35 @@
+name: Windows programs
+# Installs the real Apache, PHP and MySQL from their makers on a Windows machine, starts and stops them, and checks
+# that another user can't read the databases. Downloads about 370 MB, so only when something it tests has changed.
+on:
+  push:
+    branches: ["**"]
+    paths: ["internal/programs/**", "internal/proc/**", "internal/paths/**", "internal/services/**", "internal/engine/setup*.go", "tests/windows/**", ".github/workflows/windows-programs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-programs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  programs:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LOCALSITES_HOME: C:\ls-data
+      LOCALSITES_SECRETS: file
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install, start and stop the real programs
+        env:
+          LOCALSITES_TEST_PROGRAMS: 1
+        run: go test -count=1 -v -run TestRealPrograms ./internal/engine/
+      - name: Another user of the PC can't read the databases
+        shell: pwsh
+        run: ./tests/windows/second-user.ps1

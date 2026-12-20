@@ -34,11 +34,24 @@ const SQLMode = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_
 func (m MySQL) Bin(name string) string { return filepath.Join(m.Base, "bin", name) }
 
 // lowerCaseTableNames: macOS file systems are case-insensitive; 2 matches MAMP and must be set at init.
+// 1 is MySQL's own default on Windows.
 func lowerCaseTableNames() string {
-	if goruntime.GOOS == "darwin" {
+	switch goruntime.GOOS {
+	case "darwin":
 		return "2"
+	case "windows":
+		return "1"
 	}
 	return "0"
+}
+
+// resolve: root may only log in from "localhost". Windows connects to 127.0.0.1 instead of a unix socket, which
+// MySQL knows as localhost only when it may look names up; it answers for that address itself, without DNS.
+func resolve() string {
+	if goruntime.GOOS == "windows" {
+		return "# no skip-name-resolve: root may log in from \"localhost\" only"
+	}
+	return "skip-name-resolve"
 }
 
 // WriteCnf writes my.cnf. Network access is limited to 127.0.0.1; X Protocol and LOAD DATA LOCAL are off.
@@ -58,7 +71,7 @@ sql_mode = %s
 character-set-server = utf8mb4
 collation-server = utf8mb4_0900_ai_ci
 local_infile = OFF
-skip-name-resolve
+%s
 max_allowed_packet = 64M
 # Sized for local development (production defaults use ~460 MB of memory and ~200 MB of disk on day one).
 # Crash safety is unchanged: every commit is still written to disk.
@@ -78,7 +91,7 @@ table_open_cache = 400
 table_definition_cache = 400
 thread_cache_size = 4
 max_connections = 50
-`, m.Base, m.DataDir, m.Socket, m.Port, m.PIDFile, m.LogFile, lowerCaseTableNames(), SQLMode)
+`, m.Base, m.DataDir, m.Socket, m.Port, m.PIDFile, m.LogFile, lowerCaseTableNames(), SQLMode, resolve())
 	return os.WriteFile(m.CnfFile, []byte(cnf), 0o600)
 }
 
@@ -117,10 +130,13 @@ func (m MySQL) Args(initFile string) []string {
 	return args
 }
 
-// Admin connects as root over the unix socket.
+// Admin connects as root over the unix socket (Windows: over 127.0.0.1).
 func (m MySQL) Admin(rootPassword string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr = "root", rootPassword, "unix", m.Socket
+	if goruntime.GOOS == "windows" {
+		cfg.Net, cfg.Addr = "tcp", fmt.Sprintf("127.0.0.1:%d", m.Port)
+	}
 	cfg.Timeout = 5 * time.Second
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
