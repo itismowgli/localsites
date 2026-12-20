@@ -3,7 +3,7 @@ name: Linux package
 on:
   push:
     branches: ["**"]
-    paths: ["packaging/linux/**", "Makefile", ".github/workflows/linux-install.yml"]
+    paths: ["packaging/linux/**", "go.mod", "Makefile", ".github/workflows/linux-install.yml"]
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:

@@ -14,11 +14,18 @@ var (
 	SigReloadNginx  = syscall.SIGHUP
 )
 
-// ownGroup puts the child in its own process group so terminal signals don't reach it.
-func ownGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+type group struct{}
 
-// killGroup force-kills the child and anything it spawned.
-func killGroup(pid int) { _ = syscall.Kill(-pid, syscall.SIGKILL) }
+// startGroup starts cmd in its own process group so terminal signals don't reach it.
+func startGroup(cmd *exec.Cmd) (group, error) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return group{}, cmd.Start()
+}
+
+// kill force-kills the child and anything it spawned.
+func (group) kill(pid int) { _ = syscall.Kill(-pid, syscall.SIGKILL) }
+
+func (group) release() {}
 
 // sendSignal delivers sig; restart is never needed on unix.
 func sendSignal(c *child, sig syscall.Signal) (restart bool, err error) {
