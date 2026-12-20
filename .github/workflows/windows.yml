@@ -3,7 +3,7 @@ name: Windows
 on:
   push:
     branches: ["**"]
-    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+    paths: ["**.go", "go.mod", "go.sum", "tests/windows/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
