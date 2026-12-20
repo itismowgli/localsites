@@ -1023,7 +1023,8 @@ test('data browser: a change is backed up first, and can be put back', async ({ 
   await expect(page.locator('#keysDialog')).toContainText('Restore backdb?');
   await shot('restore');
   await page.locator('#keysDialog [data-dlg="ok"]').click();
-  await expect.poll(async () => (await q('SELECT name FROM items ORDER BY id')).rows.map(r => r[0]).join(), { timeout: 30_000 }).toBe('bolt,nut');
+  // the table is gone for a moment while the backup is being read in
+  await expect.poll(() => q('SELECT name FROM items ORDER BY id').then(r => r.rows.map(x => x[0]).join(), () => ''), { timeout: 30_000 }).toBe('bolt,nut');
   // no backup: nothing changes until the person says so
   let tries = 0;
   await page.route('**/__call/data.query', (r) => {
