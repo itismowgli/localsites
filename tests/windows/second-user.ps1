@@ -1,6 +1,8 @@
 # Can another person on this PC read LocalSites' files? Makes a real second user, who tries every one of them.
-# For a throwaway test machine only: it adds a user. Run it in the folder that has ls.exe.
+# For a throwaway test machine only: it adds a user.
 $ErrorActionPreference = 'Stop'
+go build -o ls.exe ./cmd/localsites
+if ($LASTEXITCODE) { exit 1 }
 $env:LOCALSITES_SECRETS = 'file'
 $open = 'C:\ls-open'      # both users may use this one
 $data = 'C:\ls-data'      # new folders in C:\ can be read by everyone, unless LocalSites prevents it
@@ -15,7 +17,7 @@ Add-LocalGroupMember -SID S-1-5-32-545 -Member other -ErrorAction SilentlyContin
 $login = [pscredential]::new("$env:COMPUTERNAME\other", $password)
 function As-Other($script) {
   Set-Content "$open\run.ps1" $script
-  Start-Process powershell -Credential $login -WorkingDirectory $open -Wait -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$open\run.ps1"
+  Start-Process (Get-Process -Id $PID).Path -Credential $login -WorkingDirectory $open -Wait -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$open\run.ps1"
 }
 
 $env:LOCALSITES_HOME = $data
@@ -29,6 +31,8 @@ foreach (`$f in Get-Content $open\list.txt) {
   try { `$s = [IO.File]::Open(`$f, 'Open', 'Read', 'ReadWrite,Delete'); `$s.Close(); Add-Content $open\read.txt `$f }
   catch { Add-Content $open\refused.txt "`$f `$(`$_.Exception.InnerException.GetType().Name)" }
 }
+try { `$c = [Net.Sockets.Socket]::new('Unix', 'Stream', 'Unspecified'); `$c.Connect([Net.Sockets.UnixDomainSocketEndPoint]::new('$data\run\api.sock')); Add-Content $open\read.txt 'CONNECTED to the service' }
+catch { Add-Content $open\refused.txt "connecting to the service: `$(`$_.Exception.InnerException.Message)" }
 try { Set-Content $data\planted.txt x -ErrorAction Stop; Add-Content $open\read.txt 'WROTE a file of their own' } catch {}
 New-Item -ItemType Directory $theirs | Out-Null
 icacls $theirs /grant '*S-1-1-0:(OI)(CI)F'
@@ -40,7 +44,7 @@ $read = @(Get-Content "$open\read.txt" -ErrorAction SilentlyContinue)
 $bad = @()
 if (-not ($files -like '*api.token') -or -not ($files -like '*config*')) { $bad += 'the service never made its token and settings, so nothing was tested' }
 if ($read -notcontains "$open\control.txt") { $bad += 'the second user could not even read the open file, so nothing was tested' }
-if ($read.Count -gt 1) { $bad += "the second user got at $($read.Count - 1) of LocalSites' files" }
+if ($read.Count -gt 1) { $bad += "the second user got in $($read.Count - 1) ways" }
 
 # a data folder that belongs to someone else: they could change it back at any time
 if (-not (Test-Path $theirs)) { $bad += 'the second user made no folder, so nothing was tested' }
