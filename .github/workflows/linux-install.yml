@@ -96,6 +96,6 @@ jobs:
           localsites logs apache | tail -30 || true
       - name: Remove it again
         run: |
-          localsites quit
+          pkill -TERM -f 'localsites daemon'   # "localsites quit" from a script waits for the person's approval
           sudo apt-get remove -y localsites
           ! command -v localsites
