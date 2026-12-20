@@ -4,6 +4,32 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.9.0 (2027-01-03): Pull requests in worktrees, and backups before your data changes
+
+### New
+
+- Open a GitHub pull request in its own worktree, by its number or from a list. It starts switched off, and one from a fork gets no .env and no packages unless you tick them
+- LocalSites backs up its own MySQL and PostgreSQL databases before row edits and queries that change data, and one click puts the old data back
+- Backups of PostgreSQL databases can be listed and restored, and restoring makes a backup first
+- A worktree of a WordPress project can have its own copy of the database, with its own wp-config.php and address
+
+### Improved
+
+- Ubuntu: the package brings in sqlite3, and the health check now says when a project's dev server can be reached from your network
+
+### Fixed
+
+- Typing in a field is no longer lost when the page refreshes at that moment
+- A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database
+- A file in a project that never ends, such as a link to a device, no longer makes LocalSites hang
+
+### Security
+
+- Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
+- A query on a SQLite file that isn't allowed to change data can no longer write to another file
+- Filling in .env for a new project no longer follows a link out of the project
+- Each release comes with a list of every library it is made of, so you can check them yourself
+
 ## 1.8.3 (2026-12-19): Steadier worktrees, services and data filters
 
 ### Improved
