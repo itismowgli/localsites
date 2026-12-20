@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -719,6 +720,9 @@ func (e *Engine) mysqlSocketFor(s SiteView) string {
 	return e.P.Socket("mysql")
 }
 
+// cgiIni is the folder with a site's php.ini (Windows).
+func (e *Engine) cgiIni(slug string) string { return filepath.Join(e.P.Generated, "php", slug) }
+
 func (e *Engine) fpmSock(folder string) string { return e.P.Socket("fpm-" + config.Slug(folder)) }
 
 // Apply regenerates every config and brings services in line. It returns a human-readable log.
@@ -834,6 +838,17 @@ func (e *Engine) Apply() []string {
 			}
 			continue
 		}
+		if goruntime.GOOS == "windows" { // no PHP-FPM: Apache starts php-cgi for each request, with the site's own php.ini
+			for _, p := range pools {
+				dir := e.cgiIni(p.Name)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					add("PHP %s: %v", v.Version, err)
+				} else if err := os.WriteFile(filepath.Join(dir, "php.ini"), []byte(services.PHPIni(p, filepath.Dir(v.CLI), cfg.Settings.MySQLPort)), 0o600); err != nil {
+					add("PHP %s: %v", v.Version, err)
+				}
+			}
+			continue
+		}
 		conf := filepath.Join(e.P.Generated, "php-fpm-"+v.Version+".conf")
 		if err := os.WriteFile(conf, []byte(services.FPMConfig(v.Version, filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), pools)), 0o600); err != nil {
 			add("PHP %s: %v", v.Version, err)
@@ -885,8 +900,13 @@ func (e *Engine) Apply() []string {
 		}
 	}
 	for _, s := range apacheSites {
-		ac.Sites = append(ac.Sites, services.ApacheSite{Folder: s.Folder, Domain: s.Domain, Path: s.Path,
-			Docroot: filepath.Join(s.Path, s.Docroot), FPMSock: e.fpmSock(s.Folder), LogBase: filepath.Join(e.P.SiteLogs, fileKey(s.Folder))})
+		as := services.ApacheSite{Folder: s.Folder, Domain: s.Domain, Path: s.Path,
+			Docroot: filepath.Join(s.Path, s.Docroot), FPMSock: e.fpmSock(s.Folder), LogBase: filepath.Join(e.P.SiteLogs, fileKey(s.Folder))}
+		if goruntime.GOOS == "windows" {
+			p, _ := runtime.FindPHP(s.PHP)
+			as.CGI, as.CGIIni = p.FPM, e.cgiIni(config.Slug(s.Folder))
+		}
+		ac.Sites = append(ac.Sites, as)
 	}
 	conf := filepath.Join(e.P.Generated, "httpd.conf")
 	if err := os.WriteFile(conf, []byte(ac.Render()), 0o600); err != nil {
@@ -908,7 +928,9 @@ func (e *Engine) Apply() []string {
 	// Don't report success until the sites actually answer (avoids a 502 on the first visit)
 	var socks, domains []string
 	for _, s := range enabled {
-		socks = append(socks, e.fpmSock(s.Folder))
+		if goruntime.GOOS != "windows" {
+			socks = append(socks, e.fpmSock(s.Folder))
+		}
 	}
 	for _, s := range apacheSites {
 		domains = append(domains, s.Domain)
