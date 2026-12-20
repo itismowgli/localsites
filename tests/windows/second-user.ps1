@@ -23,8 +23,8 @@ function As-Other($script) {
 $env:LOCALSITES_HOME = $data
 $service = Start-Process .\ls.exe daemon -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
 foreach ($i in 1..20) { Start-Sleep 1; if (Test-Path "$data\run\api.token") { break } }
-# the programs themselves are the makers' public files
-$files = @(Get-ChildItem $data -Recurse -File -Force | ForEach-Object FullName | Where-Object { $_ -notlike "$data\programs\*" })
+# of the programs only the .exe files: the rest is thousands more in the same folders
+$files = @(Get-ChildItem $data -Recurse -File -Force | ForEach-Object FullName | Where-Object { $_ -notlike "$data\programs\*" -or $_ -like '*.exe' })
 "LocalSites made $($files.Count) files:"; $files | Where-Object { $_ -notlike '*_schema*' }
 Set-Content "$open\list.txt" (@("$open\control.txt") + $files)
 As-Other @"

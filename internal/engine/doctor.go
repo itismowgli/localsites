@@ -20,6 +20,7 @@ import (
 	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/frontdoor"
 	"github.com/localsites/localsites/internal/proc"
+	"github.com/localsites/localsites/internal/programs"
 	"github.com/localsites/localsites/internal/runtime"
 )
 
@@ -49,6 +50,9 @@ func (e *Engine) Doctor() []Check {
 	cfg := e.Store.Get()
 
 	// Runtime
+	if err := programs.CheckVC(); err != nil {
+		out = append(out, warn("Runtime", "Visual C++ runtime", "missing or too old", err.Error()))
+	}
 	if bin, _, _, ok2 := runtime.Apache(); ok2 {
 		out = append(out, ok("Runtime", "Apache installed", bin))
 	} else {

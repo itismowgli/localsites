@@ -21,7 +21,8 @@
 | `internal/secrets` | macOS Keychain (values passed on stdin, never in `ps`); owner-only file elsewhere until native stores land |
 | `internal/importers` | Read MAMP PRO / MAMP / XAMPP hosts; copy databases read-only and verify row by row |
 | `internal/api` | Local API (one method list shared by the app, the CLI and agents) |
-| `internal/runtime` | Finds PHP, Apache, MySQL (Homebrew now; static builds and Linux/Windows packages next) |
+| `internal/runtime` | Finds PHP, Apache, MySQL (Homebrew; on Windows what `internal/programs` installed) |
+| `internal/programs` | Windows only: downloads Apache, PHP and MySQL from their makers, checks size and SHA-256, unpacks |
 | `desktop/` | Wails app: native window using the OS web view; plain HTML/CSS/JS UI, no build step |
 
 ## Git worktrees

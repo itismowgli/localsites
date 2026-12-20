@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func archive(t *testing.T, names ...string) []byte {
@@ -86,6 +88,9 @@ func TestInstall(t *testing.T) {
 }
 
 func TestInstallRefusesWhatItDoesNotExpect(t *testing.T) {
+	was := stalled
+	stalled = 300 * time.Millisecond
+	defer func() { stalled = was }()
 	good := archive(t, "Apache24/bin/httpd.exe")
 	changed := append([]byte(nil), good...)
 	changed[len(changed)/2] ^= 1
@@ -100,6 +105,14 @@ func TestInstallRefusesWhatItDoesNotExpect(t *testing.T) {
 		"no HTTPS": func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://127.0.0.1:1/good.zip", http.StatusFound)
 		},
+		"another site": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://example.invalid/good.zip", http.StatusFound)
+		},
+		"stalled": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(good[:10])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		},
 		"a web page": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>please log in")) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -109,6 +122,9 @@ func TestInstallRefusesWhatItDoesNotExpect(t *testing.T) {
 			err := Install(context.Background(), p)
 			if err == nil || len(left(t)) > 0 || len(Find("apache")) > 0 {
 				t.Fatalf("error %v, files left %v", err, left(t))
+			}
+			if name == "another site" && !strings.Contains(err.Error(), "sent to another site") {
+				t.Fatal(err)
 			}
 			if name == "no HTTPS" && !strings.Contains(err.Error(), "without HTTPS") {
 				t.Fatal(err)
@@ -140,6 +156,28 @@ func TestInstallStaysInItsFolder(t *testing.T) {
 	p, _, _ := serve(t, b.Bytes())
 	if err := Install(context.Background(), p); err == nil || len(left(t)) > 0 {
 		t.Errorf("link: error %v, files %v", err, left(t))
+	}
+}
+
+// Windows doesn't let go of a program that is running: the old one must then stay whole.
+func TestInstallLeavesAProgramInUse(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows locks files that are in use")
+	}
+	was := moveWait
+	moveWait = 300 * time.Millisecond
+	defer func() { moveWait = was }()
+	p, _, _ := serve(t, archive(t, "Apache24/a.txt", "Apache24/bin/httpd.exe", "Apache24/z.txt"))
+	if err := Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(Find("apache")[0], "bin", "httpd.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := Install(context.Background(), p); err == nil || !strings.Contains(err.Error(), "in use") || len(left(t)) != 3 {
+		t.Fatalf("error %v, files %v", err, left(t))
 	}
 }
 

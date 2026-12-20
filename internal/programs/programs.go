@@ -78,16 +78,39 @@ func newer(a, b string) bool {
 	return len(pa) > len(pb)
 }
 
-// client follows only HTTPS. The checksum decides what is accepted; this keeps the download itself private.
+// client follows only HTTPS and stays with the maker (dev.mysql.com sends to cdn.mysql.com). The checksum decides
+// what is accepted; this is so nobody else learns what is downloaded.
 var client = &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
 	if r.URL.Scheme != "https" {
 		return errors.New("the download was sent to an address without HTTPS")
+	}
+	if site(r.URL.Hostname()) != site(via[0].URL.Hostname()) {
+		return fmt.Errorf("the download was sent to another site, %s", r.URL.Hostname())
 	}
 	if len(via) > 5 {
 		return errors.New("too many redirects")
 	}
 	return nil
 }}
+
+// site is "mysql.com" for "dev.mysql.com".
+func site(host string) string {
+	l := strings.Split(host, ".")
+	return strings.Join(l[max(0, len(l)-2):], ".")
+}
+
+// stalled is how long a download may go without receiving anything.
+var stalled = time.Minute
+
+type watched struct {
+	io.Reader
+	timer *time.Timer
+}
+
+func (w watched) Read(b []byte) (int, error) {
+	w.timer.Reset(stalled)
+	return w.Reader.Read(b)
+}
 
 const unfinished = ".new-"
 
@@ -97,9 +120,9 @@ func Install(ctx context.Context, p Program) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	old, _ := filepath.Glob(filepath.Join(dir, unfinished+"*")) // left by an install that was cut off
-	for _, o := range old {
-		_ = os.RemoveAll(o)
+	cut, _ := filepath.Glob(filepath.Join(dir, unfinished+"*")) // left by an install that was cut off
+	for _, c := range cut {
+		_ = os.RemoveAll(c)
 	}
 	tmp, err := os.MkdirTemp(dir, unfinished)
 	if err != nil {
@@ -119,13 +142,23 @@ func Install(ctx context.Context, p Program) error {
 	if err := unpack(file, files, p.Top); err != nil {
 		return fmt.Errorf("%s was not installed: %w", p.Title, err)
 	}
-	target := filepath.Join(dir, p.Folder)
-	if err := os.RemoveAll(target); err != nil {
+	target, old := filepath.Join(dir, p.Folder), filepath.Join(tmp, "old")
+	if err := move(target, old); err != nil && !errors.Is(err, os.ErrNotExist) { // moved in one go, so never half of it
+		return fmt.Errorf("%s is in use, so it was left as it is: %w", p.Title, err)
+	}
+	if err := move(files, target); err != nil {
+		_ = move(old, target)
 		return err
 	}
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(250 * time.Millisecond) {
-		// a virus scanner may still be reading the new files, and Windows doesn't move a folder in use
-		if err = os.Rename(files, target); err == nil || time.Now().After(end) {
+	return nil
+}
+
+var moveWait = 15 * time.Second
+
+// move renames a folder. Windows doesn't while a file in it is open, and a virus scanner reads new files first.
+func move(from, to string) error {
+	for end := time.Now().Add(moveWait); ; time.Sleep(250 * time.Millisecond) {
+		if err := os.Rename(from, to); err == nil || errors.Is(err, os.ErrNotExist) || time.Now().After(end) {
 			return err
 		}
 	}
@@ -138,6 +171,10 @@ func fetch(ctx context.Context, url, file string, p Program) error {
 	if !strings.HasPrefix(url, "https://") {
 		return errors.New("LocalSites only downloads over HTTPS")
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(stalled, cancel)
+	defer timer.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -155,7 +192,7 @@ func fetch(ctx context.Context, url, file string, p Program) error {
 		return err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, p.Size+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(watched{res.Body, timer}, p.Size+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
