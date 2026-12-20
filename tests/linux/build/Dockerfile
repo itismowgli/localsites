@@ -3,7 +3,7 @@
 #   docker run --rm -v "$PWD":/src -w /src localsites-linux-build make linux-packages VERSION=…
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
-ARG GO_VERSION=1.27.3
+ARG GO_VERSION=1.27.5
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config \
       libgtk-3-dev libwebkit2gtk-4.1-dev make file imagemagick \
     && rm -rf /var/lib/apt/lists/*
