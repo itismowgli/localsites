@@ -18,7 +18,7 @@ func TestHiddenFilesStayHidden(t *testing.T) {
 		t.Run(server, func(t *testing.T) {
 			ev := setup(t)
 			if _, _, _, ok := lsruntime.Nginx(); server == "nginx" && !ok {
-				missing(t, "nginx not installed")
+				t.Skip("nginx not installed") // optional: GitHub's machines have none
 			}
 			write(t, filepath.Join(ev.sites, "hello", ".git", "config"), "[remote] never-served\n")
 			write(t, filepath.Join(ev.sites, "hello", "sub", ".git", "HEAD"), "never-served\n")
