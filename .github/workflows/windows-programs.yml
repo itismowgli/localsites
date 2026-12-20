@@ -1,10 +1,10 @@
 name: Windows programs
-# Installs the real Apache, PHP and MySQL from their makers on a Windows machine, starts and stops them, and checks
-# that another user can't read the databases. Downloads about 370 MB, so only when something it tests has changed.
+# Installs the real Apache, PHP and MySQL from their makers on a Windows machine, starts and stops them, serves PHP
+# projects over HTTPS, and checks that another user can't read the databases. Downloads about 370 MB, so only when something it tests has changed.
 on:
   push:
     branches: ["**"]
-    paths: ["internal/programs/**", "internal/proc/**", "internal/paths/**", "internal/services/**", "internal/engine/setup*.go", "tests/windows/**", ".github/workflows/windows-programs.yml"]
+    paths: ["internal/programs/**", "internal/proc/**", "internal/paths/**", "internal/services/**", "internal/engine/engine.go", "internal/engine/setup*.go", "internal/engine/*_windows_test.go", "tests/windows/**", ".github/workflows/windows-programs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,10 +26,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Install, start and stop the real programs
+      - name: Install the real programs, start and stop them, and serve PHP projects
         env:
           LOCALSITES_TEST_PROGRAMS: 1
-        run: go test -count=1 -v -run TestRealPrograms ./internal/engine/
+        run: go test -count=1 -v -run 'TestRealPrograms|TestRealSites' ./internal/engine/
       - name: Another user of the PC can't read the databases
         shell: pwsh
         run: ./tests/windows/second-user.ps1

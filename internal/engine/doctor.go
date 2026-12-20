@@ -283,7 +283,7 @@ func (e *Engine) CheckSite(folder string) []Check {
 	// PHP pool and database socket
 	if s.Runtime == "app" {
 		out = append(out, portCheck(area, "Dev server", fmt.Sprintf("127.0.0.1:%d", s.Port)))
-	} else {
+	} else if goruntime.GOOS != "windows" { // there PHP only runs while it answers
 		out = append(out, socketCheck(area, "PHP "+s.PHP+" pool", e.fpmSock(s.Folder)))
 	}
 	dbName := "MySQL 8.4"
