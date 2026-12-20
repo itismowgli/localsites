@@ -1,9 +1,12 @@
 package services
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"database/sql"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -135,15 +138,34 @@ func (m MySQL) Admin(rootPassword string) (*sql.DB, error) {
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr = "root", rootPassword, "unix", m.Socket
 	if goruntime.GOOS == "windows" {
-		cfg.Net, cfg.Addr = "tcp", fmt.Sprintf("127.0.0.1:%d", m.Port)
+		cfg.Net, cfg.Addr, cfg.TLS = "tcp", fmt.Sprintf("127.0.0.1:%d", m.Port), m.onlyOurs()
 	}
 	cfg.Timeout = 5 * time.Second
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	c, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, err
 	}
+	db := sql.OpenDB(c)
 	db.SetMaxOpenConns(2)
 	return db, nil
+}
+
+// onlyOurs accepts only the server that holds the certificate MySQL made in its data folder. Any user of the PC can
+// listen on a port while MySQL is off, and would otherwise be sent the root password.
+func (m MySQL) onlyOurs() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, // the certificate names no host; it is compared below instead
+		VerifyConnection: func(s tls.ConnectionState) error {
+			b, err := os.ReadFile(filepath.Join(m.DataDir, "server-cert.pem")) // made at the first start
+			if err != nil {
+				return err
+			}
+			if p, _ := pem.Decode(b); p == nil || len(s.PeerCertificates) == 0 || !bytes.Equal(p.Bytes, s.PeerCertificates[0].Raw) {
+				return errors.New("another program answers on MySQL's port")
+			}
+			return nil
+		},
+	}
 }
 
 // WaitReady waits until the server accepts root logins.

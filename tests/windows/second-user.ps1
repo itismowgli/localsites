@@ -25,7 +25,7 @@ $service = Start-Process .\ls.exe daemon -PassThru -RedirectStandardError err.tx
 foreach ($i in 1..20) { Start-Sleep 1; if (Test-Path "$data\run\api.token") { break } }
 # the programs themselves are the makers' public files
 $files = @(Get-ChildItem $data -Recurse -File -Force | ForEach-Object FullName | Where-Object { $_ -notlike "$data\programs\*" })
-"LocalSites made $($files.Count) files:"; $files
+"LocalSites made $($files.Count) files:"; $files | Where-Object { $_ -notlike '*_schema*' }
 Set-Content "$open\list.txt" (@("$open\control.txt") + $files)
 As-Other @"
 foreach (`$f in Get-Content $open\list.txt) {
@@ -41,7 +41,7 @@ icacls $theirs /grant '*S-1-1-0:(OI)(CI)F'
 Stop-Process $service -ErrorAction SilentlyContinue
 $read = @(Get-Content "$open\read.txt" -ErrorAction SilentlyContinue)
 "The second user could read:"; $read
-"Refused:"; Get-Content "$open\refused.txt" -ErrorAction SilentlyContinue
+"Refused:"; Get-Content "$open\refused.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notlike '*_schema*' }
 $bad = @()
 if (-not ($files -like '*api.token') -or -not ($files -like '*config*')) { $bad += 'the service never made its token and settings, so nothing was tested' }
 if ((Test-Path "$data\mysql\8.4") -and -not ($files -like '*mysql.ibd')) { $bad += 'the database files were not found, so they were not tested' }
