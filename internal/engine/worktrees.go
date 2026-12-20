@@ -383,7 +383,7 @@ func (e *Engine) WorktreeAdd(folder, branch string, o WorktreeAddOptions) (Workt
 	case exists(envFile):
 		step("env", true, "the branch carries its own .env")
 	default:
-		b, err := os.ReadFile(filepath.Join(s.Path, ".env"))
+		b, err := config.ReadProjectFile(filepath.Join(s.Path, ".env"))
 		if err != nil {
 			step("env", false, s.Name+" has no .env to copy")
 		} else if err := writeFileAtomic(envFile, []byte(withAppURL(string(b), "https://"+w.Domain))); err != nil {
@@ -504,7 +504,7 @@ func (e *Engine) worktreeCopyDB(parent SiteView, id, path, branch string, entry 
 		return false, err.Error()
 	}
 	if wp != nil && len(entry.Overrides) > 0 { // a pull request without the project's secrets: wp-config.php may hold others
-		if wp.sample, err = os.ReadFile(filepath.Join(parent.Path, "wp-config-sample.php")); err != nil {
+		if wp.sample, err = config.ReadProjectFile(filepath.Join(parent.Path, "wp-config-sample.php")); err != nil {
 			return false, "wp-config-sample.php is missing, so LocalSites can't write a wp-config.php without the project's own keys"
 		}
 	}

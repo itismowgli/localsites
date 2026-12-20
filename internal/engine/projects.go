@@ -227,7 +227,7 @@ func (e *Engine) RenameSite(folder, newName string) ([]string, error) {
 	}
 	if newDomain != "" {
 		log = append(log, "Its address is now https://"+newDomain)
-		if b, err := os.ReadFile(filepath.Join(target, ".env")); err == nil && strings.Contains(string(b), strings.TrimSuffix(oldDefault, tld)+tld) {
+		if b, err := config.ReadProjectFile(filepath.Join(target, ".env")); err == nil && strings.Contains(string(b), strings.TrimSuffix(oldDefault, tld)+tld) {
 			log = append(log, ".env still mentions "+oldDefault+" (for example APP_URL); change it if the project uses it")
 		}
 	}

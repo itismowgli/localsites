@@ -288,11 +288,24 @@ var (
 	docrootRe = regexp.MustCompile(`^[\p{L}\p{N} ._/@+-]*$`)
 )
 
+// ReadProjectFile reads a file that comes with a project. A stranger may have written it, or made it a link to
+// a device or pipe that never ends, so only an ordinary file of a sane size is read. Links to files are fine.
+func ReadProjectFile(file string) ([]byte, error) {
+	st, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > 32<<20 {
+		return nil, fmt.Errorf("%s isn't an ordinary file, or is too large", filepath.Base(file))
+	}
+	return os.ReadFile(file)
+}
+
 // LoadProject reads <dir>/localsites.yaml if present. The file comes with the project, so others may have
 // written it, and a git pull can change it: every value is checked on each read, as for settings saved in the app.
 // Values that are refused come back empty, with an error that names them.
 func LoadProject(dir, tld string) (*ProjectSettings, error) {
-	b, err := os.ReadFile(filepath.Join(dir, ProjectFile))
+	b, err := ReadProjectFile(filepath.Join(dir, ProjectFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

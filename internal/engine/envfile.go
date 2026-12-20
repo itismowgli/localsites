@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -33,14 +34,13 @@ var envKeys = map[string]map[string]string{
 const envBackupPrefix = ".env.localsites-backup-"
 
 func readEnv(file string) ([]string, map[string]string, error) {
-	f, err := os.Open(file)
+	b, err := config.ReadProjectFile(file)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer f.Close()
 	var lines []string
 	vals := map[string]string{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		line := sc.Text()
 		lines = append(lines, line)
@@ -83,7 +83,7 @@ func projectEnv(path, backupDir string) *EnvInfo {
 var wpDBName = regexp.MustCompile(`define\(\s*['"]DB_NAME['"]\s*,\s*['"]([^'"]+)['"]\s*\)`)
 
 func wpDatabase(path string) string {
-	b, err := os.ReadFile(filepath.Join(path, "wp-config.php"))
+	b, err := config.ReadProjectFile(filepath.Join(path, "wp-config.php"))
 	if err != nil || len(b) > 1<<20 {
 		return ""
 	}
@@ -306,7 +306,6 @@ func setEnvValue(data []byte, key, value string) ([]byte, bool) {
 			lines[i] += "\r"
 		}
 		ok = true
-		break
 	}
 	return []byte(strings.Join(lines, "\n")), ok
 }

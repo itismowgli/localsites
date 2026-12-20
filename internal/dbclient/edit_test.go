@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func editFixture(t *testing.T) (*Manager, string, string) {
+func editFixture(t testing.TB) (*Manager, string, string) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "app.db")
 	db, err := sql.Open("sqlite", file)

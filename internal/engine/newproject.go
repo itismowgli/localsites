@@ -1115,7 +1115,7 @@ func (j *npJob) stepWPConfig() (string, bool, error) {
 	if j.creds == nil {
 		return "", false, errors.New("the database wasn't created")
 	}
-	sample, err := os.ReadFile(filepath.Join(j.path, "wp-config-sample.php"))
+	sample, err := config.ReadProjectFile(filepath.Join(j.path, "wp-config-sample.php"))
 	if err != nil {
 		return "", false, errors.New("wp-config-sample.php is missing")
 	}
@@ -1281,11 +1281,11 @@ func (j *npJob) stepEnv() (string, bool, error) {
 		if !exists(example) {
 			return "This project has no .env.example", true, nil
 		}
-		b, err := os.ReadFile(example)
+		b, err := config.ReadProjectFile(example)
 		if err != nil {
 			return "", false, err
 		}
-		if err := os.WriteFile(envFile, b, 0o644); err != nil {
+		if err := writeFileAtomic(envFile, b); err != nil {
 			return "", false, err
 		}
 		copied = true
@@ -1294,7 +1294,7 @@ func (j *npJob) stepEnv() (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	data, err := os.ReadFile(envFile)
+	data, err := config.ReadProjectFile(envFile)
 	if err != nil {
 		return "", false, err
 	}

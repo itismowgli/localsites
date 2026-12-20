@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/gitops"
 )
 
@@ -161,7 +162,7 @@ func wpCopyPlan(parent SiteView, path string, port int) (*wpConfig, error) {
 	if parent.Type != KindWordPress {
 		return nil, nil
 	}
-	if b, err := os.ReadFile(filepath.Join(path, "wp-config.php")); err == nil {
+	if b, err := config.ReadProjectFile(filepath.Join(path, "wp-config.php")); err == nil {
 		code, err := phpCode(string(b))
 		if err != nil {
 			return nil, err
@@ -179,7 +180,7 @@ func wpCopyPlan(parent SiteView, path string, port int) (*wpConfig, error) {
 	if exists(filepath.Join(path, "wp-content", "object-cache.php")) {
 		return nil, errors.New("this branch has an object cache (wp-content/object-cache.php), which the copy would share with the project")
 	}
-	b, err := os.ReadFile(filepath.Join(parent.Path, "wp-config.php"))
+	b, err := config.ReadProjectFile(filepath.Join(parent.Path, "wp-config.php"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

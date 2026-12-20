@@ -25,7 +25,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx"
-	_ "modernc.org/sqlite"             // registers "sqlite" (pure Go, no cgo)
+	"modernc.org/sqlite"               // registers "sqlite" (pure Go, no cgo)
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Conn is a saved or built-in connection (never contains the password).
@@ -312,6 +313,9 @@ func (m *Manager) open(c Conn, database string) (*sql.DB, error) {
 		}
 	}
 	key := c.ID + "|" + database
+	if c.Driver == "sqlite" && c.ReadOnly {
+		key += "|ro" // a file is opened for reading or for writing, so these are two pools
+	}
 	m.mu.Lock()
 	if p, ok := m.pools[key]; ok {
 		m.mu.Unlock()
@@ -889,11 +893,13 @@ func (m *Manager) Query(id string, r QueryRequest) (Result, error) {
 	if sqlText == "" {
 		return Result{}, errors.New("write a query first")
 	}
-	db, err := m.open(c, dbFor(c, r.Schema))
+	write := r.AllowWrite && !c.ReadOnly
+	as := c
+	as.ReadOnly = !write
+	db, err := m.open(as, dbFor(c, r.Schema))
 	if err != nil {
 		return Result{}, err
 	}
-	write := r.AllowWrite && !c.ReadOnly
 	res := Result{Total: -1, ReadOnly: !write, Statement: sqlText}
 	// Layer 1: in read-only mode only reading statements may run at all. MySQL ends a transaction
 	// before DDL (DROP, ALTER, CREATE...), so a read-only transaction alone does not stop those.
@@ -941,7 +947,19 @@ func (m *Manager) Query(id string, r QueryRequest) (Result, error) {
 // readOnly runs fn in a transaction the server enforces as read-only, then rolls it back.
 func readOnly(db *sql.DB, driver string, fn func(*sql.Tx) error) error {
 	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver != "sqlite"}) // SQLite files are opened read-only instead
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if driver == "sqlite" { // the file is opened read-only, but ATTACH could still write to another one
+		was, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+		if err != nil {
+			return err
+		}
+		defer sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, was) // the connection goes back to the pool
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver != "sqlite"})
 	if err != nil {
 		return err
 	}
@@ -1077,9 +1095,10 @@ func returnsRows(q string) bool {
 }
 
 // CanChangeData: could the statement change data? Unsure means yes: WITH can start a DELETE, and a function
-// can do anything, so even count(*) counts.
+// can do anything, so even count(*) counts. So does a second statement, whatever it is.
 func CanChangeData(q string) bool {
-	return !plainReadRe.MatchString(q) || sideEffectRe.MatchString(q) || dataWordRe.MatchString(q) || strings.Contains(q, "(")
+	return strings.Contains(strings.TrimRight(q, "; \t\r\n"), ";") ||
+		!plainReadRe.MatchString(q) || sideEffectRe.MatchString(q) || dataWordRe.MatchString(q) || strings.Contains(q, "(")
 }
 func looksLikeWrite(q string) bool { return writeRe.MatchString(q) }
 

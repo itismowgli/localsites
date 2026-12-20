@@ -154,7 +154,7 @@ func detect(dir string) Framework {
 	if f.Kind == KindNext || f.Kind == KindNode {
 		f.PM = packageManager(dir)
 		f.Deps = exists(filepath.Join(dir, "node_modules"))
-		if b, err := os.ReadFile(filepath.Join(dir, ".nvmrc")); err == nil {
+		if b, err := config.ReadProjectFile(filepath.Join(dir, ".nvmrc")); err == nil {
 			f.Node = strings.TrimPrefix(strings.TrimSpace(string(b)), "v")
 		}
 	}
@@ -179,7 +179,7 @@ func hasPHPFiles(dir string) bool {
 }
 
 func readJSON(file string) map[string]any {
-	b, err := os.ReadFile(file)
+	b, err := config.ReadProjectFile(file)
 	if err != nil {
 		return nil
 	}
