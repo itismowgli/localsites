@@ -27,6 +27,9 @@ the network, and that its credentials and certificates can't be misused outside 
   without superuser rights. SQLite files load in sqlite3's safe mode. A backup is made first.
 - **Sharing a site.** Visitors need a password by default (bore always needs one). The site sees the visitor's
   address, never 127.0.0.1, so "localhost only" pages stay closed. Hidden files (`.env`, `.git`) are never served.
+- **What a release is made of.** Each release has a parts list for each platform (`.sbom.json`, CycloneDX), read from
+  the released programs. GitHub checks the code against Go's list of reported security holes on every change and
+  once a week, and refuses pushes that contain known kinds of keys.
 - **Agents.** API methods are labelled `mutates`, `destructive`, `approve` and `sensitive`. See below.
 
 Report security issues privately to the maintainers rather than in public issues.

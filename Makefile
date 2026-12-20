@@ -55,6 +55,7 @@ release:
 	$(MAKE) app
 	@rm -rf dist/release && mkdir -p dist/release
 	ditto -c -k --keepParent desktop/build/bin/LocalSites.app dist/release/LocalSites-$(VERSION)-macos-$(ARCH).zip
+	go run ./tools/release sbom -out dist/release desktop/build/bin/LocalSites.app macos-$(ARCH)
 	go run ./tools/release linux -out dist/release   # waits for GitHub, packages .deb/.rpm here, signs the .rpm
 	go run ./tools/release repos -out dist/release   # the signed apt and dnf repositories (needs Docker)
 	go run ./tools/release manifest -out dist/release $(if $(SECURITY),-security) $(if $(BETA),-channel beta) dist/release/LocalSites-$(VERSION)-macos-$(ARCH).zip dist/release/*.deb dist/release/*.rpm

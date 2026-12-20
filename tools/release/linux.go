@@ -145,6 +145,9 @@ func linux(args []string) error {
 		if err := copyTree(filepath.Join(root, "packaging"), filepath.Join(dir, "packaging")); err != nil {
 			return err
 		}
+		if err := writeSBOM(dir, "linux-"+arch, absOut); err != nil {
+			return err
+		}
 		for _, p := range []string{"deb", "rpm"} {
 			cmd := exec.Command("go", "run", "github.com/goreleaser/nfpm/v2/cmd/nfpm@"+nfpmVersion, "package", "-f", "packaging/linux/nfpm.yaml", "-p", p, "-t", absOut)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = dir, os.Stdout, os.Stderr
@@ -288,7 +291,7 @@ func publish(args []string) error {
 	for _, pattern := range append(releaseAssets, "SHA256SUMS") {
 		m, _ := filepath.Glob(filepath.Join(*out, pattern))
 		if len(m) == 0 {
-			return errors.New("run make release first: " + *out + " doesn't have the app, the packages, the signed update files and SHA256SUMS")
+			return errors.New("run make release first: " + *out + " doesn't have the app, the packages, the parts lists, the signed update files and SHA256SUMS")
 		}
 		files = append(files, m...)
 	}

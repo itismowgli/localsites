@@ -101,7 +101,7 @@ func installNotes(v string, linux bool) string {
 }
 
 // releaseAssets are the files a release ships and SHA256SUMS lists.
-var releaseAssets = []string{"LocalSites-*.zip", "*.deb", "*.rpm", "update.json", "update.json.sig"}
+var releaseAssets = []string{"LocalSites-*.zip", "*.deb", "*.rpm", "*.sbom.json", "update.json", "update.json.sig"}
 
 // writeSums writes dir/SHA256SUMS for the release files in dir, in the format shasum -c reads.
 func writeSums(dir string) error {

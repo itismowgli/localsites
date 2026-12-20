@@ -53,7 +53,8 @@ Every release looks the same, so nothing stands out as different:
 - **Notes**: the changelog items grouped under New, Improved, Fixed and Security (each item's `kinds` entry
   says which), then Install, Verify (`SHA256SUMS`) and a "Full changes" link to the release before.
 - **Files**: `LocalSites-X.Y.Z-macos-arm64.zip`, the `.deb` and `.rpm` packages (their names follow each
-  distro's convention), `update.json` and its signature, and `SHA256SUMS` for all of them.
+  distro's convention), `update.json` and its signature, a parts list (`.sbom.json`, CycloneDX) for each
+  platform, and `SHA256SUMS` for all of them.
 - **Changelog**: `CHANGELOG.md` is written from `changelog.json` (`go run ./tools/release changelog`); `make lint`
   fails when it's out of date, and a test fails when an item has no kind.
 - **Copy**: every item is one plain sentence, passed through the humanizer before it's written.

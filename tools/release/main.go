@@ -11,6 +11,8 @@
 //	go run ./tools/release linux -out dist
 //	    waits for that build, downloads the programs and packages them here as .deb and .rpm (nfpm), the
 //	    .rpm signed with the key in the keychain (LocalSites / rpm-signing-key).
+//	go run ./tools/release sbom -out dist/release desktop/build/bin/LocalSites.app macos-arm64
+//	    writes the parts list of the Mac app, read from its programs (the linux command does it for Linux).
 //	go run ./tools/release package-key < bundle
 //	    saves the OpenPGP key for packages and repositories in the keychain (LocalSites /
 //	    package-signing-key) and writes its public half to site/linux (see tests/linux/repo/README).
@@ -67,6 +69,8 @@ func main() {
 		err = repos(os.Args[2:])
 	case "publish":
 		err = publish(os.Args[2:])
+	case "sbom":
+		err = sbomCmd(os.Args[2:])
 	case "sums":
 		err = sumsCmd(os.Args[2:])
 	case "changelog":
