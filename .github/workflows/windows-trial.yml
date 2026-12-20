@@ -1,0 +1,59 @@
+name: Windows trial
+# Temporary: what the makers' own Apache, PHP and MySQL do on Windows.
+on:
+  push:
+    paths: [".github/probe/**", ".github/workflows/windows-trial.yml"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Download and check
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\dl"; $r = "$env:RUNNER_TEMP\ls"; mkdir $d, $r | Out-Null; cd $d
+          $php = 'https://downloads.php.net/~windows/releases'
+          $al = 'https://www.apachelounge.com/download'
+          $my = 'https://dev.mysql.com'
+          $files = @(
+            @('apache', "$al/VS18/binaries/httpd-2.4.72-261209-Win64-VS18.zip", '12940BA85884332B3CBF6C0E3B03DD74819087DF6BC42032B4105B7D847C61A2'),
+            @('php85', "$php/php-8.5.14-nts-Win32-vs17-x64.zip", '4cebe0d74f4945e2713062466d5d7cd32c50868ea38bc5606fe95360d582d8ae'),
+            @('php84', "$php/php-8.4.29-nts-Win32-vs17-x64.zip", 'ed349675f2a8d34dd19867285465ee594e24157c4969c1fe7538366892f0eaa6'),
+            @('mysql', "$my/get/Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip", ''))
+          foreach ($f in $files) {
+            curl.exe -sSL --proto '=https' -o "$($f[0]).zip" -w "$($f[0]): %{http_code} %{content_type} %{size_download} bytes %{time_total}s from %{url_effective}`n" $f[1]
+            $h = (Get-FileHash "$($f[0]).zip").Hash.ToLower()
+            "  sha256 $h  as published: $(if ($f[2]) { $h -eq $f[2] } else { 'not published' })"
+          }
+          "mysql md5 as published: $((Get-FileHash mysql.zip -Algorithm MD5).Hash -eq 'd05e97a33b1bb0f49d88f09447bc3f9c')"
+          $gpg = 'C:\Program Files\Git\usr\bin\gpg.exe'
+          mkdir gh | Out-Null; $home1 = '/' + ($d -replace '\\','/' -replace '^(\w):','$1') + '/gh'
+          curl.exe -sSL -o mysql.asc "$my/downloads/gpg/?file=mysql-8.4.13.1-winx64.zip&p=23"
+          curl.exe -sSL -o apache.asc "$al/VS18/binaries/httpd-2.4.72-261209-Win64-VS18.zip.asc"
+          curl.exe -sSL -o k1 "$al/Steffen_Land.asc"
+          foreach ($y in 2022, 2023, 2025) { curl.exe -sSLf -o "k$y" "https://repo.mysql.com/RPM-GPG-KEY-mysql-$y" }
+          foreach ($k in Get-ChildItem k*) { & $gpg --homedir $home1 --batch --import $k.Name 2>&1 | ForEach-Object { "$_" } }
+          foreach ($n in 'apache', 'mysql') { "--- signature of $n"; & $gpg --homedir $home1 --batch --verify "$n.asc" "$n.zip" 2>&1 | ForEach-Object { "$_" } }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($f in $files) {
+            $z = [IO.Compression.ZipFile]::OpenRead("$d\$($f[0]).zip")
+            $m = $z.Entries | Measure-Object Length -Sum
+            "$($f[0]): $($m.Count) entries, $([math]::Round($m.Sum/1MB)) MB unpacked, top: $(($z.Entries.FullName | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique | Select-Object -First 4) -join ', ')"
+            $z.Dispose()
+            tar.exe -xf "$($f[0]).zip" -C (mkdir "$r\$($f[0])")
+          }
+          "--- Visual C++ runtime"
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64' | Select-Object Version, Installed | Format-List
+          Get-ChildItem $r -Recurse -Filter vcruntime*.dll | ForEach-Object FullName
+          foreach ($v in 'php85', 'php84') { & "$r\$v\php.exe" -n -v; Get-ChildItem "$r\$v" | ForEach-Object Name | Join-String -Separator ' ' }
+          (Get-ChildItem "$r\mysql\*" | ForEach-Object { $_.Name; Get-ChildItem $_ | ForEach-Object { "$($_.Name) $([math]::Round((Get-ChildItem $_ -Recurse -File | Measure-Object Length -Sum).Sum/1MB)) MB" } })
+          exit 0
+      - name: Start and stop
+        shell: pwsh
+        run: go run ./.github/probe "$env:RUNNER_TEMP\ls"
