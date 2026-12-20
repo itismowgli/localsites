@@ -4,6 +4,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/go-sql-driver/mysql"
 	"golang.org/x/sys/windows"
 
 	"github.com/localsites/localsites/internal/proc"
@@ -92,20 +94,6 @@ func main() {
 	work := filepath.Join(root, "work with space")
 	_ = os.MkdirAll(filepath.Join(work, "www"), 0o700)
 	_ = os.WriteFile(filepath.Join(work, "www", "index.html"), []byte("hello"), 0o600)
-	ap := filepath.Join(root, "apache", "Apache24")
-	elog := filepath.Join(work, "apache-error.log")
-	conf := filepath.Join(work, "httpd.conf")
-	mods := ""
-	for _, m := range []string{"authz_core", "dir", "mime"} {
-		mods += fmt.Sprintf("LoadModule %s_module \"%s/modules/mod_%s.so\"\n", m, sl(ap), m)
-	}
-	_ = os.WriteFile(conf, []byte(fmt.Sprintf("ServerRoot %q\nListen 127.0.0.1:18080\nPidFile %q\nServerName localhost\n%sTypesConfig %q\nErrorLog %q\nDocumentRoot %q\n<Directory %q>\nRequire all granted\n</Directory>\n",
-		sl(work), sl(work)+"/httpd.pid", mods, sl(ap)+"/conf/mime.types", sl(elog), sl(work)+"/www", sl(work)+"/www")), 0o600)
-	a := proc.Spec{Name: "apache", Cmd: filepath.Join(ap, "bin", "httpd.exe"), Args: []string{"-f", sl(conf)}, Log: filepath.Join(work, "apache-out.log")}
-	try("Apache, Ctrl+Break", a, "127.0.0.1:18080", "", elog)
-	try("Apache, its own event", a, "127.0.0.1:18080", "ap%d_shutdown", elog)
-	tail(a.Log, 10)
-
 	dirs, _ := filepath.Glob(filepath.Join(root, "mysql", "mysql-*"))
 	my, data, mlog := dirs[0], filepath.Join(work, "mysql"), filepath.Join(work, "mysql.log")
 	cnf := filepath.Join(work, "my.cnf")
@@ -117,8 +105,28 @@ func main() {
 	tail(mlog, 10)
 	for _, extra := range [][]string{nil, {"--no-monitor"}} {
 		m := proc.Spec{Name: "mysql", Cmd: d, Args: append([]string{"--defaults-file=" + cnf}, extra...), Log: filepath.Join(work, "mysql-out.log")}
-		try(fmt.Sprint("MySQL ", extra, ", Ctrl+Break"), m, "127.0.0.1:13306", "", mlog)
-		try(fmt.Sprint("MySQL ", extra, ", its own event"), m, "127.0.0.1:13306", "MySQLShutdown%d", mlog)
-		tail(m.Log, 5)
+		for _, ev := range []string{"mysqld%d_shutdown", "MySQLShutdown%d", "MySQLShutdown"} {
+			if ev == "MySQLShutdown" {
+				ev = "MySQLShutdown%.0d"
+			}
+			try(fmt.Sprint("MySQL ", extra, ", event ", ev), m, "127.0.0.1:13306", ev, mlog)
+		}
+		fmt.Printf("\n== MySQL %v, SQL SHUTDOWN\n", extra)
+		_ = os.Remove(mlog)
+		s := proc.New()
+		_ = s.Start(m)
+		fmt.Println("  answers:", up("127.0.0.1:13306", 60*time.Second))
+		time.Sleep(time.Second)
+		t := time.Now()
+		db, _ := sql.Open("mysql", "root@tcp(127.0.0.1:13306)/")
+		_, err := db.Exec("SHUTDOWN")
+		fmt.Println("  SHUTDOWN:", err)
+		for time.Since(t) < 20*time.Second && s.Status("mysql").Running {
+			time.Sleep(20 * time.Millisecond)
+		}
+		st := s.Status("mysql")
+		fmt.Printf("  running %v after %v, last error %q\n", st.Running, time.Since(t).Round(time.Millisecond), st.LastErr)
+		s.Stop("mysql", time.Second)
+		tail(mlog, 5)
 	}
 }
