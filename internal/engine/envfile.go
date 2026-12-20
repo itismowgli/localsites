@@ -281,7 +281,8 @@ func appURLDiffers(appURL, domain string) bool {
 	return strings.TrimRight(appURL, "/") != "https://"+domain
 }
 
-// setEnvValue gives key a new value in .env text, changing only that line (and keeping its quotes).
+// setEnvValue gives key a new value in .env text, changing only its lines (and keeping their quotes). Every line
+// with the key changes, because the last one counts.
 // ok is false when the key isn't there.
 func setEnvValue(data []byte, key, value string) ([]byte, bool) {
 	lines := strings.Split(string(data), "\n")
