@@ -83,9 +83,13 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
     AllowOverride None
     Require all denied
 </Directory>
-<FilesMatch "^\.(ht|env|git)">
+# (?i): file names on macOS and Windows ignore upper and lower case
+<FilesMatch "(?i)^\.(ht|env|git)">
     Require all denied
 </FilesMatch>
+<LocationMatch "(?i)/\.(git|svn|hg)(/|$)">
+    Require all denied
+</LocationMatch>
 
 <VirtualHost 127.0.0.1:%d>
     ServerName localsites-default
@@ -112,7 +116,7 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
         AllowOverride All
         Require all granted
     </Directory>
-    <FilesMatch "\.(php|phtml)$">
+    <FilesMatch "(?i)\.(php|phtml)$">
         SetHandler "proxy:unix:%s|fcgi://%s"
     </FilesMatch>
 </VirtualHost>

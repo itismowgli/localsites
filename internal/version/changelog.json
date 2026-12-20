@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.8.4",
+    "date": "2026-12-21",
+    "title": "A security fix for how project files are served",
+    "items": [
+      "Private project files, such as .env and the Git folder, are no longer served in some cases where they were. Update if you share projects through a public link"
+    ],
+    "kinds": [
+      "security"
+    ]
+  },
+  {
     "version": "1.8.3",
     "date": "2026-12-19",
     "title": "Steadier worktrees, services and data filters",
