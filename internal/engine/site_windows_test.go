@@ -53,6 +53,7 @@ func TestRealSites(t *testing.T) {
 	}
 	if err := e.Store.Update(func(c *config.Config) error {
 		c.Settings.SitesRoot, c.Settings.Roots, c.Settings.FrontDoor = root, []config.Root{{Path: root, Label: "test"}}, "builtin"
+		c.Settings.HTTPPort, c.Settings.HTTPSPort, c.Settings.DNSPort = 18080, 18443, 15354 // 80 is taken on GitHub's machines
 		return nil
 	}); err != nil {
 		t.Fatal(err)
