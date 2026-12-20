@@ -39,3 +39,6 @@ jobs:
             if ($LASTEXITCODE -eq 0) { "The service answered: $answer"; Stop-Process $p; exit 0 }
           }
           "exited: $($p.HasExited)"; Get-Content out.txt, err.txt; exit 1
+      - name: Another user of the PC can't read LocalSites' files
+        shell: pwsh
+        run: ./tests/windows/second-user.ps1
