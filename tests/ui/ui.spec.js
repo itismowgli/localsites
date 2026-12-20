@@ -363,6 +363,25 @@ test('a refresh that lands while you are in a field keeps the cursor there', asy
   await page.locator('[data-cmd="setrevert"]').click();
 });
 
+test('a refresh that lands while you are in the project search keeps the cursor there', async ({ page }) => {
+  await page.goto('/#projects');
+  const f = page.locator('#filter');
+  await expect(page.locator('.row').first()).toBeVisible();
+  let release, asked; const held = new Promise(r => { release = r; }), started = new Promise(r => { asked = r; });
+  await page.route('**/__call/sites.list', async r => { asked(); await held; await r.continue(); });
+  await call(page, 'sites.update', { folder: 'hello', php: '8.5' });
+  await started;
+  await f.click();
+  await f.evaluate(el => { el.dataset.old = '1'; });
+  release();
+  await expect(page.locator('[data-old]')).toHaveCount(0); // the header was drawn again
+  await page.keyboard.type('zzz');
+  await expect(f).toHaveValue('zzz');
+  await expect(page.locator('.empty-state')).toContainText('No matching projects');
+  await page.unroute('**/__call/sites.list');
+  await page.locator('.empty-state [data-cmd="clearfilter"]').click();
+});
+
 test('settings: appearance switch', async ({ page }) => {
   await page.goto('/#settings');
   await page.locator('[data-theme-set="light"]').click();

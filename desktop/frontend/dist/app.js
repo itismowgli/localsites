@@ -505,7 +505,13 @@ document.addEventListener('pointercancel', releasePress, true);
 function setHTML(el, html) {
   if (el._html === html) return false;
   if (pressedIn && el.contains(pressedIn)) { deferred.set(el, html); return false; }
-  el.innerHTML = html; el._html = html; return true;
+  // a refresh that was already under way must not take the cursor out of the field the person is in
+  const ae = document.activeElement, field = el.contains(ae) && ae.matches('input,textarea,select') ? (ae.id ? '#' + CSS.escape(ae.id) : ae.dataset.setting ? `[data-setting="${CSS.escape(ae.dataset.setting)}"]` : '') : '';
+  const at = field && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
+  el.innerHTML = html; el._html = html;
+  const again = field && el.querySelector(field);
+  if (again) { again.focus({ preventScroll: true }); if (at) again.setSelectionRange(...at); }
+  return true;
 }
 function invalidateRenders() { for (const id of ['side', 'ph', 'statusbar', 'tabs', 'view', 'detail']) { const el = document.getElementById(id); if (el) el._html = null; } }
 for (const type of ['click', 'input', 'change', 'keydown']) document.addEventListener(type, invalidateRenders, true);
@@ -647,13 +653,8 @@ function renderView() {
   const fn = { overview: viewOverview, projects: viewProjects, databases: viewDatabases, data: viewData, agent: viewAgent, services: viewServices,
     logs: viewLogs, doctor: viewDoctor, import: viewImport, settings: viewSettings }[cur().view];
   const el = $('#view'), scroll = el.scrollTop, focusId = document.activeElement?.id, rbKeep = rbFocusKey();
-  // a refresh that was already under way must not take the cursor out of the field the person is in
-  const ae = document.activeElement, field = el.contains(ae) && ae.matches('input,textarea,select') ? (ae.id ? '#' + CSS.escape(ae.id) : ae.dataset.setting ? `[data-setting="${CSS.escape(ae.dataset.setting)}"]` : '') : '';
-  const at = field && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   if (!setHTML(el, fn())) return;
   el.scrollTop = scroll;
-  const again = field && el.querySelector(field);
-  if (again) { again.focus({ preventScroll: true }); if (at) again.setSelectionRange(...at); }
   rbRefocus(rbKeep, true); // rows reloading must not take the focus, or anything typed, from a rule
   if (focusId === 'agentInput') { const a = $('#agentInput'); if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); } }
 }
