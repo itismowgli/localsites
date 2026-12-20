@@ -382,6 +382,31 @@ test('a refresh that lands while you are in the project search keeps the cursor 
   await page.locator('.empty-state [data-cmd="clearfilter"]').click();
 });
 
+test('a refresh that lands while you press in the project search keeps the cursor there', async ({ page }) => {
+  await page.goto('/#projects');
+  const f = page.locator('#filter');
+  await expect(page.locator('.row').first()).toBeVisible();
+  let release, asked; const held = new Promise(r => { release = r; }), started = new Promise(r => { asked = r; });
+  await page.route('**/__call/sites.list', async r => { asked(); await held; await r.continue(); });
+  await call(page, 'sites.update', { folder: 'hello', php: '8.5' });
+  await started;
+  await page.keyboard.press('Shift'); // any key makes the next refresh draw everything again
+  await f.evaluate(el => { el.dataset.old = '1'; });
+  await f.hover();
+  await page.mouse.down();
+  const answered = page.waitForResponse('**/__call/sites.list');
+  release();
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(page.locator('[data-old]')).toHaveCount(1); // the redraw waits for the press to end
+  await page.mouse.up();
+  await expect(page.locator('[data-old]')).toHaveCount(0);
+  await page.keyboard.type('zzz');
+  await expect(f).toHaveValue('zzz');
+  await page.unroute('**/__call/sites.list');
+  await f.fill('');
+});
+
 test('settings: appearance switch', async ({ page }) => {
   await page.goto('/#settings');
   await page.locator('[data-theme-set="light"]').click();
@@ -675,7 +700,7 @@ test('overview has sections and a status side panel', async ({ page }) => {
 test('overview: a service row opens a menu to restart, stop or see its logs', async ({ page }) => {
   await page.goto('/#overview');
   const row = page.locator('.ov-side [data-svc="apache"]');
-  await expect(row).toBeVisible();
+  await expect(row.locator('.dot.on')).toBeVisible({ timeout: 30_000 }); // the test before may have restarted it
   await row.click();
   const menu = page.locator('#menu.open');
   await expect(menu).toContainText('Restart Apache'); // only that service, not all of them

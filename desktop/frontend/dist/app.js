@@ -497,7 +497,7 @@ document.addEventListener('pointerdown', (e) => { pressedIn = e.target; }, true)
 // The click itself is being delivered: catch up on held redraws first, so the click's own redraws happen in order
 function releasePress() {
   pressedIn = null;
-  for (const [el, html] of deferred) { deferred.delete(el); if (el._html !== html) { el.innerHTML = html; el._html = html; } }
+  for (const [el, html] of deferred) { deferred.delete(el); setHTML(el, html); }
 }
 document.addEventListener('click', releasePress, true);
 document.addEventListener('pointerup', () => setTimeout(releasePress, 0), true); // a press that didn't end in a click
