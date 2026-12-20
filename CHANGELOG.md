@@ -28,6 +28,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 ### Security
 
 - Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
+- Private project files, such as .env and the Git folder, are no longer served in some cases where they were
 - Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project
