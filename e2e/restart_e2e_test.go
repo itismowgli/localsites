@@ -5,8 +5,10 @@ package e2e
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/localsites/localsites/internal/engine"
+	"github.com/localsites/localsites/internal/proc"
 )
 
 // services.restart touches only the service it names.
@@ -78,5 +80,24 @@ func TestStopOneService(t *testing.T) {
 		if _, err := ev.e.StopService(bad); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
+	}
+}
+
+// Apache with a recent OpenSSL crashes on its 125th reload; LocalSites reloads it on every change.
+func TestApacheSurvivesManyReloads(t *testing.T) {
+	ev := setup(t)
+	ev.set("hello", engine.SitePatch{Enabled: on(), PHP: str("8.5")})
+	for i := range 140 {
+		if err := ev.e.Sup.Signal("apache", proc.SigReloadApache); err != nil {
+			t.Fatalf("reload %d: %v", i+1, err)
+		}
+		time.Sleep(80 * time.Millisecond)
+		if st := ev.e.Sup.Status("apache"); !st.Running || st.Restarts > 0 {
+			t.Fatalf("Apache crashed on reload %d: %+v", i+1, st)
+		}
+	}
+	time.Sleep(time.Second)
+	if code, body := ev.get("https://hello.test/"); code != 200 || !strings.Contains(body, "php=8.5") {
+		t.Fatalf("after: %d %s", code, body)
 	}
 }

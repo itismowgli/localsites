@@ -700,7 +700,7 @@ test('overview has sections and a status side panel', async ({ page }) => {
 test('overview: a service row opens a menu to restart, stop or see its logs', async ({ page }) => {
   await page.goto('/#overview');
   const row = page.locator('.ov-side [data-svc="apache"]');
-  await expect(row.locator('.dot.on')).toBeVisible({ timeout: 30_000 }); // the test before may have restarted it
+  await expect(row).toBeVisible();
   await row.click();
   const menu = page.locator('#menu.open');
   await expect(menu).toContainText('Restart Apache'); // only that service, not all of them

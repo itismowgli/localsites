@@ -33,8 +33,12 @@ type child struct {
 	stopping bool
 	started  time.Time
 	restarts int
+	reloads  int // since it was started
 	lastErr  string
 }
+
+// Apache with a recent OpenSSL crashes on its 125th reload.
+const maxReloads = 100
 
 type Supervisor struct {
 	mu       sync.Mutex
@@ -91,6 +95,7 @@ func (s *Supervisor) launch(c *child) error {
 		return fmt.Errorf("%s: %w", c.spec.Name, err)
 	}
 	c.cmd, c.group, c.done, c.started, c.stopping = cmd, g, make(chan struct{}), time.Now(), false
+	c.reloads = 0
 	go s.wait(c, logf)
 	s.changed()
 	return nil
@@ -159,11 +164,24 @@ func (c *child) running() bool {
 func (s *Supervisor) Signal(name string, sig syscall.Signal) error {
 	s.mu.Lock()
 	c, ok := s.children[name]
+	// a program that has only just started may not listen for the signal yet, and would be ended by it
+	if ok && c.running() && sig > 0 && time.Since(c.started) < time.Second { // below 0: Windows, a restart
+		wait := time.Second - time.Since(c.started)
+		s.mu.Unlock()
+		time.Sleep(wait)
+		s.mu.Lock()
+		c, ok = s.children[name]
+	}
 	if !ok || !c.running() {
 		s.mu.Unlock()
 		return fmt.Errorf("%s is not running", name)
 	}
-	restart, err := sendSignal(c, sig)
+	restart := c.reloads >= maxReloads
+	var err error
+	if !restart {
+		restart, err = sendSignal(c, sig)
+		c.reloads++
+	}
 	spec := c.spec
 	s.mu.Unlock()
 	if restart {

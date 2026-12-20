@@ -38,3 +38,37 @@ func TestNoOrphansAfterStop(t *testing.T) {
 		t.Fatal("child outlived its stopped parent")
 	}
 }
+
+// A reload sent before the program listens for it would end it, and Apache crashes after about 125 reloads:
+// LocalSites waits in the first case, and restarts it in time in the second.
+func TestReloadNeverEndsTheProgram(t *testing.T) {
+	dir := t.TempDir()
+	s := New()
+	defer s.StopAll(time.Second)
+	script := "sleep 0.3; trap : USR1; while true; do sleep 0.05; done"
+	if err := s.Start(Spec{Name: "p", Cmd: "/bin/sh", Args: []string{"-c", script}, Log: filepath.Join(dir, "log")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Signal("p", syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	st := s.Status("p")
+	if !st.Running || st.LastErr != "" {
+		t.Fatalf("a reload right after the start ended it: %+v", st)
+	}
+	for range maxReloads - 1 {
+		if err := s.Signal("p", syscall.SIGUSR1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if now := s.Status("p"); now.PID != st.PID {
+		t.Fatal("restarted before it had to be")
+	}
+	if err := s.Signal("p", syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if now := s.Status("p"); !now.Running || now.PID == st.PID || now.LastErr != "" {
+		t.Fatalf("should be a fresh process after %d reloads: %+v", maxReloads, now)
+	}
+}

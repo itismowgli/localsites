@@ -19,6 +19,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 ### Fixed
 
+- Apache no longer crashes after about 125 changes to projects or settings, or when a change lands just as it starts. Sites used to stop answering for a moment
 - Typing in a field is no longer lost when the page refreshes at that moment
 - A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database
 - Adding a projects folder works when another one in the list is missing, such as on a new computer or with a drive unplugged
