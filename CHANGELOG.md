@@ -30,6 +30,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project
+- LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time
 - Each release comes with a list of every library it is made of, so you can check them yourself
 
 ## 1.8.3 (2026-12-19): Steadier worktrees, services and data filters
