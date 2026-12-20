@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -170,8 +171,8 @@ func (e *Engine) UpdateSettings(p SettingsPatch) ([]string, error) {
 				label = filepath.Base(path)
 			}
 			switch {
-			case !filepath.IsAbs(path) || !isDir(path):
-				bad(field, "Choose an existing folder")
+			case !filepath.IsAbs(path) || !isDir(path) && !slices.ContainsFunc(cfg.Settings.Roots, func(r config.Root) bool { return r.Path == path }):
+				bad(field, "Choose an existing folder") // one already in the list may be missing: its drive can be unplugged
 			case !labelRe.MatchString(label):
 				bad(field, "Labels may use letters, digits, dash and underscore")
 			case labels[strings.ToLower(label)]:

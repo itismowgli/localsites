@@ -20,6 +20,7 @@ func TestNeedsApproval(t *testing.T) {
 		{"mcp", "settings.update", `{"default_php":"8.4"}`, false},
 		{"mcp", "settings.update", `{"report_mode":"auto"}`, true},
 		{"mcp", "settings.update", `{"sites_root":"/Users/x"}`, true},
+		{"mcp", "settings.update", `{"roots":[{"path":"/Users/x"}]}`, true},
 		{"mcp", "settings.update", `{"update_mode":"auto"}`, true},
 		{"mcp", "db.export", `{"name":"shop","file":"/tmp/x.sql"}`, true},
 		{"mcp", "data.export", `{"id":"mamp"}`, true},

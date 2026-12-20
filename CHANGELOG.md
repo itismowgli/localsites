@@ -21,11 +21,13 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 - Typing in a field is no longer lost when the page refreshes at that moment
 - A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database
+- Adding a projects folder works when another one in the list is missing, such as on a new computer or with a drive unplugged
 - A file in a project that never ends, such as a link to a device, no longer makes LocalSites hang
 
 ### Security
 
 - Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
+- Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project
 - Each release comes with a list of every library it is made of, so you can check them yourself

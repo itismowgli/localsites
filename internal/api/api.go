@@ -1174,7 +1174,7 @@ var approvalFields = map[string]func(k string) bool{
 	"sites.update": func(k string) bool { return k == "command" || k == "kind" || k == "env_vars" },
 	"worktree.add": func(k string) bool { return k == "pr" },
 	"settings.update": func(k string) bool {
-		return k == "sites_root" || k == "start_at_login" || k == "report_mode" || strings.HasPrefix(k, "update_")
+		return k == "sites_root" || k == "roots" || k == "start_at_login" || k == "report_mode" || strings.HasPrefix(k, "update_")
 	},
 }
 
