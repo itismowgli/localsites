@@ -14,6 +14,7 @@ type Cleaner struct {
 	User      string   // their account name: becomes "user"
 	Projects  []string // project folder names: become project-<hash> unless KeepNames
 	KeepNames bool
+	Redact    func(string) string // cuts known secret values first (optional)
 }
 
 var (
@@ -34,6 +35,9 @@ var (
 // Clean returns s with secrets removed, the home folder and user name replaced, e-mail addresses
 // and IP addresses (except 127.0.0.1) removed, and project names hashed.
 func (c Cleaner) Clean(s string) string {
+	if c.Redact != nil {
+		s = c.Redact(s)
+	}
 	s = urlCreds.ReplaceAllString(s, "${1}[removed]@")
 	s = bearer.ReplaceAllString(s, "$1 [removed]") // before secretPair, which would take "Bearer" as the value
 	s = secretPair.ReplaceAllString(s, "$1$2[removed]")

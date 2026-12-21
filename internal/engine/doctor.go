@@ -412,7 +412,8 @@ func (e *Engine) DebugBundle() (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	_, err = e.writeBundle(f, func(s string) string { return secretLine.ReplaceAllString(s, "$1$2[removed]") })
+	redact := e.redactor()
+	_, err = e.writeBundle(f, func(s string) string { return secretLine.ReplaceAllString(redact(s), "$1$2[removed]") })
 	return file, err
 }
 

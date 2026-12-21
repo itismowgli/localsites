@@ -98,7 +98,7 @@ func (e *Engine) Problems(dismissed bool) map[string]any {
 }
 
 func (e *Engine) cleaner(keepNames bool) problems.Cleaner {
-	c := problems.Cleaner{Home: e.P.Home, KeepNames: keepNames}
+	c := problems.Cleaner{Home: e.P.Home, KeepNames: keepNames, Redact: e.redactor()}
 	if u, err := user.Current(); err == nil {
 		c.User = u.Username
 	}
