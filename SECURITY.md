@@ -21,6 +21,7 @@ the network, and that its credentials and certificates can't be misused outside 
   variables. The PostgreSQL add-on needs a password over TCP (also in the Keychain); LocalSites itself uses
   its socket, in a folder only you can open. MinIO gets a random password per Mac.
   The first-start password file is `0600` and deleted once MySQL is up.
+  Where each password lives and how to get it back: [docs/PASSWORDS.md](docs/PASSWORDS.md).
 - **Least privilege in MySQL.** Each project gets its own user with rights to its own database only.
   `LOAD DATA LOCAL` is disabled.
 - **Isolation between projects.** One PHP-FPM pool per project with its own temp dir and logs; `clear_env` on.
@@ -66,7 +67,9 @@ and the person must type the program's name to allow it. Each answer is written 
 terminal (not verified)". A program that can't be told apart is refused. A terminal answer proves a terminal exists,
 not that a person typed it. The gate stops agents that follow the rules and makes evasion deliberate and visible. It is
 not a defence against malware running as you, which could run that command too. Allowing in the Mac app is
-signature-proven and stronger.
+signature-proven and stronger. Allowing a terminal app (Terminal, iTerm and the like) lets in every command that runs in it,
+including one another program makes the terminal run. On the Mac, macOS asks you first whenever a program wants to control
+a terminal app ("… wants to control Terminal"): say no unless you started that program for this.
 
 Limits: a program you have allowed can be misused by whatever runs inside it, and an unsigned program can be
 replaced on disk by another under the same path. The gate doesn't stop a program running

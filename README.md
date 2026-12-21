@@ -447,7 +447,7 @@ LocalSites runs servers on your own computer, so it is locked down by default. D
 - **A certificate authority that can't be misused.** The LocalSites root CA is name-constrained: it can only sign
   `*.test`, `localhost` and loopback addresses, so even a leaked key can't impersonate a real website
 - **Secrets in the Keychain** (the desktop keyring on Linux), never in command-line arguments, logs or config files.
-  A lost MySQL root password can be set again from Settings, without touching your data
+  A lost MySQL root password can be set again from Settings, without touching your data. See [Your passwords](docs/PASSWORDS.md)
 - **No unknown program gets in.** Programs LocalSites hasn't seen before must be allowed first, in Settings → Connections
 - **Least privilege.** One MySQL user per project; one PHP pool per project; `.env`, `.git` and `.ht*` are
   never served
