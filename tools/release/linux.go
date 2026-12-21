@@ -52,6 +52,9 @@ func tag() error {
 	if remote, _ := output("git", "ls-remote", "origin", "refs/heads/master"); !strings.HasPrefix(remote, head) {
 		return errors.New("push this commit to master first (git push origin HEAD:master)")
 	}
+	if err := checksPassed(head); err != nil {
+		return err
+	}
 	existing, _ := output("git", "rev-parse", "-q", "--verify", "refs/tags/"+t+"^{commit}") // the commit, not the tag object
 	if existing != "" && existing != head {
 		return fmt.Errorf("%s already points to another commit", t)
@@ -67,6 +70,50 @@ func tag() error {
 		}
 	}
 	return run("", nil, "git", "push", "origin", "refs/tags/"+t)
+}
+
+// releaseChecks are GitHub's checks that must have passed on a commit before it is released.
+var releaseChecks = []string{"CI", "Windows", "Known security holes"}
+
+type ghRun struct {
+	Name       string `json:"workflowName"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+func checksPassed(head string) error {
+	raw, err := output("gh", "run", "list", "-R", repoOwner, "--commit", head, "--limit", "50", "--json", "workflowName,status,conclusion")
+	var runs []ghRun
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &runs)
+	}
+	if err != nil {
+		return fmt.Errorf("couldn't read GitHub's checks for this commit: %v", err)
+	}
+	if bad := notPassed(runs); len(bad) > 0 {
+		return fmt.Errorf("GitHub's checks haven't all passed on this commit (%s): wait, or fix them first", strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// notPassed lists each release check whose newest run on the commit isn't a success (gh lists newest first).
+func notPassed(runs []ghRun) []string {
+	var bad []string
+	for _, want := range releaseChecks {
+		state := "not run"
+		for _, r := range runs {
+			if r.Name == want {
+				if state = r.Conclusion; r.Status != "completed" {
+					state = r.Status
+				}
+				break
+			}
+		}
+		if state != "success" {
+			bad = append(bad, want+" "+state)
+		}
+	}
+	return bad
 }
 
 // packageKey writes the package signing key from the keychain to a temporary file; remove the folder after.
