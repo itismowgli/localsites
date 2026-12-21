@@ -1097,9 +1097,9 @@ func (e *Engine) EnsureMySQL() error {
 			return err
 		}
 	} else if pw, err = e.Secrets.Get(secretRoot); errors.Is(err, secrets.ErrNotFound) {
-		return errors.New("MySQL root password is missing from the keychain")
+		return errRootMissing
 	} else if err != nil {
-		return fmt.Errorf("couldn't read the MySQL root password: %w", err)
+		return fmt.Errorf("couldn't read the MySQL root password: %w; "+rootFix, err)
 	} else if _, err := os.Stat(m.InitFile()); err == nil {
 		initFile = m.InitFile() // an earlier first start died before applying it: root still has no password
 	}
@@ -1127,10 +1127,10 @@ func (e *Engine) admin() (*sql.DB, services.MySQL, string, error) {
 	}
 	pw, err := e.Secrets.Get(secretRoot)
 	if errors.Is(err, secrets.ErrNotFound) {
-		return nil, m, "", errors.New("MySQL root password is missing from the keychain")
+		return nil, m, "", errRootMissing
 	}
 	if err != nil {
-		return nil, m, "", fmt.Errorf("couldn't read the MySQL root password: %w", err)
+		return nil, m, "", fmt.Errorf("couldn't read the MySQL root password: %w; "+rootFix, err)
 	}
 	db, err := m.Admin(pw)
 	if err != nil { // a password change stopped halfway: the new one is kept separately

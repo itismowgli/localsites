@@ -4,7 +4,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
-## 1.9.0 (2027-01-03): Pull requests in worktrees, and backups before your data changes
+## 1.9.0 (2026-12-21): Pull requests in worktrees, and backups before your data changes
 
 ### New
 
@@ -37,7 +37,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 ### Security
 
-- Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
+- If LocalSites loses its MySQL root password, Settings → MySQL → Root password → Change… sets a new one. Your databases and the logins your projects use stay as they are
 - Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project

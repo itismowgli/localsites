@@ -1,7 +1,7 @@
 [
   {
     "version": "1.9.0",
-    "date": "2027-01-03",
+    "date": "2026-12-21",
     "title": "Pull requests in worktrees, and backups before your data changes",
     "items": [
       "Open a GitHub pull request in its own worktree, by its number or from a list. It starts switched off, and one from a fork gets no .env and no packages unless you tick them",
@@ -14,7 +14,7 @@
       "A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database",
       "Adding a projects folder works when another one in the list is missing, such as on a new computer or with a drive unplugged",
       "A file in a project that never ends, such as a link to a device, no longer makes LocalSites hang",
-      "Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself",
+      "If LocalSites loses its MySQL root password, Settings → MySQL → Root password → Change… sets a new one. Your databases and the logins your projects use stay as they are",
       "Agents and scripts need your approval for every way of changing where your projects are",
       "A query on a SQLite file that isn't allowed to change data can no longer write to another file",
       "Filling in .env for a new project no longer follows a link out of the project",

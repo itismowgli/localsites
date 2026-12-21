@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1424,6 +1425,26 @@ func TestRootPassword(t *testing.T) {
 	}
 	if got, _ := ev.e.Secrets.Get("mysql-root"); got != pw {
 		t.Fatal("keychain not updated")
+	}
+	// A lost or wrong saved password: Change… sets a new one by restarting MySQL once; databases survive
+	for i, lose := range []func(){
+		func() { _ = ev.e.Secrets.Delete("mysql-root") },
+		func() { _ = ev.e.Secrets.Set("mysql-root", "not-the-password-1") },
+	} {
+		lose()
+		if _, err := ev.e.CreateDatabase("pwtest3"); err == nil || (i == 0 && !strings.Contains(err.Error(), "Settings → MySQL → Root password")) {
+			t.Fatalf("lost password not explained: %v", err)
+		}
+		pw, err := ev.e.SetRootPassword("")
+		if err != nil {
+			t.Fatalf("reset: %v", err)
+		}
+		if got, _ := ev.e.Secrets.Get("mysql-root"); got != pw {
+			t.Fatal("reset password not saved")
+		}
+		if dbs, err := ev.e.Databases(); err != nil || !slices.ContainsFunc(dbs, func(d services.DBInfo) bool { return d.Name == "pwtest2" }) {
+			t.Fatalf("after reset: %v %v", err, dbs)
+		}
 	}
 }
 

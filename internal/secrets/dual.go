@@ -16,6 +16,9 @@ const nativeService = "LocalSites passwords"
 // maxNativeValue is a sanity limit: the native API takes any bytes, but nothing here stores more than a password.
 const maxNativeValue = 16384
 
+// nativeEnabled is off until native items survive an update (see macStore); tests turn it on.
+var nativeEnabled = false
+
 // ErrExists is returned by native Add when the item is already there.
 var ErrExists = errors.New("secret already exists")
 
@@ -217,7 +220,13 @@ func MoveBack(s Store) error {
 	return nil
 }
 
+// macStore keeps every password the 1.8 way for now. Native items can be read only by the exact build that
+// made them (our certificate has no Apple team, so macOS goes by each build's fingerprint): the first update
+// would lock everyone out. 1.10.0 replaces this with one app-owned key and an encrypted file (LS-322).
 func macStore(dir string) Store {
+	if !nativeEnabled {
+		return keychain{}
+	}
 	n := newNative()
 	if n == nil {
 		return keychain{}
