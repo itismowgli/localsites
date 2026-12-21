@@ -14,6 +14,9 @@ import (
 
 const gateOS = true
 
+// installedPrograms: where the Linux packages put the app and the CLI (both root-owned).
+var installedPrograms = []string{"/opt/LocalSites/LocalSites", "/usr/bin/localsites"}
+
 func peerPID(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

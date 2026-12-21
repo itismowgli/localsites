@@ -78,6 +78,8 @@ import (
 
 const gateOS = true
 
+var installedPrograms []string // the CLI is a link to the app, so the app's own file covers both
+
 func peerPID(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

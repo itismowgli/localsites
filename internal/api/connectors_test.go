@@ -196,3 +196,20 @@ func TestConnectorStore(t *testing.T) {
 		t.Error("reset forgets every program, on disk too")
 	}
 }
+
+// A program whose parents can't be followed can't be told apart from any other such program, so allowing
+// one must never let the next one in.
+func TestUnknownProgramsAskEveryTime(t *testing.T) {
+	s := gateServer(t)
+	for _, approve := range []bool{true, false, true} {
+		res := make(chan int, 1)
+		go func() { code, _ := gatedCall(s, orphanCaller, "mcp", "approvals.grants", `{}`); res <- code }()
+		answer(t, s, approve)
+		if code := <-res; (code == 200) != approve {
+			t.Errorf("approve=%v: %d", approve, code)
+		}
+	}
+	if l := s.conn().list(); len(l) != 0 {
+		t.Errorf("an unknown program was remembered: %+v", l)
+	}
+}

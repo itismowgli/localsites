@@ -70,7 +70,8 @@ var (
 	selfInfo   os.FileInfo
 )
 
-// isSelfProgram: the file is this program (the app, or the CLI that is a link to it).
+// isSelfProgram: the file is this program (the app, or the CLI that is a link to it), or one of the
+// other LocalSites program files a package installs (on Linux the app and the CLI are separate files).
 func isSelfProgram(path string) bool {
 	selfOnceID.Do(func() {
 		if exe, err := os.Executable(); err == nil {
@@ -80,7 +81,18 @@ func isSelfProgram(path string) bool {
 		}
 	})
 	st, err := os.Stat(path)
-	return err == nil && selfInfo != nil && os.SameFile(st, selfInfo)
+	if err != nil {
+		return false
+	}
+	if selfInfo != nil && os.SameFile(st, selfInfo) {
+		return true
+	}
+	for _, p := range installedPrograms {
+		if o, err := os.Stat(p); err == nil && os.SameFile(st, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // identify finds the program behind a connection. Where it can't (Windows for now) it says so.

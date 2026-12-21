@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -185,6 +186,17 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 		label += " (not verified)"
 	}
 	cs := s.conn()
+	if strings.HasPrefix(who.ID, "unknown:") {
+		// no way to tell such programs apart, so an answer can't be kept for "it": ask each time, keep nothing
+		body, _ := json.Marshal(map[string]string{"program": who.Name, "signed_by": "not verified"})
+		if err := s.pending.ask(true, "connections.allow", "connector", who.Name, body, done); err != nil {
+			if errors.Is(err, errDenied) {
+				return label, rec, errors.New("LocalSites didn't allow " + who.Name + " this time")
+			}
+			return label, rec, err
+		}
+		return label, rec, nil
+	}
 	if rec, ok := cs.get(who.ID); ok {
 		if !rec.Allowed {
 			return label, rec, errors.New("LocalSites doesn't allow " + who.Name + ". The person can allow it in Settings → Connections.")
