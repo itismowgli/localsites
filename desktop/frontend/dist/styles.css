@@ -986,6 +986,12 @@ table.checks td.note { word-break: break-word; overflow-wrap: anywhere; }
 .toast.ask .label { font-weight: 500; color: var(--text); }
 .toast.ask .note { margin: 2px 0 0; }
 /* Problems (Settings → Problems) */
+/* Settings → Connections: 42 px rows on the page's own edges, like the project list */
+.cn-row { display: grid; grid-template-columns: minmax(0, 1fr) 160px 76px 236px; align-items: center; column-gap: 12px; height: 42px; border-bottom: 1px solid var(--line-soft); }
+.cn-name { font-weight: 500; }
+.cn-name .note { font-weight: 400; }
+.cn-acts { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.cn-pw { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
 .prob { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) 0; border-bottom: 1px solid var(--line-soft); }
 .prob-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .prob-t { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }

@@ -2260,7 +2260,9 @@ document.addEventListener('pointerout', (e) => { if (holding && e.target === hol
 document.addEventListener('keydown', (e) => { const b = e.target.closest?.('[data-hold]'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) holdStart(b); } }, true);
 document.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') holdEnd(); }, true);
 async function decideApproval(id, ok, forAWhile) {
+  const conn = (S.approvals || []).find(a => a.id === id)?.method === 'connections.allow';
   await act(() => bridge.call('approvals.decide', { id, approve: ok, for_a_while: forAWhile }), 'Approval');
+  if (conn) { toast(ok ? 'Allowed. It can use LocalSites now.' : 'Denied. It can’t use LocalSites.', ok ? 'ok' : 'warn', { label: 'Change in Settings', attrs: 'data-cnsettings="1"' }); approvalsShown = ''; return pollApprovals(); }
   toast(!ok ? 'Denied. Nothing was done.' : forAWhile ? 'Approved. The same request is allowed for 10 minutes.' : 'Approved. The agent carries on.', ok ? 'ok' : 'warn');
   approvalsShown = ''; return pollApprovals();
 }
@@ -4109,7 +4111,7 @@ function snippet(title, text) {
 }
 const SETTING_SECTIONS = [
   ['general', 'General', 'sliders'], ['folders', 'Projects folders', 'folder'], ['domains', 'Domains & ports', 'network'], ['php', 'PHP', 'php'], ['mysql', 'MySQL', 'db'],
-  ['agents', 'AI agents (MCP)', 'agent'], ['storage', 'Storage', 'hardDrive'], ['problems', 'Problems', 'alertCircle'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'sparkles'], ['advanced', 'Advanced', 'cpu'],
+  ['agents', 'AI agents (MCP)', 'agent'], ['connections', 'Connections', 'plugZap'], ['storage', 'Storage', 'hardDrive'], ['problems', 'Problems', 'alertCircle'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'sparkles'], ['advanced', 'Advanced', 'cpu'],
 ];
 function setVal(key) { return key in S.setDraft ? S.setDraft[key] : S.settings?.[key]; }
 function iniVal(key) { const k = 'php_ini.' + key; return k in S.setDraft ? S.setDraft[k] : (S.settings?.php_ini?.[key] ?? ''); }
@@ -4411,6 +4413,21 @@ function agentRow(c) {
     <div class="ag-m"><div class="ag-name">${esc(c.name)}${state}</div>${where}${c.problem ? `<div class="note warnc">${esc(c.problem)}</div>` : ''}</div>
     <div class="ag-a">${action}</div></div>`;
 }
+/* --- Connections: the programs that asked to use LocalSites, and what each may do --- */
+async function loadConns() { try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; } }
+const cnWhat = (c) => !c.allowed ? 'Denied' : c.secrets ? 'Allowed, with passwords' : 'Allowed';
+function connectionsPage() {
+  if (!S.conns) { act(async () => { await loadConns(); if (cur().view === 'settings') renderView(); }); return '<h2>Connections</h2><span class="skeleton" style="width:40%"></span>'; }
+  const used = (c) => c.last_used && new Date(c.last_used).getFullYear() > 2000 ? ago(c.last_used) : 'not used yet';
+  const row = (c) => `<div class="cn-row" data-cn="${esc(c.id)}"><span class="cn-name ellipsis" title="${esc(c.path || c.name)}">${esc(c.name)}<span class="note"> ${c.verified ? 'verified' : 'not verified'}</span></span>
+    <span class="cn-what ellipsis">${cnWhat(c)}</span><span class="cn-used note ellipsis">${esc(used(c))}</span>
+    <span class="cn-acts">${c.allowed ? `<label class="cn-pw note" title="Let it read passwords without asking each time">Passwords<span class="switch"><input type="checkbox" data-cnsecrets="${esc(c.id)}" ${c.secrets ? 'checked' : ''} aria-label="Passwords for ${esc(c.name)}"><span></span></span></label>` : ''}
+      ${UI.btn(c.allowed ? 'Deny' : 'Allow', { kind: 'ghost', attrs: `data-cnallow="${esc(c.id)}|${c.allowed ? 0 : 1}"` })}${UI.btn('Forget', { kind: 'ghost', attrs: `data-cnforget="${esc(c.id)}" title="Forget it: it asks again next time"` })}</span></div>`;
+  return `<h2>Connections</h2><p class="lead">Programs that asked to use LocalSites. Anything not listed asks you the first time it connects.</p>
+    ${S.conns.length ? `<div class="cn-list">${S.conns.map(row).join('')}</div>
+      <div class="form-row" style="margin-top:16px">${UI.btn('Reset connections', { attrs: 'data-cnreset="1"' })}<span class="note">Every program asks again.</span></div>`
+      : '<p class="note">No program has asked to use LocalSites yet.</p>'}`;
+}
 function agentsPage() {
   const list = S.agents || [], q = agentQ.trim().toLowerCase();
   const shown = list.filter(c => !q || c.name.toLowerCase().includes(q) || (c.config || '').toLowerCase().includes(q));
@@ -4537,6 +4554,8 @@ function viewSettings() {
       ${settingRow('Backups', '', `<code style="word-break:break-all">${esc(st.backups_dir)}</code>`)}
       ${settingRow('Root password', 'Kept in the system keychain. LocalSites, the data browser and Adminer keep working after a change. Projects use their own logins, not root.', UI.btn('Change…', { attrs: 'data-cmd="rootpw"' }))}
       ${saveBar()}`;
+  } else if (sec === 'connections') {
+    page = connectionsPage();
   } else if (sec === 'agents') {
     if (!S.agents) { loadAgents(); }
     const list = S.agents || [];
@@ -4633,7 +4652,7 @@ document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e
 const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
-  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'probgone', 'probrestore', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
+  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
 // whatever is underneath (a row, a tab, a button).
 let swallowClick = false;
@@ -4937,6 +4956,14 @@ document.addEventListener('click', async (e) => {
   if (d.repmode) { if (d.repmode !== (setVal('report_mode') || 'off')) { await setUpdSetting('report_mode', d.repmode); await act(loadProblems); renderView(); } return; }
   if (d.probreview) return reviewProblem(d.probreview);
   if (d.probdismiss !== undefined) { await act(() => bridge.call('problems.dismiss', { id: d.probdismiss })); await act(loadProblems); S.probGone = null; return renderView(); }
+  if (d.cnallow) { const [id, v] = d.cnallow.split('|'); await act(() => bridge.call('connectors.update', { id, allowed: v === '1' }), 'Connections'); await loadConns(); return renderView(); }
+  if (d.cnsecrets) { await act(() => bridge.call('connectors.update', { id: d.cnsecrets, secrets: t.checked }), 'Connections'); await loadConns(); return renderView(); }
+  if (d.cnforget) { await act(() => bridge.call('connectors.remove', { id: d.cnforget }), 'Connections'); await loadConns(); return renderView(); }
+  if (d.cnreset) {
+    if (!await confirmBox('Forget every program?', 'Each one asks again the next time it connects.', 'Forget all')) return;
+    await act(() => bridge.call('connectors.reset'), 'Connections'); await loadConns(); return renderView();
+  }
+  if (d.cnsettings) { S.setSec = 'connections'; S.conns = null; return navigate('settings'); }
   if (d.probgone) { S.probShowGone = !S.probShowGone; S.probGone = null; return renderView(); }
   if (d.probrestore) { await act(() => bridge.call('problems.restore', { id: d.probrestore })); await act(loadProblems); S.probGone = null; return renderView(); }
   if (d.updchan) { if (d.updchan !== (setVal('update_channel') || 'stable')) await setUpdSetting('update_channel', d.updchan); return; }

@@ -143,6 +143,15 @@ func (c *connectors) remove(id string) error {
 	return c.save()
 }
 
+// reset forgets every program: each asks again the next time it connects.
+func (c *connectors) reset() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	c.items = map[string]*Connector{}
+	return c.save()
+}
+
 // touch notes a use, at most once a minute so busy callers don't rewrite the file on every call.
 func (c *connectors) touch(id string) {
 	c.mu.Lock()

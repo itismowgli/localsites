@@ -190,4 +190,9 @@ func TestConnectorStore(t *testing.T) {
 	if err := c2.remove(unknownProg.ID); err != nil || c2.remove(unknownProg.ID) == nil {
 		t.Error("remove")
 	}
+	_ = c2.decide(unknownProg, true)
+	_ = c2.decide(Caller{ID: "path:/opt/other", Name: "other"}, false)
+	if err := c2.reset(); err != nil || len(c2.list()) != 0 || len((&connectors{file: c.file}).list()) != 0 {
+		t.Error("reset forgets every program, on disk too")
+	}
 }

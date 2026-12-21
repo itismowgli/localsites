@@ -2399,3 +2399,70 @@ test('Overview checks again, quietly, once the services are up (not more than ev
   await snap(page, 'overview-after-services-start');
   await page.unroute('**/__call/status'); await page.unroute('**/__call/doctor');
 });
+
+test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the request card links here', async ({ page }) => {
+  const day = new Date(Date.now() - 86400000).toISOString(), never = '0001-01-01T00:00:00Z';
+  let list = [
+    { id: 'mac:T1:com.cursor', name: 'Cursor', path: '/Applications/Cursor.app', team: 'T1', verified: true, allowed: true, secrets: true, added: day, last_used: new Date().toISOString() },
+    { id: 'path:/opt/tool', name: 'tool', path: '/opt/tool', verified: false, allowed: true, secrets: false, added: day, last_used: day },
+    { id: 'path:/opt/bad', name: 'bad', path: '/opt/bad', verified: false, allowed: false, secrets: false, added: day, last_used: never }];
+  const calls = [];
+  await page.route('**/__call/connectors.list', r => r.fulfill({ json: list }));
+  for (const m of ['update', 'remove', 'reset']) await page.route('**/__call/connectors.' + m, r => { const b = JSON.parse(r.request().postData() || '{}'); calls.push([m, b]);
+    if (m === 'update') list = list.map(c => c.id === b.id ? { ...c, ...(b.allowed !== undefined ? { allowed: b.allowed, secrets: b.allowed ? c.secrets : false } : {}), ...(b.secrets !== undefined ? { secrets: b.secrets } : {}) } : c);
+    if (m === 'remove') list = list.filter(c => c.id !== b.id);
+    if (m === 'reset') list = [];
+    return r.fulfill({ json: { ok: true } }); });
+  await page.goto('/#settings'); await page.reload();
+  await page.locator('[data-setsec="connections"]').click();
+  const pg = page.locator('.settings .page');
+  const rows = pg.locator('.cn-row');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Cursor');
+  await expect(rows.nth(0)).toContainText('verified');
+  await expect(rows.nth(0)).toContainText('Allowed, with passwords');
+  await expect(rows.nth(1)).toContainText('not verified');
+  await expect(rows.nth(1)).toContainText('Allowed');
+  await expect(rows.nth(1)).not.toContainText('with passwords');
+  await expect(rows.nth(2)).toContainText('Denied');
+  await expect(rows.nth(2).locator('[data-cnsecrets]')).toHaveCount(0); // passwords only for allowed ones
+  // 42 px rows on the page's own edges
+  const h2 = await pg.locator('h2').boundingBox(), page_ = await pg.boundingBox();
+  for (let i = 0; i < 3; i++) {
+    const b = await rows.nth(i).boundingBox();
+    expect(Math.abs(b.height - 43), `row ${i} is 42px (+1 divider)`).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.x - h2.x), `row ${i} starts at the title's edge`).toBeLessThanOrEqual(2);
+    expect(Math.abs(b.x + b.width - (page_.x + page_.width - 32)), `row ${i} ends at the page's right edge`).toBeLessThanOrEqual(2);
+  }
+  await snap(page, 'settings-connections', pg);
+  await rows.nth(1).locator('[data-cnallow]').click(); // Deny
+  await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'path:/opt/tool', allowed: false }]);
+  await expect(rows.nth(1)).toContainText('Denied');
+  await rows.nth(2).locator('[data-cnallow]').click(); // Allow
+  await expect(rows.nth(2)).toContainText('Allowed');
+  await rows.nth(0).locator('[data-cnsecrets]').evaluate(el => el.closest('label').click());
+  await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'mac:T1:com.cursor', secrets: false }]);
+  await rows.nth(0).locator('[data-cnforget]').click();
+  await expect(rows).toHaveCount(2);
+  expect(calls.at(-1)).toEqual(['remove', { id: 'mac:T1:com.cursor' }]);
+  await pg.locator('[data-cnreset]').click();
+  await expect(page.locator('#keysDialog')).toContainText('Each one asks again the next time it connects.');
+  await page.locator('#keysDialog [data-dlg="cancel"]').click();
+  expect(calls.at(-1)[0]).toBe('remove'); // cancelling forgets nothing
+  await pg.locator('[data-cnreset]').click();
+  await page.locator('#keysDialog [data-dlg="ok"]').click();
+  await expect(pg).toContainText('No program has asked to use LocalSites yet.');
+  expect(calls.at(-1)[0]).toBe('reset');
+  // the request card: after Allow, a toast links to this page
+  const ap = { id: 'a1', method: 'connections.allow', client: 'connector', agent: 'Cursor', named: true, grantable: false, destructive: false, summary: JSON.stringify({ program: 'Cursor', path: '/Applications/Cursor.app', signed_by: 'T1' }), created: new Date().toISOString(), expires: new Date(Date.now() + 90000).toISOString() };
+  await page.route('**/__call/approvals.list', r => r.fulfill({ json: [ap] }));
+  await page.route('**/__call/approvals.decide', r => r.fulfill({ json: { ok: true } }));
+  await page.goto('/#overview'); await page.reload();
+  await page.locator('[data-approve="a1|1"]').first().click();
+  await page.unroute('**/__call/approvals.list'); await page.route('**/__call/approvals.list', r => r.fulfill({ json: [] }));
+  const toast = page.locator('.toast', { hasText: 'Allowed' });
+  await expect(toast.locator('[data-cnsettings]')).toContainText('Change in Settings');
+  await toast.locator('[data-cnsettings]').click();
+  await expect(page.locator('.settings .page h2')).toHaveText('Connections');
+  for (const m of ['connectors.list', 'connectors.update', 'connectors.remove', 'connectors.reset', 'approvals.list', 'approvals.decide']) await page.unroute('**/__call/' + m);
+});

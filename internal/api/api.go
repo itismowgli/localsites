@@ -321,6 +321,7 @@ var Methods = []Method{
 	{Name: "connectors.list", Description: "Programs that have asked to use LocalSites, and whether each is allowed (the app only)"},
 	{Name: "connectors.update", Description: "Allow or deny a program, or let it read secrets without asking each time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allowed", Type: "boolean"}, {Name: "secrets", Type: "boolean"}}},
 	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
+	{Name: "connectors.reset", Description: "Forget every program, so each asks again next time (the app only)", Mutates: true},
 	{Name: "connections.allow", Description: "Let this program use LocalSites. It can then read your projects and ask for changes; risky changes still ask you each time"},
 	{Name: "approvals.decide", Description: "Approve or deny a waiting request (the app only; agents can't)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "approve", Type: "boolean", Required: true}, {Name: "for_a_while", Type: "boolean", Description: "Also approve the same request from the same caller on the same project for 10 minutes (everyday actions only)"}}},
 	{Name: "apps.list", Description: "Editors, terminals, git apps, database apps and browsers installed on this computer (for open), and the default editor and terminal the person chose"},
@@ -449,7 +450,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = gateErr
 	case method == "connections.allow":
 		err = errors.New("this isn't a request: LocalSites asks it by itself when a new program connects")
-	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove":
+	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove" || method == "connectors.reset":
 		if !trusted {
 			err = errors.New("only the person using LocalSites can change which programs may use it, in the app")
 			break
@@ -465,6 +466,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			res = s.conn().list()
 		case "connectors.update":
 			err = s.conn().update(d.ID, d.Allowed, d.Secrets)
+			res = map[string]any{"ok": err == nil}
+		case "connectors.reset":
+			err = s.conn().reset()
 			res = map[string]any{"ok": err == nil}
 		default:
 			err = s.conn().remove(d.ID)

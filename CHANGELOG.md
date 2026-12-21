@@ -32,6 +32,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - A password prompt you cancel during setup says exactly what wasn't set up and why, with Try again, and nothing is marked done that wasn't
 - A problem report you dismiss is kept for 30 days: Show dismissed lists them and Restore brings one back
 - Overview checks again, quietly, when the services finish starting, so results taken during startup don't stay on screen
+- Settings has a Connections page: every program that asked to use LocalSites, whether it is verified, what it may do, and when it last connected, with Allow, Deny, Passwords, Forget and Reset connections. After you answer a connection request, a Change in Settings link takes you there
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 
