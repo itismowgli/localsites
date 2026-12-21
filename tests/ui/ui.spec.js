@@ -2303,7 +2303,7 @@ test('Notifications keeps an approval nobody answered in time', async ({ page })
 
 test('Stop sharing asks first; Cancel does nothing', async ({ page }) => {
   const stops = [];
-  await page.route('**/__call/status', async r => { const j = await (await r.fetch()).json();
+  await page.route('**/__call/status', async r => { const j = await (await r.fetch()).json().catch(() => null); if (!j) return; // the page moved on mid-request
     j.shares = [{ id: 'sh1', folder: 'hello', url: 'https://abc.example.dev', provider: 'cloudflared', expires: new Date(Date.now() + 3600000).toISOString(), requests: 0 }];
     return r.fulfill({ json: j }); });
   await page.route('**/__call/share.stop', r => { stops.push(1); return r.fulfill({ json: { log: ['Stopped sharing'] } }); });
@@ -2385,7 +2385,7 @@ test('problems: a dismissed report is kept, shown on request, and can be restore
 
 test('Overview checks again, quietly, once the services are up (not more than every 10 s)', async ({ page }) => {
   let up = false, doctors = 0;
-  await page.route('**/__call/status', async r => { const j = await (await r.fetch()).json(); j.apache.running = up; j.mysql.running = up; return r.fulfill({ json: j }); });
+  await page.route('**/__call/status', async r => { const j = await (await r.fetch()).json().catch(() => null); if (!j) return; j.apache.running = up; j.mysql.running = up; return r.fulfill({ json: j }); });
   await page.route('**/__call/doctor', r => { doctors++; return r.fulfill({ json: [{ name: 'Apache', area: 'Services', status: up ? 'ok' : 'fail', detail: up ? 'running' : 'still starting' }] }); });
   await page.goto('/#overview'); await page.reload();
   await expect.poll(() => doctors).toBe(1);
