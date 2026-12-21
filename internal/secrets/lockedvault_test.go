@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -165,5 +166,23 @@ func TestLockedVaultDeleteVaultOnly(t *testing.T) {
 	}
 	if _, err := l.Get("a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get after Delete = %v", err)
+	}
+}
+
+func TestProveVaultKey(t *testing.T) {
+	dir := t.TempDir()
+	key := bytes.Repeat([]byte{3}, 32)
+	if err := ProveVaultKey(dir, key); err != nil {
+		t.Fatalf("no file: %v", err)
+	}
+	v, _ := NewVault(vaultFile(dir), key)
+	if err := v.Set("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProveVaultKey(dir, key); err != nil {
+		t.Fatalf("right key: %v", err)
+	}
+	if err := ProveVaultKey(dir, bytes.Repeat([]byte{4}, 32)); err == nil {
+		t.Fatal("wrong key accepted")
 	}
 }

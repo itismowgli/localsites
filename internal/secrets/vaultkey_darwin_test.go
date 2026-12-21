@@ -13,6 +13,8 @@ import (
 	"testing"
 )
 
+const vaultKeyName = vaultKeyPrefix + "1"
+
 func throwawayKeychain(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "lsk")
@@ -72,5 +74,77 @@ func TestLoadOrCreateVaultKeyLockedKeychain(t *testing.T) {
 	}
 	if _, _, err := LoadOrCreateVaultKey(kc); !errors.Is(err, ErrKeyLocked) {
 		t.Fatalf("locked = %v", err)
+	}
+}
+
+func TestReadVaultKeyNeverCreates(t *testing.T) {
+	kc := throwawayKeychain(t)
+	if _, err := ReadVaultKey(kc); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty keychain = %v", err)
+	}
+	if names, _ := (nativeKC{path: kc}).Names(); len(names) != 0 {
+		t.Fatalf("ReadVaultKey made %v", names)
+	}
+}
+
+// Items that exist but can't be read (a damaged one stands in for another build's) must never lead to
+// a new key, and a readable one beside them is used, newest first.
+func TestVaultKeyItemsOrder(t *testing.T) {
+	kc := throwawayKeychain(t)
+	n := nativeKC{path: kc}
+	if err := n.Set(vaultKeyPrefix+"5", "not hex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := LoadOrCreateVaultKey(kc); !errors.Is(err, ErrKeyLocked) || created {
+		t.Fatalf("only an unreadable item = %v created=%v", err, created)
+	}
+	if names, _ := n.Names(); len(names) != 1 {
+		t.Fatalf("a key was created beside an unreadable one: %v", names)
+	}
+	old := bytes.Repeat([]byte{1}, 32)
+	if err := n.Set(vaultKeyPrefix+"3", hex.EncodeToString(old)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadVaultKey(kc)
+	if err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("readable one beside a damaged one: %x %v", got, err)
+	}
+	newer := bytes.Repeat([]byte{2}, 32)
+	if err := n.Set(vaultKeyPrefix+"4", hex.EncodeToString(newer)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ReadVaultKey(kc); !bytes.Equal(got, newer) {
+		t.Fatal("newest readable item not preferred")
+	}
+}
+
+// The handover order: the new item is added and read back first, the old one is deleted last, so a
+// stop after the add leaves a readable key.
+func TestAddThenDropVaultKey(t *testing.T) {
+	kc := throwawayKeychain(t)
+	key, _, err := LoadOrCreateVaultKey(kc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := AddVaultKey(kc, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := nativeKC{path: kc}
+	if names, _ := n.Names(); len(names) != 2 {
+		t.Fatalf("after the add (as if killed here): %v", names)
+	}
+	if got, err := ReadVaultKey(kc); err != nil || !bytes.Equal(got, key) {
+		t.Fatalf("not readable after the add: %v", err)
+	}
+	if err := DropOtherVaultKeys(kc, name); err != nil {
+		t.Fatal(err)
+	}
+	names, _ := n.Names()
+	if len(names) != 1 || names[0] != name {
+		t.Fatalf("after the drop: %v", names)
+	}
+	if got, err := ReadVaultKey(kc); err != nil || !bytes.Equal(got, key) {
+		t.Fatalf("key lost: %v", err)
 	}
 }

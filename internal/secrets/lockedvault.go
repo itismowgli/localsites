@@ -202,3 +202,20 @@ func (l *lockedVault) moveBack() error {
 }
 
 func vaultFile(dir string) string { return filepath.Join(dir, "passwords.enc") }
+
+// ProveVaultKey checks that key opens the password file in dir. No file yet is fine: there is nothing it
+// could fail to open.
+func ProveVaultKey(dir string, key []byte) error {
+	f := vaultFile(dir)
+	if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	v, err := NewVault(f, key)
+	if err != nil {
+		return err
+	}
+	if _, err := v.Get("probe"); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
+}
