@@ -85,6 +85,11 @@ func TestRefusesFilesWithComments(t *testing.T) {
 	if _, err := Connect("zed", "/x"); err == nil {
 		t.Fatal("zed must be manual")
 	}
+	for _, c := range List("/x") {
+		if c.ID == "zed" && (c.Manual == "" || c.Config != filepath.Join(home, ".config", "zed", "settings.json")) {
+			t.Fatalf("zed shows its lines and where they go: %+v", c)
+		}
+	}
 }
 
 // The test program stands in for LocalSites' MCP server when AGENTCFG_FAKE says how it should behave.

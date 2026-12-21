@@ -24,7 +24,7 @@ type Client struct {
 	Name      string `json:"name"`
 	Found     bool   `json:"found"`
 	Connected bool   `json:"connected"`
-	Config    string `json:"config,omitempty"`  // file that holds the setting
+	Config    string `json:"config,omitempty"`  // file that holds the setting (for Zed, only to say where)
 	Manual    string `json:"manual,omitempty"`  // snippet to add by hand (Zed)
 	Problem   string `json:"problem,omitempty"` // why it can't be changed automatically
 }
@@ -79,6 +79,7 @@ var specs = []spec{
 			return dirExists(filepath.Join(h, ".codeium", "windsurf")) || dirExists("/Applications/Devin.app") || dirExists("/Applications/Windsurf.app")
 		}},
 	{id: "zed", name: "Zed",
+		file:   func(h string) string { return filepath.Join(h, ".config", "zed", "settings.json") }, // edited by hand; shown, never written
 		detect: func(h string) bool { return dirExists(filepath.Join(h, ".config", "zed")) },
 		manual: func(exe string) string {
 			b, _ := json.MarshalIndent(map[string]any{"context_servers": map[string]any{entryName: map[string]any{"command": map[string]any{"path": exe, "args": []string{"mcp"}}}}}, "", "  ")
@@ -106,6 +107,9 @@ func List(exe string) []Client {
 		case s.manual != nil:
 			c.Found = s.detect(home)
 			c.Manual = s.manual(exe)
+			if s.file != nil {
+				c.Config = s.file(home)
+			}
 			continue
 		default:
 			c.Found = s.detect(home)

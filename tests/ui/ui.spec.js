@@ -2322,3 +2322,23 @@ test('Stop sharing asks first; Cancel does nothing', async ({ page }) => {
   await expect.poll(() => stops.length).toBe(1);
   await page.unroute('**/__call/status'); await page.unroute('**/__call/share.stop');
 });
+
+test('Disconnect for Zed shows the lines to remove, where they are, and a Copy button', async ({ page }) => {
+  const manual = '{\n  "context_servers": {\n    "localsites": {\n      "command": { "path": "/Applications/LocalSites.app/Contents/MacOS/LocalSites", "args": ["mcp"] }\n    }\n  }\n}';
+  await fulfil(page, 'agents.list', [{ id: 'zed', name: 'Zed', found: true, connected: false, config: '/Users/me/.config/zed/settings.json', manual }]);
+  await page.goto('/#settings'); await page.reload();
+  await page.evaluate(() => { window.__copied = ''; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
+  await page.locator('[data-setsec="agents"]').click();
+  await page.locator('[data-agentoffmanual="zed"]').click();
+  const dlg = page.locator('#keysDialog');
+  await expect(dlg).toContainText('Disconnect Zed');
+  await expect(dlg).toContainText('settings.json');
+  await expect(dlg.locator('pre')).toContainText('"context_servers"');
+  await expect(page.locator('.toast.err, .toast [role=alert]')).toHaveCount(0);
+  await snap(page, 'zed-disconnect-dialog', dlg);
+  await dlg.locator('[data-copy]').click();
+  await expect.poll(() => page.evaluate(() => window.__copied)).toContain('"localsites"');
+  await dlg.locator('[data-dlg="ok"]').click();
+  await expect(dlg).not.toBeVisible();
+  await page.unroute('**/__call/agents.list');
+});

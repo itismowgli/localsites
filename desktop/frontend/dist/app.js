@@ -4387,7 +4387,7 @@ function agentRow(c) {
     : c.id === 'claude-code' ? '<span class="ag-path"><code>claude mcp add</code></span>' : c.manual ? '<span class="ag-path"><code>Paste the settings into the app</code></span>' : '';
   const [st, word] = !c.found ? ['off', 'Not installed'] : c.manual ? ['off', 'Set up by hand'] : c.problem ? ['warn', 'Needs a look'] : c.connected ? ['on', 'Connected'] : ['off', 'Not connected'];
   const state = `<span class="ag-st ${st}"><span class="dot ${st === 'on' ? 'on' : st === 'warn' ? 'warn' : 'off'}"></span>${word}</span>`;
-  const action = !c.found ? '' : c.manual ? UI.btn('Copy settings', { ic: 'copy', attrs: `data-copy="${esc(c.manual)}"` })
+  const action = !c.found ? '' : c.manual ? UI.btn('Disconnect', { kind: 'ghost', attrs: `data-agentoffmanual="${c.id}"` }) + UI.btn('Copy settings', { ic: 'copy', attrs: `data-copy="${esc(c.manual)}"` })
     : c.connected ? UI.btn('Disconnect', { kind: 'ghost', attrs: `data-agentoff="${c.id}"` })
     : UI.btn('Connect', { ic: 'plugZap', kind: 'primary', attrs: `data-agenton="${c.id}"`, title: c.config ? `Adds LocalSites to ${c.config} (a backup is saved next to it)` : '' });
   return `<div class="ag-row ${c.connected ? 'on' : ''} ${c.found ? '' : 'missing'}" ${c.found ? `data-agent="${c.id}"` : ''}><span class="ag-ic">${ic}</span>
@@ -4614,7 +4614,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
 const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
-  'projgit', 'storageclean', 'agenton', 'agentoff', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
+  'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
@@ -4745,6 +4745,13 @@ document.addEventListener('click', async (e) => {
     if (r) { await dialog(`<h3>${esc(c.name)} is connected</h3><p class="note">${c.config ? `Added to <code>${esc(c.config.replace(/^\/Users\/[^/]+/, '~'))}</code> (a backup was saved next to it):` : 'Ran:'}</p>${UI.code(r.added)}
       <p class="note">Restart ${esc(c.name)} to pick it up, then ask it something like “list my LocalSites projects”.</p><div class="form-row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-dlg="ok">Done</button></div>`); }
     S.agents = null; return loadAgents();
+  }
+  if (d.agentoffmanual) { // settings kept by hand: show the lines to remove instead of failing
+    const c = (S.agents || []).find(x => x.id === d.agentoffmanual); if (!c) return;
+    await dialog(`<h3>Disconnect ${esc(c.name)}</h3><p class="note">${esc(c.name)}’s settings are kept by hand, so LocalSites doesn’t edit them. Remove these lines${c.config ? ` from <code>${esc(shortPath(c.config))}</code>` : ''}, then save:</p>
+      <pre class="mini ag-manual">${esc(c.manual)}</pre>
+      <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-copy="${esc(c.manual)}">${icon.copy}Copy</button><button class="btn primary" data-dlg="ok">Done</button></div>`);
+    return;
   }
   if (d.agentoff) { logToast(await act(() => bridge.call('agents.disconnect', { id: d.agentoff }), 'Disconnect')); S.agents = null; return loadAgents(); }
   if (d.approve) { const [id, ok, w] = d.approve.split('|'); t.disabled = true; return decideApproval(id, ok === '1', w === 'w'); }
