@@ -5,7 +5,6 @@ package agentcfg
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,61 +33,18 @@ type spec struct {
 	id, name string
 	file     func(home string) string // JSON config file
 	detect   func(home string) bool
-	key      string                                      // object holding servers
-	entry    func(exe string) map[string]any             // the server entry
-	cli      func(home string) (string, bool)            // Claude Code: use its own command
-	manual   func(exe string) string                     // snippet only
-	match    func(entry map[string]any, exe string) bool // is our entry up to date
+	key      string                           // object holding servers
+	entry    func(exe string) map[string]any  // the server entry
+	cli      func(home string) (string, bool) // Claude Code: use its own command
+	manual   func(exe string) string          // snippet only
 }
 
 func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 func stdEntry(exe string) map[string]any { return map[string]any{"command": exe, "args": []any{"mcp"}} }
 
-// sameCommand: the entry starts this copy of LocalSites as an MCP server and isn't switched off.
-func sameCommand(e map[string]any, exe string) bool {
-	c, _ := e["command"].(string)
-	args, _ := e["args"].([]any)
-	t, _ := e["type"].(string)
-	off, _ := e["disabled"].(bool)
-	return c == exe && len(args) == 1 && args[0] == "mcp" && (t == "" || t == "stdio") && !off
-}
-
-// staleEntry says why a "localsites" entry that doesn't match isn't counted as connected.
-func staleEntry(e map[string]any) string {
-	if off, _ := e["disabled"].(bool); off {
-		return "LocalSites is switched off in this app's settings"
-	}
-	return "The LocalSites entry in this app's settings starts another copy of LocalSites, or the wrong command. Connect again to fix it"
-}
-
-// claudeStatus reads "claude mcp get": connected only when Claude Code starts this copy with "mcp" and reached it.
-func claudeStatus(out, exe string) (bool, string) {
-	var cmd, args, status string
-	for _, l := range strings.Split(out, "\n") {
-		k, v, _ := strings.Cut(strings.TrimSpace(l), ": ")
-		switch k {
-		case "Command":
-			cmd = v
-		case "Args":
-			args = v
-		case "Status":
-			status = v
-		}
-	}
-	switch {
-	case cmd == "":
-		return false, ""
-	case cmd != exe || args != "mcp":
-		return false, staleEntry(nil)
-	case strings.Contains(status, "Failed") || strings.Contains(status, "✗"):
-		return false, "Claude Code couldn't start LocalSites' MCP server: " + status
-	}
-	return true, ""
-}
-
 var specs = []spec{
-	{id: "claude-desktop", name: "Claude Desktop", key: "mcpServers", entry: stdEntry, match: sameCommand,
+	{id: "claude-desktop", name: "Claude Desktop", key: "mcpServers", entry: stdEntry,
 		file: func(h string) string {
 			return filepath.Join(h, "Library", "Application Support", "Claude", "claude_desktop_config.json")
 		},
@@ -101,10 +58,10 @@ var specs = []spec{
 			}
 			return "", false
 		}},
-	{id: "cursor", name: "Cursor", key: "mcpServers", entry: stdEntry, match: sameCommand,
+	{id: "cursor", name: "Cursor", key: "mcpServers", entry: stdEntry,
 		file:   func(h string) string { return filepath.Join(h, ".cursor", "mcp.json") },
 		detect: func(h string) bool { return dirExists(filepath.Join(h, ".cursor")) }},
-	{id: "vscode", name: "VS Code", key: "servers", match: sameCommand,
+	{id: "vscode", name: "VS Code", key: "servers",
 		entry: func(exe string) map[string]any {
 			return map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}}
 		},
@@ -116,7 +73,7 @@ var specs = []spec{
 		}},
 	// Windsurf became Devin Desktop in June 2026. Its stable channel still keeps MCP servers in
 	// ~/.codeium/windsurf/mcp_config.json (checked in Devin.app 3.14); the id stays "windsurf" so saved choices keep working.
-	{id: "windsurf", name: "Devin Desktop (Windsurf)", key: "mcpServers", entry: stdEntry, match: sameCommand,
+	{id: "windsurf", name: "Devin Desktop (Windsurf)", key: "mcpServers", entry: stdEntry,
 		file: func(h string) string { return filepath.Join(h, ".codeium", "windsurf", "mcp_config.json") },
 		detect: func(h string) bool {
 			return dirExists(filepath.Join(h, ".codeium", "windsurf")) || dirExists("/Applications/Devin.app") || dirExists("/Applications/Windsurf.app")
@@ -132,45 +89,52 @@ var specs = []spec{
 // Home is the user's home folder (tests replace it).
 var Home = func() string { h, _ := os.UserHomeDir(); return h }
 
-// List returns every known client and whether LocalSites is connected to it.
+// List returns every known client and whether LocalSites is connected to it: whether the app's settings start this
+// LocalSites as an MCP server that answers the MCP handshake. The checks run at the same time.
 func List(exe string) []Client {
 	home := Home()
-	out := make([]Client, 0, len(specs))
-	for _, s := range specs {
-		c := Client{ID: s.id, Name: s.name}
+	out := make([]Client, len(specs))
+	var wg sync.WaitGroup
+	for i, s := range specs {
+		c := &out[i]
+		*c = Client{ID: s.id, Name: s.name}
+		var path, key string
 		switch {
 		case s.cli != nil:
-			bin, ok := s.cli(home)
-			c.Found = ok
-			if ok {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second) // it starts the server to check it
-				out, err := exec.CommandContext(ctx, bin, "mcp", "get", entryName).CombinedOutput()
-				cancel()
-				if err == nil {
-					c.Connected, c.Problem = claudeStatus(string(out), exe)
-				} else if ctx.Err() != nil {
-					c.Problem = "Claude Code didn't answer in time"
-				}
-			}
+			_, c.Found = s.cli(home)
+			path, key = claudeConfig(home), "mcpServers" // the user-scope servers "claude mcp add -s user" writes
 		case s.manual != nil:
 			c.Found = s.detect(home)
 			c.Manual = s.manual(exe)
+			continue
 		default:
 			c.Found = s.detect(home)
 			c.Config = s.file(home)
-			if m, err := readConfig(c.Config); err != nil {
-				c.Problem = err.Error()
-			} else if servers, ok := m[s.key].(map[string]any); ok {
-				if e, ok := servers[entryName].(map[string]any); ok {
-					if c.Connected = s.match(e, exe); !c.Connected {
-						c.Problem = staleEntry(e)
-					}
-				}
-			}
+			path, key = c.Config, s.key
 		}
-		out = append(out, c)
+		m, err := readConfig(path)
+		if err != nil {
+			c.Problem = err.Error()
+			continue
+		}
+		servers, _ := m[key].(map[string]any)
+		e, ok := servers[entryName].(map[string]any)
+		if !ok || !c.Found {
+			continue
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); c.Connected, c.Problem = check(e, exe) }()
 	}
+	wg.Wait()
 	return out
+}
+
+// claudeConfig is Claude Code's own settings file, which holds its user-scope MCP servers.
+func claudeConfig(home string) string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, ".claude.json")
+	}
+	return filepath.Join(home, ".claude.json")
 }
 
 func find(id string) (spec, error) {

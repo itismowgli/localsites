@@ -24,7 +24,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database
 - Adding a projects folder works when another one in the list is missing, such as on a new computer or with a drive unplugged
 - A file in a project that never ends, such as a link to a device, no longer makes LocalSites hang
-- AI apps show as connected only when their settings really start this copy of LocalSites, and Settings says what's wrong when they don't
+- AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong
 
 ### Security
 

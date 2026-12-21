@@ -20,7 +20,7 @@
       "Filling in .env for a new project no longer follows a link out of the project",
       "LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time",
       "Each release comes with a list of every library it is made of, so you can check them yourself",
-      "AI apps show as connected only when their settings really start this copy of LocalSites, and Settings says what's wrong when they don't"
+      "AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong"
     ],
     "kinds": [
       "new",

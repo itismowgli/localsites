@@ -1,12 +1,17 @@
 package agentcfg
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConnectKeepsOtherSettings(t *testing.T) {
@@ -17,8 +22,8 @@ func TestConnectKeepsOtherSettings(t *testing.T) {
 	os.MkdirAll(filepath.Dir(cursor), 0o755)
 	os.WriteFile(cursor, []byte(`{"mcpServers":{"github":{"command":"gh-mcp"}},"other":1}`), 0o600)
 
-	added, err := Connect("cursor", "/Apps/LocalSites")
-	if err != nil || !strings.Contains(added, `"/Apps/LocalSites"`) {
+	added, err := Connect("cursor", fakeServer(t, "ok"))
+	if err != nil || !strings.Contains(added, `"command"`) {
 		t.Fatalf("connect: %v %s", err, added)
 	}
 	var m map[string]any
@@ -36,7 +41,7 @@ func TestConnectKeepsOtherSettings(t *testing.T) {
 		t.Fatalf("expected a backup, got %v", backups)
 	}
 	var found bool
-	for _, c := range List("/Apps/LocalSites") {
+	for _, c := range List(fakeServer(t, "ok")) {
 		if c.ID == "cursor" {
 			found = c.Found && c.Connected
 		}
@@ -82,48 +87,98 @@ func TestRefusesFilesWithComments(t *testing.T) {
 	}
 }
 
-func TestConnectedOnlyWhenItWouldWork(t *testing.T) {
-	exe := "/Apps/LocalSites.app/Contents/MacOS/LocalSites"
-	for _, c := range []struct {
-		entry string
-		want  bool
-	}{
-		{`{"command":"` + exe + `","args":["mcp"]}`, true},
-		{`{"type":"stdio","command":"` + exe + `","args":["mcp"]}`, true},
-		{`{"command":"` + exe + `"}`, false},                                // no "mcp": starts the app, not the server
-		{`{"command":"` + exe + `","args":["mcp"],"disabled":true}`, false}, // switched off
-		{`{"command":"/Old/LocalSites","args":["mcp"]}`, false},             // another copy
-		{`{"type":"http","command":"` + exe + `","args":["mcp"]}`, false},   // not how we run
-		{`{"command":"` + exe + `-old","args":["mcp"]}`, false},
-	} {
+// The test program stands in for LocalSites' MCP server when AGENTCFG_FAKE says how it should behave.
+func TestMain(m *testing.M) {
+	switch os.Getenv("AGENTCFG_FAKE") {
+	case "":
+		os.Exit(m.Run())
+	case "ok", "other":
+		name := map[string]string{"ok": "localsites", "other": "someone-else"}[os.Getenv("AGENTCFG_FAKE")]
+		if line, _ := bufio.NewReader(os.Stdin).ReadString('\n'); strings.Contains(line, `"initialize"`) && len(os.Args) > 1 && os.Args[1] == "mcp" {
+			fmt.Printf(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":%q}}}`+"\n", name)
+		}
+		io.Copy(io.Discard, os.Stdin)
+	case "crash":
+		fmt.Fprintln(os.Stderr, "LocalSites is not running")
+		os.Exit(1)
+	case "silent":
+		time.Sleep(time.Minute)
+	}
+	os.Exit(0)
+}
+
+func fakeServer(t *testing.T, mode string) string {
+	t.Setenv("AGENTCFG_FAKE", mode)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+func TestConnectedOnlyWhenTheServerAnswers(t *testing.T) {
+	handshakeTimeout = 2 * time.Second
+	exe := fakeServer(t, "ok")
+	link := filepath.Join(t.TempDir(), "localsites") // the app's CLI link is the same program
+	if err := os.Symlink(exe, link); err != nil {
+		link = exe // Windows without the right to make links
+	}
+	other := filepath.Join(t.TempDir(), "LocalSites")
+	os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755)
+	entry := func(cmd string, extra string) map[string]any {
 		var e map[string]any
-		json.Unmarshal([]byte(c.entry), &e)
-		if got := sameCommand(e, exe); got != c.want {
-			t.Errorf("%s: %v, want %v", c.entry, got, c.want)
+		if err := json.Unmarshal([]byte(`{"command":`+strconv.Quote(cmd)+extra+`}`), &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	for _, c := range []struct {
+		name, mode string
+		e          map[string]any
+		want       bool
+		problem    string
+	}{
+		{"works", "ok", entry(exe, `,"args":["mcp"]`), true, ""},
+		{"stdio type", "ok", entry(exe, `,"type":"stdio","args":["mcp"]`), true, ""},
+		{"with --allow-secrets", "ok", entry(exe, `,"args":["mcp","--allow-secrets"]`), true, ""},
+		{"through the CLI link", "ok", entry(link, `,"args":["mcp"]`), true, ""},
+		{"no mcp", "ok", entry(exe, ``), false, `"mcp" is missing`},
+		{"other argument", "ok", entry(exe, `,"args":["mcp","--x"]`), false, `"mcp" is missing`},
+		{"switched off", "ok", entry(exe, `,"args":["mcp"],"disabled":true`), false, "switched off"},
+		{"over http", "ok", entry(exe, `,"type":"http","args":["mcp"]`), false, "stdio"},
+		{"another program", "ok", entry(other, `,"args":["mcp"]`), false, "another copy"},
+		{"missing program", "ok", entry("/nowhere/LocalSites", `,"args":["mcp"]`), false, "another copy"},
+		{"server fails", "crash", entry(exe, `,"args":["mcp"]`), false, "LocalSites is not running"},
+		{"server hangs", "silent", entry(exe, `,"args":["mcp"]`), false, "in time"},
+		{"another server answers", "other", entry(exe, `,"args":["mcp"]`), false, "another MCP server"},
+	} {
+		t.Setenv("AGENTCFG_FAKE", c.mode)
+		got, problem := check(c.e, exe)
+		if got != c.want || !strings.Contains(problem, c.problem) || c.want != (problem == "") {
+			t.Errorf("%s: %v %q", c.name, got, problem)
 		}
 	}
 }
 
-func TestClaudeStatus(t *testing.T) {
-	exe := "/Apps/LocalSites"
-	get := func(cmd, args, status string) string {
-		return "localsites:\n  Scope: User config\n  Status: " + status + "\n  Type: stdio\n  Command: " + cmd + "\n  Args: " + args + "\n"
+func TestListReadsClaudeCodeSettings(t *testing.T) {
+	home := t.TempDir()
+	Home = func() string { return home }
+	defer func() { Home = func() string { h, _ := os.UserHomeDir(); return h } }()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	exe := fakeServer(t, "ok")
+	bin := filepath.Join(home, ".local", "bin", "claude")
+	os.MkdirAll(filepath.Dir(bin), 0o755)
+	os.WriteFile(bin, []byte("#!/bin/sh\nexit 1\n"), 0o755) // never run by List
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{},"mcpServers":{"localsites":{"type":"stdio","command":`+strconv.Quote(exe)+`,"args":["mcp"]}}}`), 0o600)
+	for _, c := range List(exe) {
+		if c.ID == "claude-code" && (!c.Found || !c.Connected || c.Problem != "") {
+			t.Fatalf("claude code: %+v", c)
+		}
 	}
-	for _, c := range []struct {
-		out     string
-		want    bool
-		problem bool
-	}{
-		{get(exe, "mcp", "✔ Connected"), true, false},
-		{get(exe, "mcp", "✗ Failed to connect"), false, true},
-		{get(exe+"-old", "mcp", "✔ Connected"), false, true},
-		{get("/other "+exe, "mcp", "✔ Connected"), false, true},
-		{get(exe, "", "✔ Connected"), false, true},
-		{"No MCP server found with name: localsites", false, false},
-	} {
-		got, problem := claudeStatus(c.out, exe)
-		if got != c.want || (problem != "") != c.problem {
-			t.Errorf("%q: %v %q", c.out, got, problem)
+	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{}}`), 0o600)
+	for _, c := range List(exe) {
+		if c.ID == "claude-code" && c.Connected {
+			t.Fatal("no entry, yet connected")
 		}
 	}
 }
