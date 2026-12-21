@@ -205,10 +205,11 @@ function toast(text, kind = 'ok', action = null, opts = {}) {
 // Long operations (imports, exports, backups, installs, new worktrees): one toast with a spinner and the
 // time so far stays until the work is done, then the result replaces it. Errors stay until dismissed.
 // run() returns { text, kind?, action? } for the result toast, or nothing to just close the progress one.
-async function longOp(label, run) {
+// opts.action: a button on the progress toast, { label, attrs } (it stays while the work runs)
+async function longOp(label, run, opts = {}) {
   const t = document.createElement('div');
   t.className = 'toast op'; t.setAttribute('role', 'status');
-  t.innerHTML = `${SPIN}<pre>${esc(label)}</pre><span class="note op-time" data-elapsed="${Date.now()}">0:00</span>`;
+  t.innerHTML = `${SPIN}<pre>${esc(label)}</pre><span class="note op-time" data-elapsed="${Date.now()}">0:00</span>${opts.action ? `<button class="btn sm op-act" ${opts.action.attrs}>${esc(opts.action.label)}</button>` : ''}`;
   $('#toasts').append(t); layoutToasts();
   let res;
   try { res = await run(); } catch (e) {
@@ -1815,6 +1816,17 @@ function npOpen() {
   NP = npFresh();
   NP.php = npDefaultPHP('laravel');
   NP.root = (npRootOK()[0] || [0, 0])[1];
+  return npShow();
+}
+// A window closed while its job runs can be opened again on the same job, from the progress toast.
+const npJobs = new Map();
+function npReopen(id) {
+  const n = npJobs.get(id);
+  if (!n || (NP?.open && NP !== n)) return;
+  NP = n; n.open = true;
+  return npShow();
+}
+function npShow() {
   const p = dialog('<div id="npBody"></div>');
   const box = $('#keysDialog'); box.classList.add('np'); box.tabIndex = -1;
   box.onclick = npClick; box.oninput = npInput; box.onchange = npChange; box.addEventListener('keydown', npKey);
@@ -1997,19 +2009,19 @@ async function npCreate() {
   n.busy = true; n.err = ''; npRender();
   let res;
   try { res = await bridge.call('projects.new', npRequest()); } catch (e) { n.busy = false; n.err = e.message || String(e); return npRender(); }
-  n.busy = false; n.step = 3; n.job = null; n.jobId = res.id; npRender(false);
-  npWatch(res.id);
+  n.busy = false; n.step = 3; n.job = null; n.jobId = res.id; n.label = `Creating ${npName() || 'project'}`; npJobs.set(res.id, n); npRender(false);
+  npWatch(res.id, n);
 }
-async function npRetry(step) {
-  const n = NP; if (!n?.jobId) return;
+async function npRetry(step, n = NP) {
+  if (!n?.jobId) return;
   n.err = '';
   try { await bridge.call('projects.new_retry', { id: n.jobId, step }); } catch (e) { n.err = e.message || String(e); return npRender(); }
   if (n.job) { n.job.state = 'running'; n.job.steps = n.job.steps.map(s => s.id === step ? { ...s, state: 'running', detail: '' } : s); }
-  npRender(); npWatch(n.jobId);
+  npRender(); npWatch(n.jobId, n);
 }
 // Follows one job. One progress toast shows while it runs; when the dialog is open it gets the result instead.
-function npWatch(id) {
-  const n = NP, label = `Creating ${npName() || 'project'}`, live = () => NP === n && n.open && n.jobId === id;
+function npWatch(id, n) {
+  const label = n.label, live = () => NP === n && n.open && n.jobId === id;
   return longOp(label, async () => {
     let j = null;
     for (let i = 0; i < 3600; i++) {
@@ -2017,16 +2029,18 @@ function npWatch(id) {
         if (live()) { n.err = e.message || String(e); npRender(); return null; }
         return { text: `${label}: ${e.message || e}`, kind: 'err' };
       }
-      if (live()) { n.job = j; npRender(); }
+      n.job = j; if (live()) npRender();
       if (j.state !== 'running') break;
       await new Promise(r => setTimeout(r, 1000));
     }
     await act(loadSites); render();
     const failed = j?.state !== 'done';
     if (live()) return null;
-    if (failed) return { text: `${j?.folder || label} could not be finished. The log has the details.`, kind: 'err', action: j?.folder ? { label: 'View log', attrs: `data-npviewlog="${esc(j.folder)}"` } : null };
-    return { text: `${j.folder} is ready`, action: j.url ? { label: 'Open', attrs: `data-openurl="${esc(j.folder)}"` } : null };
-  });
+    if (failed) { const bad = j?.steps?.find(x => x.state === 'failed');
+      return { text: `${j?.folder || label} stopped${bad ? ` at "${bad.label}"${bad.detail ? `: ${bad.detail}` : ''}` : ''}. The log has the details.`, kind: 'err',
+        action: bad ? { label: 'Retry', attrs: `data-npretrybg="${esc(id)}|${esc(bad.id)}"` } : j?.folder ? { label: 'View log', attrs: `data-npviewlog="${esc(j.folder)}"` } : null }; }
+    return { text: `${j.folder} is ready`, action: { label: 'Show project', attrs: `data-npshowbg="${esc(j.folder)}"` } };
+  }, { action: { label: 'Show progress', attrs: `data-npreopen="${esc(id)}"` } });
 }
 
 // Remove a worktree: say what would be lost, then ask
@@ -4595,7 +4609,7 @@ document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e
 
 const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
-  'rootdel', 'rootpick', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
+  'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
 // whatever is underneath (a row, a tab, a button).
@@ -4787,6 +4801,9 @@ document.addEventListener('click', async (e) => {
   if (d.wtremove) return removeWorktree(d.wtremove);
   if (d.proj) { if (t.closest('#menu')) $('#menu').classList.remove('open'); return navigate('projects', d.proj, { own: !!t.closest('#side, #detail, #menu') }); }
   if (d.npviewlog) return npViewLog(d.npviewlog);
+  if (d.npreopen) return npReopen(d.npreopen);
+  if (d.npshowbg) { await act(loadSites); return navigate('projects', d.npshowbg); }
+  if (d.npretrybg) { const [id, step] = d.npretrybg.split('|'); return npRetry(step, npJobs.get(id)); }
   if (d.instlog) { const [on, f] = [d.instlog.startsWith('on:'), d.instlog.slice(d.instlog.indexOf(':') + 1)]; if (on) INSTALL_LOG.add(f); else INSTALL_LOG.delete(f); return renderDetail(); }
   if (d.projlog) { S.log = { kind: 'site-error', folder: d.projlog }; return navigate('logs'); }
   if (d.projcheck) { pgOpen(d.projcheck, 'logs'); return runCheck(d.projcheck); }

@@ -2252,3 +2252,37 @@ test('setup can be stopped; what is done stays done and Fix these continues with
   await snap(page, 'setup-stopped', card);
   for (const m of ['setup.status', 'setup.stop']) await page.unroute('**/__call/' + m);
 });
+
+test('a closed new-project window leaves a progress toast that reopens it on the same job, and ends with Retry or Show project', async ({ page }) => {
+  let state = 'running';
+  const job = () => ({ id: 'fake', folder: 'comeback', url: 'https://comeback.test', state, log_tail: 'cloning…',
+    steps: [{ id: 'files', label: 'Create the files', state: 'done' }, { id: 'database', label: 'Create the database', state: state === 'failed' ? 'failed' : state === 'done' ? 'done' : 'running', detail: state === 'failed' ? 'MySQL is not running' : '' }] });
+  await page.route('**/__call/projects.new', (r) => r.fulfill({ json: { id: 'fake' } }));
+  await page.route('**/__call/projects.new_status', (r) => r.fulfill({ json: job() }));
+  await page.route('**/__call/projects.new_retry', (r) => { state = 'done'; return r.fulfill({ json: { ok: true } }); });
+  await openWizard(page);
+  await pickChoice(page, 'new');
+  await wiz(page).locator('[data-npkind="static"]').click();
+  await wiz(page).locator('#npName').fill('comeback');
+  await wiz(page).locator('#npGo').click();
+  await expect(wiz(page)).toContainText('Create the database');
+  await page.keyboard.press('Escape');
+  await expect(wiz(page)).not.toBeVisible();
+  const op = page.locator('.toast.op');
+  await expect(op).toContainText('Creating comeback');
+  await snap(page, 'newproject-progress-entry', op);
+  await op.locator('[data-npreopen]').click();
+  await expect(wiz(page)).toContainText('Create the files'); // the same job, with its steps
+  await expect(wiz(page).locator('[data-np="viewlog"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(wiz(page)).not.toBeVisible();
+  state = 'failed';
+  const bad = page.locator('#toasts .toast', { hasText: 'stopped at "Create the database"' });
+  await expect(bad).toContainText('MySQL is not running', { timeout: 10000 });
+  await snap(page, 'newproject-failed-entry', bad);
+  state = 'running';
+  await bad.locator('[data-npretrybg]').click();
+  state = 'done';
+  const ok = page.locator('#toasts .toast', { hasText: 'comeback is ready' });
+  await expect(ok.locator('[data-npshowbg="comeback"]')).toContainText('Show project', { timeout: 10000 });
+});

@@ -25,6 +25,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong
 - Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow
 - You can stop a setup that is running. The step it is on finishes cleanly, what is done stays done, and Fix these continues with the rest
+- Closing the New project window while it works leaves a progress entry: Show progress reopens the same job with its steps and log, and when it ends the entry offers Show project, or Retry for the step that failed
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 
