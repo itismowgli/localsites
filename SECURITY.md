@@ -54,12 +54,16 @@ answer is kept in an owner-only file. Settings → Connections lists every progr
 when it last connected, with Allow, Deny, Passwords, Forget and Reset. Methods that reveal passwords need that
 program's Passwords switch, or an approval each time. A caller whose program can't be found is asked every time.
 
-On Windows there is no app yet, so the question is asked in the terminal: a program seen for the first time is turned
-away and remembered for ten minutes, and the person runs `localsites connections allow` once to answer it. Only
-LocalSites' own command-line program can answer (it is told apart by its program file, not by what it says), and it
-reads the answer from the console itself, never from a pipe. A program that can't be told apart is refused. Programs
-are named by their path, not by a publisher, until the Windows app exists. As on the Mac, harmful software already
-running as you could run that command or answer it.
+On Windows there is no app yet, and on Linux the app may not be open (a terminal, an ssh session or a CI runner has
+no app). There the question is asked in the terminal: a program seen for the first time is turned away at once and
+remembered for ten minutes, and the person runs `localsites connections allow` once to answer it. On Linux the app is
+asked instead only while it has called in the last minute. Only LocalSites' own command-line program can answer (it is
+told apart by its program file, not by what it says), it reads the answer from the terminal itself, never from a pipe,
+and the person must type the program's name to allow it. Each answer is written to the activity log as "answered in a
+terminal (not verified)". A program that can't be told apart is refused. A terminal answer proves a terminal exists,
+not that a person typed it. The gate stops agents that follow the rules and makes evasion deliberate and visible. It is
+not a defence against malware running as you, which could run that command too. Allowing in the Mac app is
+signature-proven and stronger.
 
 Limits: a program you have allowed can be misused by whatever runs inside it, and an unsigned program can be
 replaced on disk by another under the same path. The gate doesn't stop a program running

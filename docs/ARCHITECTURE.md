@@ -35,10 +35,17 @@ many calls arrive, 90 seconds, never "for a while"); the answer is kept in `conn
 (`connectors.list`, `connectors.update`, `connectors.remove`, the app only). Passwords and other secrets (methods marked
 `Sensitive`) go only to a program the person gave the Secrets permission; otherwise each call asks.
 
-On Windows there is no app to ask in (`askInApp` is false): a new program is refused at once and put on a waiting list in
-memory (20 entries, 10 minutes; `connections.waiting`), and the person answers in a terminal with `localsites connections
-allow` (`connections.answer`, the name and path come from the waiting entry). Only the CLI, proven by `peerIsSelf` (the
-peer's program file is LocalSites' own), is trusted there; "app" and "devui" are not. Neither request is offered to MCP.
+Where `terminalAnswers` is set (Windows, Linux) a new program can be answered in a terminal. On Windows there is no app to
+ask in (`askInApp` is false): a new program is refused at once. On Linux the gate asks in the app only if `appPresent()`
+(a proven app call in the last 60 seconds); otherwise it refuses at once too, so a terminal, ssh or CI run never waits 90
+seconds. Either way the program is put on a waiting list in memory (20 entries, 10 minutes; `connections.waiting`), and the
+person answers in a terminal with `localsites connections allow` (`connections.answer`, the name and path come from the
+waiting entry; the person types the program's name to allow it, the CLI reads `CONIN$` or `/dev/tty`, never a pipe). Only
+the CLI, proven by `peerIsSelf` (the peer's program file is LocalSites' own), may call those two requests; "app" and
+"devui" may not, and neither request is offered to MCP. Each answer goes to the activity log as "answered in a terminal
+(not verified)": a terminal proves a terminal exists, not that a person typed. The gate stops agents that follow the rules
+and makes evasion deliberate and visible; it is no defence against malware running as the person. Approval in the Mac app
+is signature-proven and stronger.
 `localsites connections` lists the saved answers and `localsites connections remove <name or id>` forgets one.
 
 Limits: it stops programs LocalSites hasn't seen and scripts started by them (a script run by an allowed app is a program of

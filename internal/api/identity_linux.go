@@ -18,6 +18,9 @@ const askInApp = true
 
 const provenCLIOnly = false
 
+// terminalAnswers: a program the app doesn't know can also be let in from a terminal (`localsites connections allow`).
+const terminalAnswers = true
+
 // installedPrograms: where the Linux packages put the app and the CLI (both root-owned).
 var installedPrograms = []string{"/opt/LocalSites/LocalSites", "/usr/bin/localsites"}
 

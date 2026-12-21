@@ -25,6 +25,7 @@ func gateServer(t *testing.T) *Server {
 	}
 	s := &Server{E: &engine.Engine{P: paths.Paths{Logs: t.TempDir(), Data: t.TempDir()}}, token: "tok"}
 	s.pending.onNotice = func(string, string, string) {}
+	s.appSeen.Store(time.Now().UnixNano()) // the app is open: the question is asked in it
 	return s
 }
 

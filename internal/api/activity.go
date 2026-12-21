@@ -94,3 +94,18 @@ func (l *activityLog) list() []Activity {
 	}
 	return out
 }
+
+// recordTerminalAnswer writes down an answer given with `localsites connections allow`. A terminal shows that
+// a terminal exists, not that a person typed the answer, so the entry says so.
+func (s *Server) recordTerminalAnswer(program string, allow bool, err error) {
+	verdict := "declined"
+	if allow {
+		verdict = "allowed"
+	}
+	b, _ := json.Marshal(map[string]string{"program": program, "answer": verdict + ", answered in a terminal (not verified)"})
+	a := Activity{Time: time.Now(), Client: "cli", Method: "connections.answer", Summary: string(b)}
+	if err != nil {
+		a.Error = err.Error()
+	}
+	s.activity.add(a, filepath.Join(s.E.P.Logs, "activity.jsonl"))
+}

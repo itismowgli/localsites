@@ -17,3 +17,14 @@ func TestPickConnection(t *testing.T) {
 		t.Error("unknown name accepted")
 	}
 }
+
+func TestTypedName(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want bool
+	}{{"tool\n", true}, {" tool \r\n", true}, {"y\n", false}, {"yes", false}, {"Tool", false}, {"\n", false}} {
+		if got := typedName(c.line, "tool"); got != c.want {
+			t.Errorf("%q: %v", c.line, got)
+		}
+	}
+}

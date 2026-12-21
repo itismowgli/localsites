@@ -13,6 +13,8 @@ const askInApp = true
 
 const provenCLIOnly = false
 
+const terminalAnswers = false
+
 var installedPrograms []string
 
 func peerPID(net.Conn) (int, error)                   { return 0, errors.New("unsupported") }
