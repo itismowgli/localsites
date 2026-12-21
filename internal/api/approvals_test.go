@@ -119,3 +119,28 @@ func TestGitWritesNeedApprovalFromAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestMissedApprovalIsKeptButADeniedOneIsNot(t *testing.T) {
+	old := approvalWait
+	approvalWait = 30 * time.Millisecond
+	defer func() { approvalWait = old }()
+	var kept []string
+	a := &approvals{onNotice: func(string, string, string) {}, onMissed: func(title, text string) { kept = append(kept, title+" | "+text) }}
+	if err := a.wait("sites.trash", "cli", "", []byte(`{"folder":"x"}`), nil); err == nil {
+		t.Fatal("no answer must be an error")
+	}
+	if len(kept) != 1 || !strings.HasPrefix(kept[0], "Missed: A command in the terminal asked to sites trash | At ") {
+		t.Fatalf("kept %q", kept)
+	}
+	go func() {
+		for len(a.list()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		_ = a.decide(a.list()[0].ID, false, false)
+	}()
+	approvalWait = time.Second
+	_ = a.wait("sites.trash", "cli", "", []byte(`{"folder":"x"}`), nil)
+	if len(kept) != 1 {
+		t.Fatalf("a denied request is not missed: %q", kept)
+	}
+}

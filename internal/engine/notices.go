@@ -63,6 +63,12 @@ func (e *Engine) Notify(n notices.Notice) notices.Notice {
 	return n
 }
 
+// KeepNotice adds a notice to the list without a system notification (the person was already told once).
+func (e *Engine) KeepNotice(n notices.Notice) {
+	e.noticeStore().Add(n)
+	e.Changes.Bump()
+}
+
 func (e *Engine) popsUp(kind string) bool {
 	if kind == notices.KindAgent || e.Store == nil {
 		return true

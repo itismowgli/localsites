@@ -26,6 +26,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow
 - You can stop a setup that is running. The step it is on finishes cleanly, what is done stays done, and Fix these continues with the rest
 - Closing the New project window while it works leaves a progress entry: Show progress reopens the same job with its steps and log, and when it ends the entry offers Show project, or Retry for the step that failed
+- An approval you didn't answer in time is kept in Notifications as "Missed: …" with the time, so you can see what was asked and ask again
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 

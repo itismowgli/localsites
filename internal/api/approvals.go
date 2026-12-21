@@ -16,7 +16,7 @@ import (
 // them in the app. Only the app may decide. This is a safety net for agents, not a lock against other
 // programs: anything running as you can read the service token.
 
-const approvalWait = 90 * time.Second
+var approvalWait = 90 * time.Second // a variable so a test can shorten it
 
 // Approval is one waiting request.
 type Approval struct {
@@ -40,6 +40,7 @@ type Approval struct {
 type approvals struct {
 	onNotice func(title, text, id string) // show a notification (with Approve / Deny on macOS)
 	onDone   func(id string)              // the request isn't waiting anymore
+	onMissed func(title, text string)     // nobody answered in time: kept so it can still be read in Notifications
 	mu       sync.Mutex
 	pending  map[string]*Approval
 	grants   []grant
@@ -231,6 +232,13 @@ func (a *approvals) ask(named bool, method, client, agent string, body []byte, d
 		}
 		return nil
 	case <-time.After(approvalWait):
+		if a.onMissed != nil {
+			what := humanMethod(method)
+			if method == "connections.allow" {
+				what = "connect"
+			}
+			a.onMissed("Missed: "+who+" asked to "+what, "At "+time.Now().Format("15:04")+". Nobody answered in time, so nothing was done.")
+		}
 		return errors.New("no answer in LocalSites within 90 seconds, so nothing was done. Ask the user to approve it in the app, then try again")
 	case <-done:
 		return errors.New("request cancelled")

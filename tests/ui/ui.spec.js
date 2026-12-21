@@ -2286,3 +2286,17 @@ test('a closed new-project window leaves a progress toast that reopens it on the
   const ok = page.locator('#toasts .toast', { hasText: 'comeback is ready' });
   await expect(ok.locator('[data-npshowbg="comeback"]')).toContainText('Show project', { timeout: 10000 });
 });
+
+test('Notifications keeps an approval nobody answered in time', async ({ page }) => {
+  const t = new Date().toISOString();
+  await fulfil(page, 'notices.list', { unread: 1, off: [], kinds: ['agent', 'crash', 'install', 'setup', 'share', 'update', 'problem'], notices: [
+    { id: 'm1', time: t, kind: 'agent', title: 'Missed: An AI agent asked to sites trash', text: 'At 14:05. Nobody answered in time, so nothing was done.' }] });
+  await page.reload();
+  const bell = page.locator('#statusbar [data-cmd="noticemenu"]');
+  await bell.click();
+  const menu = page.locator('#menu');
+  await expect(menu).toContainText('Missed: An AI agent asked to sites trash');
+  await expect(menu).toContainText('Nobody answered in time');
+  await snap(page, 'notifications-missed-approval', menu);
+  await page.unroute('**/__call/notices.list');
+});

@@ -373,6 +373,9 @@ func (s *Server) Listen() error {
 		s.E.Notify(notices.Notice{Kind: notices.KindAgent, Title: title, Text: text, Ref: id, Open: "approval:" + id})
 	}
 	s.pending.onDone = s.E.ReadNoticesAbout
+	s.pending.onMissed = func(title, text string) {
+		s.E.KeepNotice(notices.Notice{Kind: notices.KindAgent, Title: title, Text: text})
+	}
 	s.token = secrets.Generate(40)
 	if err := os.WriteFile(tokenPath(p), []byte(s.token), 0o600); err != nil {
 		return err
