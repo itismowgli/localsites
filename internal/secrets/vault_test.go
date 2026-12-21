@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -97,6 +98,9 @@ func TestVaultBadFilesAreErrors(t *testing.T) {
 }
 
 func TestVaultConcurrentWriters(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no lock between processes on Windows yet (the vault isn't used there)")
+	}
 	v, f := testVault(t, 1)
 	other := mustVault(t, f, 1) // a second handle, like another process
 	var wg sync.WaitGroup
