@@ -315,6 +315,12 @@ const askText = (title, placeholder, okLabel = 'Create') => dialog(`<h3>${esc(ti
   <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">${esc(okLabel)}</button></div>`);
 const confirmBox = (title, text, okLabel) => dialog(`<h3>${esc(title)}</h3><p class="note">${esc(text)}</p>
   <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">${esc(okLabel)}</button></div>`);
+// Stopping a share kills its link for good, so it asks first. Returns the result, or null when cancelled.
+async function stopSharing(id) {
+  const live = (S.status?.shares || []).find(x => x.id === id);
+  if (!await confirmBox(`Stop sharing ${live?.folder || 'this project'}?`, 'The link stops working now. Sharing again gives a new link.', 'Stop sharing')) return null;
+  return act(() => bridge.call('share.stop', { id }), 'Stop sharing');
+}
 // Shortcut Sheet: every shortcut, grouped, with a search box (opens with ? or Cmd+/)
 function shortcutGroups() {
   return [
@@ -4770,7 +4776,7 @@ document.addEventListener('click', async (e) => {
     }
     return;
   }
-  if (d.sharestop) { logToast(await act(() => bridge.call('share.stop', { id: d.sharestop }), 'Stop sharing')); await act(loadStatus); return render(); }
+  if (d.sharestop) { const r = await stopSharing(d.sharestop); if (!r) return; logToast(r); await act(loadStatus); return render(); }
   if (d.shareinstall) {
     const p = S.status.share_providers.find(x => x.id === d.shareinstall);
     if (!await confirmBox(`Install ${p.name}?`, `This runs “${p.install_command}” in the background. ${p.name} is free and open source (${p.license}); it only runs while you share a site.`, 'Install')) return;
@@ -5529,7 +5535,7 @@ function projectActions(s, n) {
   if (s.runtime === 'php' && (S.status?.php || []).length > 1 && !s.served_by) add(n ? `Switch ${n} to another PHP version…` : 'Switch PHP…', 'php', () => { pDrill = { folder: f, sub: 'php' }; }, { hint: `PHP ${s.php}`, keep: true });
   if (s.database) add(A('Open database', `(${s.database})`), 'table', () => openDatabase('localsites', s.database));
   const shared = (S.status?.shares || []).find(x => x.folder === f);
-  if (shared) add(A('Stop sharing'), 'stop', () => bridge.call('share.stop', { id: shared.id }).then(logToast).then(refresh), { hint: shared.url.replace(/^https?:\/\//, '') });
+  if (shared) add(A('Stop sharing'), 'stop', async () => { const r = await stopSharing(shared.id); if (r) { logToast(r); await refresh(); } }, { hint: shared.url.replace(/^https?:\/\//, '') });
   else if (s.enabled && s.runtime !== 'none') add(A('Share', 'on the internet…'), 'globe', () => pgOpen(f, 'share'));
   if (s.git && !s.worktree_of) add(A('New worktree in', '…'), 'branch', () => newWorktree(f));
   if (s.worktree_of) add(A('Remove worktree', '…'), 'trash', () => removeWorktree(f));

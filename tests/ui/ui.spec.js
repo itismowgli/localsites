@@ -2300,3 +2300,25 @@ test('Notifications keeps an approval nobody answered in time', async ({ page })
   await snap(page, 'notifications-missed-approval', menu);
   await page.unroute('**/__call/notices.list');
 });
+
+test('Stop sharing asks first; Cancel does nothing', async ({ page }) => {
+  const stops = [];
+  await page.route('**/__call/status', async r => { const j = await (await r.fetch()).json();
+    j.shares = [{ id: 'sh1', folder: 'hello', url: 'https://abc.example.dev', provider: 'cloudflared', expires: new Date(Date.now() + 3600000).toISOString(), requests: 0 }];
+    return r.fulfill({ json: j }); });
+  await page.route('**/__call/share.stop', r => { stops.push(1); return r.fulfill({ json: { log: ['Stopped sharing'] } }); });
+  await page.goto('/#projects/hello'); await page.reload();
+  await openPlace(page, 'share');
+  await page.locator('#detail [data-sharestop]').click();
+  const dlg = page.locator('#keysDialog');
+  await expect(dlg).toContainText('Stop sharing hello?');
+  await expect(dlg).toContainText('The link stops working now. Sharing again gives a new link.');
+  await snap(page, 'stop-sharing-confirm', dlg);
+  await dlg.locator('[data-dlg="cancel"]').click();
+  await expect(dlg).not.toBeVisible();
+  expect(stops.length).toBe(0);
+  await page.locator('#detail [data-sharestop]').click();
+  await dlg.locator('[data-dlg="ok"]').click();
+  await expect.poll(() => stops.length).toBe(1);
+  await page.unroute('**/__call/status'); await page.unroute('**/__call/share.stop');
+});
