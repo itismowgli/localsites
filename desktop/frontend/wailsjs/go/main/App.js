@@ -69,3 +69,11 @@ export function TitleBarDoubleClick() {
 export function ToggleFullscreen() {
   return window['go']['main']['App']['ToggleFullscreen']();
 }
+
+export function UnlockVault() {
+  return window['go']['main']['App']['UnlockVault']();
+}
+
+export function VaultState() {
+  return window['go']['main']['App']['VaultState']();
+}

@@ -23,7 +23,10 @@ type App struct {
 	ctx    context.Context
 	mu     sync.Mutex
 	client *api.Client
-	life   lifecycle
+
+	vaultMu sync.Mutex
+	vaultSt string
+	life    lifecycle
 
 	noticeMu sync.Mutex
 	notice   []string // the last notification press the page hasn't taken yet: kind, ref, action
@@ -36,9 +39,13 @@ func (a *App) startup(ctx context.Context) {
 	askNotificationPermission()
 	a.watchWindow()
 	go a.nightlyInstall()
+	go a.conn() // connecting hands the service its password key
 }
 
-func (a *App) shutdown(context.Context) { a.installOnQuit() }
+func (a *App) shutdown(context.Context) {
+	a.lockVault()
+	a.installOnQuit()
+}
 
 func (a *App) conn() (*api.Client, error) {
 	a.mu.Lock()
@@ -55,6 +62,7 @@ func (a *App) conn() (*api.Client, error) {
 		return nil, err
 	}
 	a.client = c.As("app")
+	a.handOverVaultKey(a.client)
 	return a.client, nil
 }
 

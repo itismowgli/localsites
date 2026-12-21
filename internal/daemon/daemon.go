@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"fmt"
+	"github.com/localsites/localsites/internal/secrets"
 	"log"
 	"os"
 	"os/exec"
@@ -143,11 +144,22 @@ func ApplyUpdate(planFile string) error {
 	if err != nil {
 		notify.Send("LocalSites update didn't install", err.Error())
 	}
-	switch p.Then {
-	case "open":
-		_ = exec.Command("/usr/bin/open", p.To).Run()
-	case "open-bg":
-		_ = exec.Command("/usr/bin/open", "-g", p.To, "--args", "--hidden").Run()
+	then := p.Then
+	if then == "service" && err == nil && p.Handover && secrets.VaultInUse() {
+		then = "open-bg" // only the app can take the key, so it starts hidden in the menu bar and starts the service
+		p.Then = then
+	}
+	switch then {
+	case "open", "open-bg":
+		var h *keyHandover
+		if err == nil {
+			h = prepareHandover(p)
+		}
+		if oerr := openApp(p, h); oerr != nil {
+			h.abandon()
+		} else {
+			h.serve(p)
+		}
 	case "service":
 		if _, serr := Ensure(filepath.Join(p.To, "Contents", "MacOS", "LocalSites")); serr != nil && err == nil {
 			err = serr

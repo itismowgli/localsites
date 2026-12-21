@@ -33,6 +33,7 @@ static int lsFixedCert(void) {
 // A prompt would hang the background service and surprise the CLI: turn every one into an error.
 // The setting is process-wide.
 static void lsNoPrompt(void) { SecKeychainSetUserInteractionAllowed(false); }
+static void lsPrompt(void) { SecKeychainSetUserInteractionAllowed(true); }
 
 // path "" means the default (login) keychain; only tests pass a file.
 static OSStatus lsOpen(const char *path, SecKeychainRef *kc) {
@@ -115,10 +116,7 @@ import "C"
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"syscall"
 	"unsafe"
 )
 
@@ -130,6 +128,13 @@ type nativeKC struct{ path string }
 func newNative() nativeBackend {
 	C.lsNoPrompt()
 	return nativeKC{}
+}
+
+// withPrompts lets macOS ask the person during fn (the app only, after it has explained why).
+func withPrompts(fn func()) {
+	C.lsPrompt()
+	defer C.lsNoPrompt()
+	fn()
 }
 
 func selfTrusted() bool { return C.lsFixedCert() == 1 }
@@ -144,14 +149,15 @@ const (
 
 // statusError describes a Security status without ever containing a secret.
 func statusError(what string, st C.OSStatus) error {
+	if st == errSecUserCanceled {
+		return fmt.Errorf("keychain: couldn't %s: %w", what, ErrAskDenied)
+	}
 	var why string
 	switch st {
 	case errSecAuthFailed:
 		why = "the keychain refused access to this item"
 	case errSecInteractionNotAll:
 		why = "the keychain is locked (unlock the login keychain in Keychain Access) or would need to ask you"
-	case errSecUserCanceled:
-		why = "cancelled"
 	default:
 		why = "the keychain failed"
 	}
@@ -230,23 +236,4 @@ func (k nativeKC) Names() ([]string, error) {
 	}
 	defer free(out)
 	return strings.Fields(C.GoString(out)), nil
-}
-
-// fileLock serialises the app, the service and the CLI while they move or change items. flock goes away
-// with the process, so a crash can't leave it held.
-func fileLock(dir string) func() (func(), error) {
-	return func() (func(), error) {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-		f, err := os.OpenFile(filepath.Join(dir, "secrets.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-			f.Close()
-			return nil, err
-		}
-		return func() { f.Close() }, nil // closing releases the lock
-	}
 }

@@ -31,6 +31,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/localsites/localsites/internal/codesign"
+	"github.com/localsites/localsites/internal/secrets"
 	"github.com/localsites/localsites/internal/version"
 )
 
@@ -527,11 +529,7 @@ func unpack(zip, dst, want string) error {
 // CheckBundle makes sure path is a LocalSites app of version want (any version if want is "")
 // that runs on this Mac.
 func CheckBundle(app, want string) error {
-	plist := filepath.Join(app, "Contents", "Info.plist")
-	read := func(key string) string {
-		out, _ := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
-		return strings.TrimSpace(string(out))
-	}
+	read := func(key string) string { return plistValue(app, key) }
 	if id := read("CFBundleIdentifier"); id != BundleID {
 		return fmt.Errorf("%s is not LocalSites (bundle id %q)", filepath.Base(app), id)
 	}
@@ -552,6 +550,11 @@ func CheckBundle(app, want string) error {
 	}
 	unlist(app) // running it registered this copy with macOS
 	return nil
+}
+
+func plistValue(app, key string) string {
+	out, _ := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", filepath.Join(app, "Contents", "Info.plist")).Output()
+	return strings.TrimSpace(string(out))
 }
 
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -601,6 +604,14 @@ type Plan struct {
 	Then       string `json:"then"`        // "open" (start the app), "open-bg" (start it without focus), "service" (start only the service), ""
 	Dir        string `json:"dir"`         // the updates folder
 	ConfigFrom string `json:"config_from"` // config backup made before the swap
+
+	// The next three only count when they arrive over the helper's stdin pipe from the process that started
+	// it (the signed service); a plan file alone never turns the key handover on.
+	Handover bool   `json:"handover,omitempty"`  // the new app gets the vault key from the helper
+	Rollback bool   `json:"rollback,omitempty"`  // From is the kept previous version
+	WantHash string `json:"want_hash,omitempty"` // rollback: the code hash recorded when From was moved aside
+
+	StagedHash string `json:"-"` // set by the helper: code hash of the staged app it checked
 }
 
 // Result is what the helper leaves for the next start.
@@ -635,6 +646,15 @@ func (u *Updater) Prepare(target string, rollback bool) (Plan, error) {
 		}
 		if err := CheckBundle(filepath.Join(u.Dir, "previous", AppName), kept); err != nil {
 			return Plan{}, err
+		}
+		if secrets.VaultInUse() {
+			// the kept app must still be the build recorded when it was put aside
+			if rec, err := os.ReadFile(filepath.Join(u.Dir, "previous", "cdhash.txt")); err == nil {
+				p.WantHash = strings.TrimSpace(string(rec))
+				if info, err := codesign.Bundle(filepath.Join(u.Dir, "previous", AppName)); err != nil || info.CDHash != p.WantHash {
+					return Plan{}, errors.New("the kept version was changed since it was put aside; install the release again")
+				}
+			}
 		}
 		if err := move(filepath.Join(u.Dir, "previous", AppName), filepath.Join(inc, AppName)); err != nil {
 			return Plan{}, err
@@ -694,20 +714,46 @@ func hashFile(p string) string {
 }
 
 // Spawn starts the helper (exe update-apply <plan file>) in its own session, so it outlives the service.
+// The plan file holds the steps; the key handover switches (Handover, Rollback, WantHash) go to the helper
+// only over its stdin, so a file left on disk can't turn the handover on.
 func Spawn(exe string, p Plan) error {
-	b, _ := json.Marshal(p)
+	full, _ := json.Marshal(p)
+	fp := p
+	fp.Handover, fp.Rollback, fp.WantHash = false, false, ""
+	b, _ := json.Marshal(fp)
 	pf := filepath.Join(p.Dir, "plan.json")
 	if err := os.WriteFile(pf, b, 0o600); err != nil {
 		return err
 	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	_, err = w.Write(full) // small: fits the pipe, so no reader is needed yet
+	w.Close()
+	if err != nil {
+		return err
+	}
 	logf, _ := os.OpenFile(filepath.Join(p.Dir, "update.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	cmd := exec.Command(exe, "update-apply", pf)
-	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, logf, logf
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// pipePlan reads the plan the parent sent over stdin; ok is false when stdin isn't a pipe (a file, a
+// terminal, nothing) or holds no plan.
+func pipePlan(f *os.File) (p Plan, ok bool) {
+	if st, err := f.Stat(); err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+		return p, false
+	}
+	_ = f.SetReadDeadline(time.Now().Add(5 * time.Second))
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	return p, err == nil && json.Unmarshal(b, &p) == nil
 }
 
 // Apply runs in the helper: wait for the app and service to quit, keep the running app in
@@ -722,8 +768,11 @@ func Apply(planFile string) (Plan, error) {
 		return p, err
 	}
 	_ = os.Remove(planFile)
+	if pp, ok := pipePlan(os.Stdin); ok && pp.From == p.From && pp.To == p.To {
+		p.Handover, p.Rollback, p.WantHash = pp.Handover, pp.Rollback, pp.WantHash
+	}
 	res := Result{From: p.ToVer, To: p.FromVer, At: time.Now()}
-	err = apply(p)
+	err = apply(&p)
 	if err != nil {
 		res.Error = err.Error()
 	}
@@ -732,7 +781,21 @@ func Apply(planFile string) (Plan, error) {
 	return p, err
 }
 
-func apply(p Plan) error {
+// checkStaged decides whether the vault key may go to the staged app: it must be signed like this one
+// and not older (a downgrade only through a rollback of the kept version, which must be the recorded build).
+func checkStaged(info codesign.Info, ownVer, stagedVer string, p Plan) error {
+	switch {
+	case !info.MatchesUs:
+		return errors.New("the new app isn't signed like this one")
+	case p.Rollback && (p.WantHash == "" || info.CDHash != p.WantHash):
+		return errors.New("the kept version isn't the build that was put aside")
+	case !p.Rollback && Less(stagedVer, ownVer):
+		return fmt.Errorf("the new app (%s) is older than this one (%s)", stagedVer, ownVer)
+	}
+	return nil
+}
+
+func apply(p *Plan) error {
 	if !strings.HasSuffix(p.To, ".app") || !strings.HasSuffix(p.From, ".app") {
 		return errors.New("bad paths")
 	}
@@ -743,6 +806,20 @@ func apply(p Plan) error {
 				return fmt.Errorf("LocalSites (process %d) didn't quit, so nothing was changed", pid)
 			}
 			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	oldHash := ""
+	if p.Handover && secrets.VaultInUse() {
+		info, err := codesign.Bundle(p.From)
+		if err == nil {
+			err = checkStaged(info, version.Version, plistValue(p.From, "CFBundleShortVersionString"), *p)
+		}
+		if err != nil {
+			return fmt.Errorf("the saved passwords' key can't be handed to the new app, so nothing was changed: %v", err)
+		}
+		p.StagedHash = info.CDHash
+		if oi, err := codesign.Bundle(p.To); err == nil {
+			oldHash = oi.CDHash
 		}
 	}
 	keep := filepath.Join(p.Dir, "previous")
@@ -761,6 +838,9 @@ func apply(p Plan) error {
 		return fmt.Errorf("couldn't put the new app in place: %v; the old one was restored", err)
 	}
 	_ = os.WriteFile(filepath.Join(keep, "version.txt"), []byte(p.ToVer+"\n"), 0o600)
+	if oldHash != "" {
+		_ = os.WriteFile(filepath.Join(keep, "cdhash.txt"), []byte(oldHash+"\n"), 0o600)
+	}
 	unlist(old)
 	_ = os.RemoveAll(filepath.Dir(p.From))
 	// downloads of versions now installed or older are no longer needed

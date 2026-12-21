@@ -146,6 +146,9 @@ func (e *Engine) InstallUpdate(appExe string, appPID int, then string, rollback 
 		return err
 	}
 	p.Wait, p.Then = []int{appPID, os.Getpid()}, then
+	// the helper gives the vault key to the new app (only when an app starts to receive it)
+	p.Rollback = rollback
+	p.Handover = secrets.VaultInUse() && then != "service" && (!rollback || p.WantHash != "")
 	p.ConfigFrom, err = e.backupConfig(p.ToVer)
 	if err == nil {
 		var self string
