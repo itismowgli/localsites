@@ -27,11 +27,15 @@ func TestRealSites(t *testing.T) {
 	if _, _, _, ok := runtime.Apache(); !ok {
 		t.Fatal("Apache isn't installed: run TestRealPrograms first")
 	}
-	if _, ok := runtime.FindPHP("7.4"); !ok { // only a project that uses PHP 7.4 asks for it
+	older := []string{"7.4", "8.0", "8.1", "8.2", "8.3"} // only a project that uses one asks for it
+	for _, v := range older {
+		if _, ok := runtime.FindPHP(v); ok {
+			continue
+		}
 		for _, p := range programs.Catalog {
-			if p.ID == "php@7.4" {
+			if p.ID == "php@"+v {
 				if err := programs.Install(context.Background(), p); err != nil {
-					t.Fatal(err)
+					t.Fatalf("PHP %s: %v", v, err)
 				}
 			}
 		}
@@ -77,7 +81,14 @@ func TestRealSites(t *testing.T) {
 	defer e.StopAll()
 	on, v85, v74 := true, "8.5", "7.4"
 	ini := map[string]string{"memory_limit": "300M"}
-	for folder, p := range map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v74, PHPIni: &ini}} {
+	sites := map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v74, PHPIni: &ini}}
+	for _, v := range older[1:] { // every other offered version serves a page with the usual extensions
+		v := v
+		folder := "php" + strings.ReplaceAll(v, ".", "")
+		write(folder+"/index.php", `<?php echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION, " ", implode(",", array_filter(["curl","mbstring","mysqli","openssl","pdo_mysql","intl","gd","zip"], fn($e) => !extension_loaded($e)));`)
+		sites[folder] = SitePatch{Enabled: &on, PHP: &v}
+	}
+	for folder, p := range sites {
 		if err := e.UpdateSite(folder, p); err != nil {
 			t.Fatalf("%s: %v", folder, err)
 		}
@@ -110,6 +121,11 @@ func TestRealSites(t *testing.T) {
 	} {
 		if code, body := get(url); code != 200 || body != want {
 			t.Errorf("%s: %d %q, want %q", url, code, body, want)
+		}
+	}
+	for _, v := range older[1:] {
+		if code, body := get("https://php" + strings.ReplaceAll(v, ".", "") + ".test/"); body != v+" " {
+			t.Errorf("PHP %s: %d %.200q (want the version and no missing extensions)", v, code, body)
 		}
 	}
 	if _, body := get("https://hello.test/ext.php"); !strings.HasPrefix(body, "|128M|") || !strings.Contains(filepath.ToSlash(body), "generated/php/hello") {
