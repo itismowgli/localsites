@@ -40,7 +40,7 @@ func TestVaultRoundTripOverwriteDelete(t *testing.T) {
 	if got, err := v.Get("a"); err != nil || got != "two" {
 		t.Fatalf("get = %q %v", got, err)
 	}
-	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(f); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("mode %v", st.Mode())
 	}
 	if raw, _ := os.ReadFile(f); bytes.Contains(raw, []byte("two")) {

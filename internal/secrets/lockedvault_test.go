@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -84,6 +85,9 @@ func TestLockedVaultMovesOldItem(t *testing.T) {
 }
 
 func TestLockedVaultFailedWriteKeepsOld(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only folder can't be made with chmod on Windows")
+	}
 	l, o, file := testLV(t, map[string]string{"a": "pw"})
 	_ = l.Unlock(testKey, true)
 	_ = l.Set("z", "1") // makes the lock file
