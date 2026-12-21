@@ -33,6 +33,7 @@ type Program struct {
 	SHA256  string
 	Top     string // the folder inside the file that holds the program ("" when there is none)
 	Require bool   // projects can't run without it
+	OnUse   bool   // offered only when a project is set to this PHP version
 }
 
 const phpURL = "https://downloads.php.net/~windows/releases/"
@@ -52,6 +53,21 @@ var Catalog = []Program{
 	{ID: "php@8.4", Title: "PHP 8.4", Why: "not installed", Maker: "php.net", Folder: "php-8.4.29",
 		URLs: []string{phpURL + "php-8.4.29-nts-Win32-vs17-x64.zip", phpURL + "archives/php-8.4.29-nts-Win32-vs17-x64.zip"},
 		Size: 35367230, SHA256: "ed349675f2a8d34dd19867285465ee594e24157c4969c1fe7538366892f0eaa6"},
+	{ID: "php@8.3", Title: "PHP 8.3", Why: "not installed", Maker: "php.net", Folder: "php-8.3.38", OnUse: true,
+		URLs: []string{phpURL + "php-8.3.38-nts-Win32-vs16-x64.zip", phpURL + "archives/php-8.3.38-nts-Win32-vs16-x64.zip"},
+		Size: 34232877, SHA256: "609140c75d5a7af995ab350be3f5a0013940b9c36bfb5d7396ce11c94a50ca03"},
+	{ID: "php@8.2", Title: "PHP 8.2", Why: "not installed", Maker: "php.net", Folder: "php-8.2.37", OnUse: true,
+		URLs: []string{phpURL + "php-8.2.37-nts-Win32-vs16-x64.zip", phpURL + "archives/php-8.2.37-nts-Win32-vs16-x64.zip"},
+		Size: 33835100, SHA256: "bd1a97d7330c7d4561a20cd632b8b52241570d63e191015451549062f724d4e7"},
+	{ID: "php@8.1", Title: "PHP 8.1", Why: "not installed", Maker: "php.net", Folder: "php-8.1.34", OnUse: true,
+		URLs: []string{phpURL + "php-8.1.34-nts-Win32-vs16-x64.zip", phpURL + "archives/php-8.1.34-nts-Win32-vs16-x64.zip"},
+		Size: 30822368, SHA256: "9cfe246cb144076c16f5913a3ef88a474c3dd7e60f0f0c8bb95faf68674016cc"},
+	{ID: "php@8.0", Title: "PHP 8.0", Why: "not installed · gets no security fixes any more, for local work only", Maker: "php.net", Folder: "php-8.0.30", OnUse: true,
+		URLs: []string{phpURL + "php-8.0.30-nts-Win32-vs16-x64.zip", phpURL + "archives/php-8.0.30-nts-Win32-vs16-x64.zip"},
+		Size: 26766957, SHA256: "dfb70498ffa2c617f2f655a155564697e3c9cca41709938fd1a5997d1d5b0785"},
+	{ID: "php@7.4", Title: "PHP 7.4", Why: "not installed · gets no security fixes any more, for local work only", Maker: "php.net", Folder: "php-7.4.33", OnUse: true,
+		URLs: []string{phpURL + "php-7.4.33-nts-Win32-vc15-x64.zip", phpURL + "archives/php-7.4.33-nts-Win32-vc15-x64.zip"},
+		Size: 26132214, SHA256: "14ae3250d4447c8ccfc4c45a70d90adfbcd61e728d85f0be56a7ddf8f9c8aace"},
 }
 
 // Dir holds the installed programs, inside LocalSites' own folder, which other users of the PC can't open.

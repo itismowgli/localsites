@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/programs"
 	"github.com/localsites/localsites/internal/runtime"
 )
 
@@ -25,6 +26,19 @@ func TestRealSites(t *testing.T) {
 	}
 	if _, _, _, ok := runtime.Apache(); !ok {
 		t.Fatal("Apache isn't installed: run TestRealPrograms first")
+	}
+	older := []string{"7.4", "8.0", "8.1", "8.2", "8.3"} // only a project that uses one asks for it
+	for _, v := range older {
+		if _, ok := runtime.FindPHP(v); ok {
+			continue
+		}
+		for _, p := range programs.Catalog {
+			if p.ID == "php@"+v {
+				if err := programs.Install(context.Background(), p); err != nil {
+					t.Fatalf("PHP %s: %v", v, err)
+				}
+			}
+		}
 	}
 	root := filepath.Join(t.TempDir(), "my sites") // with a space, as in C:\Users\First Last
 	write := func(name, text string) {
@@ -65,9 +79,16 @@ func TestRealSites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.StopAll()
-	on, v85, v84 := true, "8.5", "8.4"
+	on, v85, v74 := true, "8.5", "7.4"
 	ini := map[string]string{"memory_limit": "300M"}
-	for folder, p := range map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v84, PHPIni: &ini}} {
+	sites := map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v74, PHPIni: &ini}}
+	for _, v := range older[1:] { // every other offered version serves a page with the usual extensions
+		v := v
+		folder := "php" + strings.ReplaceAll(v, ".", "")
+		write(folder+"/index.php", `<?php echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION, " ", implode(",", array_filter(["curl","mbstring","mysqli","openssl","pdo_mysql","intl","gd","zip"], fn($e) => !extension_loaded($e)));`)
+		sites[folder] = SitePatch{Enabled: &on, PHP: &v}
+	}
+	for folder, p := range sites {
 		if err := e.UpdateSite(folder, p); err != nil {
 			t.Fatalf("%s: %v", folder, err)
 		}
@@ -95,11 +116,16 @@ func TestRealSites(t *testing.T) {
 		"https://hello.test/":                  "php=8.5 via=direct",
 		"https://hello.test/pretty":            "php=8.5 via=rewrite",
 		"https://hello.test/app/users?page=2":  "/app/users?page=2 /front.php /front.php front.php on 127.0.0.1 hello.test",
-		"https://old.test/":                    "php=8.4 300M",
+		"https://old.test/":                    "php=7.4 300M",
 		"https://hello.test/front.php?a=b&c=d": "/front.php?a=b&c=d /front.php /front.php front.php on 127.0.0.1 hello.test",
 	} {
 		if code, body := get(url); code != 200 || body != want {
 			t.Errorf("%s: %d %q, want %q", url, code, body, want)
+		}
+	}
+	for _, v := range older[1:] {
+		if code, body := get("https://php" + strings.ReplaceAll(v, ".", "") + ".test/"); body != v+" " {
+			t.Errorf("PHP %s: %d %.200q (want the version and no missing extensions)", v, code, body)
 		}
 	}
 	if _, body := get("https://hello.test/ext.php"); !strings.HasPrefix(body, "|128M|") || !strings.Contains(filepath.ToSlash(body), "generated/php/hello") {
@@ -107,6 +133,33 @@ func TestRealSites(t *testing.T) {
 	}
 	if code, body := read(client.PostForm("https://hello.test/post.php", map[string][]string{"name": {"Zoë"}, "big": {strings.Repeat("x", 3<<20)}})); body != "Zoë 3145728" {
 		t.Errorf("post: %d %.200q", code, body)
+	}
+
+	// PHP 7.4 and 8.0 still read options from some addresses (CVE-2024-4577): Apache refuses those for every project
+	for _, url := range []string{"https://old.test/index.php?%ADd+allow_url_include%3d1+%ADd+auto_prepend_file%3dphp://input", "https://old.test/index.php?-s",
+		"https://old.test/index.php?a+%ADs", "https://old.test/index.php?%2ds", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads"} {
+		if code, body := get(url); code != 403 || strings.Contains(body, "<?php") || strings.Contains(body, "&lt;?php") {
+			t.Errorf("%s: %d %.80q, want 403", url, code, body)
+		}
+	}
+	for _, url := range []string{"https://old.test/index.php?page=a-b", "https://old.test/index.php?my-page"} { // ordinary addresses with "-" still work
+		if code, body := get(url); code != 200 {
+			t.Errorf("%s: %d %.80q, want 200", url, code, body)
+		}
+	}
+
+	// PHP 7.4 logs in to MySQL 8.4 first, before anything else has, so no login is cached
+	cr, err := e.CreateDatabase("old_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("old/public/db.php", fmt.Sprintf(`<?php $m = new mysqli("127.0.0.1", %q, %q, %q, %d); echo $m->query("SELECT 'db ok'")->fetch_row()[0];`, cr.User, cr.Password, cr.Database, cr.Port))
+	if code, body := get("https://old.test/db.php"); body != "db ok" {
+		t.Errorf("PHP 7.4 and MySQL: %d %.300q", code, body)
+	}
+	write("old/public/pdo.php", fmt.Sprintf(`<?php $p = new PDO("mysql:host=127.0.0.1;port=%d;dbname=%s", %q, %q); echo $p->query("SELECT 'pdo ok'")->fetchColumn();`, cr.Port, cr.Database, cr.User, cr.Password))
+	if code, body := get("https://old.test/pdo.php"); body != "pdo ok" {
+		t.Errorf("PHP 7.4 and MySQL through PDO: %d %.300q", code, body)
 	}
 
 	if _, body := get("https://hello.test/env.php"); body != "[] ok" {
@@ -127,7 +180,7 @@ func TestRealSites(t *testing.T) {
 		"https://hello.test/.env::$DATA", "https://hello.test/.env%3A%3A$DATA", "https://hello.test/%2eenv", "https://old.test/../secret.txt", "https://old.test/..%5csecret.txt",
 		"https://hello.test/index.php.", "https://hello.test/index.php%20", "https://hello.test/index.php::$DATA", "https://hello.test/index.php%3A%3A$DATA",
 		"https://hello.test/.localsites-php/php-cgi.exe", "https://hello.test/.localsites-php/php-cgi.exe?-i", "https://hello.test/.localsites-php/php-cgi.exe/index.php",
-		"https://hello.test/.localsites-php/php.exe", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads", "https://hello.test/index.php?-i"} {
+		"https://hello.test/.localsites-php/php.exe", "https://hello.test/.ENV", "https://hello.test/.Git/config", "https://hello.test/index.PHP"} {
 		code, body := get(url)
 		t.Logf("%d %.60q %s", code, body, url)
 		for _, secret := range []string{"never-served", "outside the web root", "<?php", "PHP Version", "&lt;?php", "MZ"} {

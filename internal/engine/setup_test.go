@@ -140,7 +140,7 @@ func TestRunSetupSteps(t *testing.T) {
 }
 
 func TestWindowsPlan(t *testing.T) {
-	items := windowsPlan(func(id string) bool { return id == "php@8.4" })
+	items := windowsPlan(func(id string) bool { return id == "php@8.4" }, nil)
 	for _, id := range []string{"httpd", "mysql@8.4", "php@8.5"} {
 		if it := find(items, id); it == nil || len(it.steps) != 1 || it.steps[0].fetch == nil || it.steps[0].fetch.ID != id || !strings.HasPrefix(steps(*it), "download ") {
 			t.Fatalf("%s: %+v", id, it)
@@ -191,5 +191,20 @@ func TestCancelledPasswordPromptSaysWhatWasNotSetUp(t *testing.T) {
 	r := e.setup.results
 	if r["domains"] != ".test domains and HTTPS weren't set up, because the password prompt was cancelled" || r["httpd"] != "ok" {
 		t.Fatalf("results %v", r)
+	}
+}
+
+func TestWindowsPlanOldPHP(t *testing.T) {
+	it := find(windowsPlan(func(string) bool { return false }, map[string]int{"7.4": 1}), "php@7.4")
+	if it == nil || !it.Required || !strings.Contains(it.Why, "security fixes") || it.steps[0].fetch.ID != "php@7.4" {
+		t.Fatalf("a site on 7.4: %+v", it)
+	}
+	for _, id := range []string{"php@8.3", "php@8.0"} {
+		if find(windowsPlan(func(string) bool { return false }, map[string]int{"7.4": 1}), id) != nil {
+			t.Fatalf("%s planned without a site", id)
+		}
+	}
+	if len(windowsPlan(func(string) bool { return false }, nil)) != 4 {
+		t.Fatal("with no site on an old PHP the plan is Apache, MySQL, PHP 8.5 and 8.4")
 	}
 }

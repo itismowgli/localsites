@@ -145,7 +145,7 @@ func (s ApacheSite) php() string {
 	// Action sends existing .php files to php-cgi. Asking for php-cgi itself, which would let a visitor choose what
 	// it runs, is refused: only Apache's own redirect sets REDIRECT_STATUS.
 	const url = "/.localsites-php/php-cgi.exe"
-	return fmt.Sprintf(`    <FilesMatch "(?i)\.(php|phtml)$">
+	return cgiGuard + fmt.Sprintf(`    <FilesMatch "(?i)\.(php|phtml)$">
         SetHandler application/x-localsites-php
     </FilesMatch>
     Action application/x-localsites-php %q
@@ -160,6 +160,15 @@ func (s ApacheSite) php() string {
     </Directory>
 `, url, url, filepath.ToSlash(s.CGI), filepath.ToSlash(s.CGIIni), filepath.ToSlash(filepath.Dir(s.CGI)))
 }
+
+// cgiGuard refuses query strings that php-cgi would read as options (CVE-2024-4577), before PHP runs. php-cgi
+// reads options only from a query without "=", split on "+": a word starting with "-", or with a soft hyphen
+// that Windows turns into one. It sits in the virtual host, so a project's own .htaccess can't switch it off.
+const cgiGuard = `    RewriteEngine On
+    RewriteCond %{QUERY_STRING} ^[^=]*$
+    RewriteCond %{QUERY_STRING} (^|\+)(-|%2d|%ad|%c2%ad) [NC]
+    RewriteRule ^ - [F]
+`
 
 // fcgiName gives each site its own backend worker name in mod_proxy.
 func fcgiName(folder string) string {
