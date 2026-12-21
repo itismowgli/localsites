@@ -8,6 +8,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -332,6 +333,8 @@ var Methods = []Method{
 	{Name: "quit", Description: "Stop all services and the LocalSites background service", Mutates: true, Destructive: true},
 	{Name: "events.wait", Description: "Wait until something changes (services, projects, settings, shares, agent requests, updates), up to 25 seconds; returns the new version. Pass the version you have as since", Params: []Param{
 		{Name: "since", Type: "integer", Description: "Version from the last call (0 the first time)"}}},
+	{Name: "secrets.unlock", Description: "Hand the service the key to the saved passwords (the app only)", Params: []Param{{Name: "key", Type: "string", Required: true}, {Name: "fresh", Type: "boolean"}}},
+	{Name: "secrets.lock", Description: "Make the service forget the key to the saved passwords (the app only)"},
 	{Name: "methods", Description: "This list"},
 }
 
@@ -479,6 +482,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("field names must be written as documented, in lower case")
 	case !trusted && withoutBackup(body):
 		err = errors.New("only the person using LocalSites can change data without a backup, in the app")
+	case method == "secrets.unlock" || method == "secrets.lock":
+		if !(client == "app" && proven && canProveApp()) {
+			err = errors.New("only the signed LocalSites app can do this")
+			break
+		}
+		res, err = s.vaultCall(method, body)
 	case method == "events.wait":
 		var w struct {
 			Since uint64 `json:"since"`
@@ -547,6 +556,33 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(res)
+}
+
+// vaultCall hands the app's key to the password store, or takes it back. The key lives only in this call.
+func (s *Server) vaultCall(method string, body []byte) (any, error) {
+	u, ok := s.E.Secrets.(secrets.Unlocker)
+	if !ok {
+		return nil, errors.New("this build keeps passwords another way")
+	}
+	if method == "secrets.lock" {
+		u.Lock()
+		return map[string]any{"ok": true}, nil
+	}
+	var d struct {
+		Key   string `json:"key"`
+		Fresh bool   `json:"fresh"`
+	}
+	err := json.Unmarshal(body, &d)
+	key, herr := hex.DecodeString(d.Key)
+	d.Key = ""
+	defer clear(key)
+	if err != nil || herr != nil {
+		return nil, errors.New("bad key")
+	}
+	if err := u.Unlock(key, d.Fresh); err != nil {
+		return nil, errors.New("the key was refused")
+	}
+	return map[string]any{"ok": true}, nil
 }
 
 type args struct {

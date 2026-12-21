@@ -19,6 +19,13 @@ const maxNativeValue = 16384
 // nativeEnabled is off until native items survive an update (see macStore); tests turn it on.
 var nativeEnabled = false
 
+// vaultEnabled switches cert-signed builds to the app-unlocked vault (lockedVault). Slice 3 (the update
+// handover, so a new build can read what the old one's key item held) must land before any release.
+var vaultEnabled = true
+
+// VaultInUse: this build keeps passwords in the vault, whose key the app hands to the service.
+func VaultInUse() bool { return vaultEnabled && selfTrusted() }
+
 // ErrExists is returned by native Add when the item is already there.
 var ErrExists = errors.New("secret already exists")
 
@@ -180,6 +187,9 @@ func (d *dualStore) Delete(key string) error {
 // doesn't know the native items. From then on this process leaves them there. All are copied and checked
 // before any native item goes; an error leaves every password readable here.
 func MoveBack(s Store) error {
+	if l, ok := s.(*lockedVault); ok {
+		return l.moveBack()
+	}
 	d, ok := s.(*dualStore)
 	if !ok || !d.trusted {
 		return nil
@@ -224,6 +234,9 @@ func MoveBack(s Store) error {
 // made them (our certificate has no Apple team, so macOS goes by each build's fingerprint): the first update
 // would lock everyone out. 1.10.0 replaces this with one app-owned key and an encrypted file (LS-322).
 func macStore(dir string) Store {
+	if vaultEnabled && selfTrusted() {
+		return newLockedVault(vaultFile(dir), keychain{})
+	}
 	if !nativeEnabled {
 		return keychain{}
 	}

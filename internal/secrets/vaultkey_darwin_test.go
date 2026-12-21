@@ -32,12 +32,12 @@ func throwawayKeychain(t *testing.T) string {
 
 func TestLoadOrCreateVaultKey(t *testing.T) {
 	kc := throwawayKeychain(t)
-	a, err := LoadOrCreateVaultKey(kc)
+	a, created, err := LoadOrCreateVaultKey(kc)
 	if err != nil || len(a) != 32 {
 		t.Fatalf("create = %d bytes, %v", len(a), err)
 	}
-	b, err := LoadOrCreateVaultKey(kc)
-	if err != nil || !bytes.Equal(a, b) {
+	b, again, err := LoadOrCreateVaultKey(kc)
+	if err != nil || !bytes.Equal(a, b) || !created || again {
 		t.Fatalf("re-read differs: %v", err)
 	}
 	if bytes.Equal(a, make([]byte, 32)) {
@@ -52,7 +52,7 @@ func TestLoadOrCreateVaultKeyDamagedItemKept(t *testing.T) {
 	if err := n.Set(vaultKeyName, "not hex"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadOrCreateVaultKey(kc); err == nil || errors.Is(err, ErrNotFound) {
+	if _, _, err := LoadOrCreateVaultKey(kc); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("damaged = %v", err)
 	}
 	if v, _ := n.Get(vaultKeyName); v != "not hex" {
@@ -64,13 +64,13 @@ func TestLoadOrCreateVaultKeyDamagedItemKept(t *testing.T) {
 // throwaway keychain exercises the same "exists but can't read" path.
 func TestLoadOrCreateVaultKeyLockedKeychain(t *testing.T) {
 	kc := throwawayKeychain(t)
-	if _, err := LoadOrCreateVaultKey(kc); err != nil {
+	if _, _, err := LoadOrCreateVaultKey(kc); err != nil {
 		t.Fatal(err)
 	}
 	if err := exec.Command("/usr/bin/security", "lock-keychain", kc).Run(); err != nil {
 		t.Skip("can't lock: ", err)
 	}
-	if _, err := LoadOrCreateVaultKey(kc); !errors.Is(err, ErrKeyLocked) {
+	if _, _, err := LoadOrCreateVaultKey(kc); !errors.Is(err, ErrKeyLocked) {
 		t.Fatalf("locked = %v", err)
 	}
 }

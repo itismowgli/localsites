@@ -36,9 +36,13 @@ func (a *App) startup(ctx context.Context) {
 	askNotificationPermission()
 	a.watchWindow()
 	go a.nightlyInstall()
+	go a.conn() // connecting hands the service its password key
 }
 
-func (a *App) shutdown(context.Context) { a.installOnQuit() }
+func (a *App) shutdown(context.Context) {
+	a.lockVault()
+	a.installOnQuit()
+}
 
 func (a *App) conn() (*api.Client, error) {
 	a.mu.Lock()
@@ -55,6 +59,7 @@ func (a *App) conn() (*api.Client, error) {
 		return nil, err
 	}
 	a.client = c.As("app")
+	handOverVaultKey(a.client)
 	return a.client, nil
 }
 

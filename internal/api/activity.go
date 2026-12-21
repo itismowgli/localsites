@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -40,6 +41,9 @@ func (s *Server) record(client, agent string, found bool, method string, body []
 		return
 	}
 	a := Activity{Time: time.Now(), Client: client, Method: method, Summary: summarize(m, body), Duration: took.Milliseconds()}
+	if strings.HasPrefix(method, "secrets.") {
+		a.Summary = "" // the key is never written anywhere
+	}
 	if client == "mcp" || found {
 		a.Agent = agent
 	}
