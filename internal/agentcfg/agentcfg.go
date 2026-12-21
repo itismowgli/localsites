@@ -5,6 +5,7 @@ package agentcfg
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,9 +43,47 @@ type spec struct {
 func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 func stdEntry(exe string) map[string]any { return map[string]any{"command": exe, "args": []any{"mcp"}} }
+
+// sameCommand: the entry starts this copy of LocalSites as an MCP server and isn't switched off.
 func sameCommand(e map[string]any, exe string) bool {
 	c, _ := e["command"].(string)
-	return c == exe
+	args, _ := e["args"].([]any)
+	t, _ := e["type"].(string)
+	off, _ := e["disabled"].(bool)
+	return c == exe && len(args) == 1 && args[0] == "mcp" && (t == "" || t == "stdio") && !off
+}
+
+// staleEntry says why a "localsites" entry that doesn't match isn't counted as connected.
+func staleEntry(e map[string]any) string {
+	if off, _ := e["disabled"].(bool); off {
+		return "LocalSites is switched off in this app's settings"
+	}
+	return "The LocalSites entry in this app's settings starts another copy of LocalSites, or the wrong command. Connect again to fix it"
+}
+
+// claudeStatus reads "claude mcp get": connected only when Claude Code starts this copy with "mcp" and reached it.
+func claudeStatus(out, exe string) (bool, string) {
+	var cmd, args, status string
+	for _, l := range strings.Split(out, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), ": ")
+		switch k {
+		case "Command":
+			cmd = v
+		case "Args":
+			args = v
+		case "Status":
+			status = v
+		}
+	}
+	switch {
+	case cmd == "":
+		return false, ""
+	case cmd != exe || args != "mcp":
+		return false, staleEntry(nil)
+	case strings.Contains(status, "Failed") || strings.Contains(status, "✗"):
+		return false, "Claude Code couldn't start LocalSites' MCP server: " + status
+	}
+	return true, ""
 }
 
 var specs = []spec{
@@ -104,8 +143,14 @@ func List(exe string) []Client {
 			bin, ok := s.cli(home)
 			c.Found = ok
 			if ok {
-				out, err := exec.Command(bin, "mcp", "get", entryName).CombinedOutput()
-				c.Connected = err == nil && bytes.Contains(out, []byte(exe))
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second) // it starts the server to check it
+				out, err := exec.CommandContext(ctx, bin, "mcp", "get", entryName).CombinedOutput()
+				cancel()
+				if err == nil {
+					c.Connected, c.Problem = claudeStatus(string(out), exe)
+				} else if ctx.Err() != nil {
+					c.Problem = "Claude Code didn't answer in time"
+				}
 			}
 		case s.manual != nil:
 			c.Found = s.detect(home)
@@ -117,7 +162,9 @@ func List(exe string) []Client {
 				c.Problem = err.Error()
 			} else if servers, ok := m[s.key].(map[string]any); ok {
 				if e, ok := servers[entryName].(map[string]any); ok {
-					c.Connected = s.match(e, exe)
+					if c.Connected = s.match(e, exe); !c.Connected {
+						c.Problem = staleEntry(e)
+					}
 				}
 			}
 		}
