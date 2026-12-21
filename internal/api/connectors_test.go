@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -211,5 +213,19 @@ func TestUnknownProgramsAskEveryTime(t *testing.T) {
 	}
 	if l := s.conn().list(); len(l) != 0 {
 		t.Errorf("an unknown program was remembered: %+v", l)
+	}
+}
+
+func TestAnsweredTellsRefusalFromNoService(t *testing.T) {
+	if Answered(&notResponding{errors.New("x")}) || Answered(fmt.Errorf("wrapped: %w", &notResponding{errors.New("x")})) || Answered(nil) {
+		t.Error("no answer counted as an answer")
+	}
+	if !Answered(errors.New("LocalSites doesn't allow Python")) {
+		t.Error("a refusal wasn't counted as the service's answer")
+	}
+	// a real client against a missing socket gets "no answer"
+	_, err := Dial(paths.Paths{Data: t.TempDir(), Run: t.TempDir()})
+	if Answered(err) {
+		t.Errorf("missing service counted as an answer: %v", err)
 	}
 }

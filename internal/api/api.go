@@ -1158,7 +1158,7 @@ func (c *Client) As(name string) *Client {
 func Dial(p paths.Paths) (*Client, error) {
 	tok, err := os.ReadFile(tokenPath(p))
 	if err != nil {
-		return nil, errors.New("LocalSites is not running")
+		return nil, &notResponding{errors.New("LocalSites is not running")}
 	}
 	sock := socketPath(p)
 	c := &Client{token: strings.TrimSpace(string(tok)), hc: &http.Client{
@@ -1196,7 +1196,7 @@ func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("LocalSites is not responding: %w", err)
+		return nil, &notResponding{fmt.Errorf("LocalSites is not responding: %w", err)}
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
@@ -1212,6 +1212,19 @@ func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 		return nil, errors.New(e.Error)
 	}
 	return b, nil
+}
+
+// notResponding: nothing answered (no service, or it's starting); any other error is the service's answer.
+type notResponding struct{ err error }
+
+func (e *notResponding) Error() string { return e.err.Error() }
+func (e *notResponding) Unwrap() error { return e.err }
+
+// Answered reports whether err is the service's own answer (a refusal, say), not a sign that it isn't
+// running: starting another service would not help then.
+func Answered(err error) bool {
+	var n *notResponding
+	return err != nil && !errors.As(err, &n)
 }
 
 func creator(client, agent string) string {

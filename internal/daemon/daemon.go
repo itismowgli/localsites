@@ -162,6 +162,8 @@ func Ensure(self string) (*api.Client, error) {
 	p := paths.Default()
 	if c, err := api.Dial(p); err == nil {
 		return c, nil
+	} else if api.Answered(err) { // it's running and said no (the gate): tell the person, start nothing
+		return nil, err
 	}
 	if err := p.Ensure(); err != nil {
 		return nil, err
@@ -180,8 +182,12 @@ func Ensure(self string) (*api.Client, error) {
 	_ = cmd.Process.Release()
 	deadline := time.Now().Add(90 * time.Second) // first start may initialize MySQL
 	for time.Now().Before(deadline) {
-		if c, err := api.Dial(p); err == nil {
+		c, err := api.Dial(p)
+		if err == nil {
 			return c, nil
+		}
+		if api.Answered(err) {
+			return nil, err
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
