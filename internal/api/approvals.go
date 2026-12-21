@@ -237,7 +237,7 @@ func (a *approvals) ask(named bool, method, client, agent string, body []byte, d
 			if method == "connections.allow" {
 				what = "connect"
 			}
-			a.onMissed("Missed: "+who+" asked to "+what, "At "+time.Now().Format("15:04")+". Nobody answered in time, so nothing was done.")
+			a.onMissed("Missed request from "+who+": "+what, "Nobody answered in time, so nothing was done.")
 		}
 		return errors.New("no answer in LocalSites within 90 seconds, so nothing was done. Ask the user to approve it in the app, then try again")
 	case <-done:

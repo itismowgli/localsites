@@ -2245,7 +2245,7 @@ test('setup can be stopped; what is done stays done and Fix these continues with
   await expect(card).toContainText('Getting LocalSites ready');
   await snap(page, 'setup-running', card);
   await card.locator('[data-cmd="setupstop"]').click();
-  await expect(card).toContainText('Stopped. Installed: PHP 5.6. Not done: Apache.');
+  await expect(card).toContainText('Stopped. Installed: PHP 5.6.');
   expect(stopCalls).toBe(1);
   await expect(card.locator('[data-cmd="setuprun"]')).toBeVisible(); // "Fix these" continues with what's left
   await expect(card.locator('[data-cmd="setupstop"]')).toHaveCount(0);
@@ -2290,12 +2290,12 @@ test('a closed new-project window leaves a progress toast that reopens it on the
 test('Notifications keeps an approval nobody answered in time', async ({ page }) => {
   const t = new Date().toISOString();
   await fulfil(page, 'notices.list', { unread: 1, off: [], kinds: ['agent', 'crash', 'install', 'setup', 'share', 'update', 'problem'], notices: [
-    { id: 'm1', time: t, kind: 'agent', title: 'Missed: An AI agent asked to sites trash', text: 'At 14:05. Nobody answered in time, so nothing was done.' }] });
+    { id: 'm1', time: t, kind: 'agent', title: 'Missed request from An AI agent: sites trash', text: 'Nobody answered in time, so nothing was done.' }] });
   await page.reload();
   const bell = page.locator('#statusbar [data-cmd="noticemenu"]');
   await bell.click();
   const menu = page.locator('#menu');
-  await expect(menu).toContainText('Missed: An AI agent asked to sites trash');
+  await expect(menu).toContainText('Missed request from An AI agent: sites trash');
   await expect(menu).toContainText('Nobody answered in time');
   await snap(page, 'notifications-missed-approval', menu);
   await page.unroute('**/__call/notices.list');
@@ -2351,7 +2351,8 @@ test('a cancelled password prompt says what was not set up and offers Try again'
   await page.locator('#side a[data-view="overview"]').click();
   await page.reload();
   const card = page.locator('.ov-sec.setup');
-  await expect(card).toContainText("weren't set up, because the password prompt was cancelled");
+  await expect(card).toContainText('Not set up: the password prompt was cancelled');
+  await expect(card).not.toContainText('not set up yet'); // said once, not twice
   await expect(card).not.toContainText('failed last time');
   await snap(page, 'setup-password-cancelled', card);
   await expect(card.locator('[data-setupfix="domains"]')).toContainText('Try again');
@@ -2420,7 +2421,8 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Cursor');
   await expect(rows.nth(0)).toContainText('verified');
-  await expect(rows.nth(0)).toContainText('Allowed, with passwords');
+  await expect(rows.nth(0)).toContainText('Allowed');
+  await expect(rows.nth(0)).not.toContainText('with passwords');
   await expect(rows.nth(1)).toContainText('not verified');
   await expect(rows.nth(1)).toContainText('Allowed');
   await expect(rows.nth(1)).not.toContainText('with passwords');

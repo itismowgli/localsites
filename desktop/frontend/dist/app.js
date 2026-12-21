@@ -771,10 +771,10 @@ function setupCard() {
   const need = su.items.filter(i => i.required).length, pw = su.items.some(i => i.password);
   const title = need ? `${need === 1 ? 'One thing needs' : `${need} things need`} fixing before every project can run` : 'LocalSites can fix these for you';
   return `<section class="ov-sec setup"><div class="setup-h"><span class="${need ? 'bad' : 'note'}">${icon.alertCircle}</span><div><h2>${esc(title)}</h2>
-    ${su.stopped ? `<p class="note setup-stopped">Stopped. Installed: ${esc((su.done || []).join(', ') || 'nothing')}. Not done: ${esc((su.not_done || []).join(', ') || 'nothing')}.</p>` : ''}
+    ${su.stopped ? `<p class="note setup-stopped">Stopped. Installed: ${esc((su.done || []).join(', ') || 'nothing')}.</p>` : ''}
     <p class="note">${su.items.every(i => i.kind === 'system') ? 'One click sets this up' : 'One click installs or repairs everything below with Homebrew'}${pw ? (isMac ? '. macOS asks for your Mac password once' : '. It asks for your password once') : ''}.</p></div></div>
-    ${su.items.map(i => `<div class="ov-row su-row"><span class="chip">${{ repair: 'Repair', system: 'Set up' }[i.kind] || 'Install'}</span><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${esc(i.why)}</span></span>
-      ${res[i.id] && res[i.id] !== 'ok' ? `<span class="bad note" title="${esc(res[i.id])}">${setupCancelled(res[i.id]) ? esc(res[i.id]) : 'failed last time'}</span><button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}${setupCancelled(res[i.id]) ? 'Try again' : 'Retry'}</button>` : ''}</div>`).join('')}
+    ${su.items.map(i => `<div class="ov-row su-row"><span class="chip">${{ repair: 'Repair', system: 'Set up' }[i.kind] || 'Install'}</span><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${setupCancelled(res[i.id]) ? '<span class="bad">Not set up: the password prompt was cancelled</span>' : esc(i.why)}</span></span>
+      ${res[i.id] && res[i.id] !== 'ok' ? `${setupCancelled(res[i.id]) ? '' : `<span class="bad note" title="${esc(res[i.id])}">failed last time</span>`}<button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}${setupCancelled(res[i.id]) ? 'Try again' : 'Retry'}</button>` : ''}</div>`).join('')}
     <details class="setup-cmds"><summary class="note">Commands it runs</summary><pre class="mini">${esc(su.items.flatMap(i => i.steps).join('\n'))}</pre></details>
     <div class="form-row">${UI.btn(need ? 'Fix everything' : 'Fix these', { ic: 'wrench', kind: 'primary', attrs: 'data-cmd="setuprun"' })}${failed.length ? UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' }) : ''}</div></section>`;
 }
@@ -4415,7 +4415,7 @@ function agentRow(c) {
 }
 /* --- Connections: the programs that asked to use LocalSites, and what each may do --- */
 async function loadConns() { try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; } }
-const cnWhat = (c) => !c.allowed ? 'Denied' : c.secrets ? 'Allowed, with passwords' : 'Allowed';
+const cnWhat = (c) => c.allowed ? 'Allowed' : 'Denied'; // passwords: the switch beside it says so
 function connectionsPage() {
   if (!S.conns) { act(async () => { await loadConns(); if (cur().view === 'settings') renderView(); }); return '<h2>Connections</h2><span class="skeleton" style="width:40%"></span>'; }
   const used = (c) => c.last_used && new Date(c.last_used).getFullYear() > 2000 ? ago(c.last_used) : 'not used yet';

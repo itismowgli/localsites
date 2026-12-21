@@ -129,7 +129,7 @@ func TestMissedApprovalIsKeptButADeniedOneIsNot(t *testing.T) {
 	if err := a.wait("sites.trash", "cli", "", []byte(`{"folder":"x"}`), nil); err == nil {
 		t.Fatal("no answer must be an error")
 	}
-	if len(kept) != 1 || !strings.HasPrefix(kept[0], "Missed: A command in the terminal asked to sites trash | At ") {
+	if len(kept) != 1 || !strings.HasPrefix(kept[0], "Missed request from A command in the terminal: sites trash | Nobody answered") {
 		t.Fatalf("kept %q", kept)
 	}
 	go func() {
