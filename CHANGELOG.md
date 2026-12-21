@@ -28,12 +28,17 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 ### Security
 
 - Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
-- Private project files, such as .env and the Git folder, are no longer served in some cases where they were
 - Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project
 - LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time
 - Each release comes with a list of every library it is made of, so you can check them yourself
+
+## 1.8.4 (2026-12-21): Private project files stay private
+
+### Security
+
+- Private files in PHP projects, such as .env and the Git folder, could be opened through the project's address in some cases. They can't be any more. If you shared a project through a public link, change the passwords in its .env
 
 ## 1.8.3 (2026-12-19): Steadier worktrees, services and data filters
 
