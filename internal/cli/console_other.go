@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package cli
 
@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// askHere: the Mac and Linux apps ask in their own window.
+// askHere: the Mac app asks in its own window.
 const askHere = false
 
 func stdinIsConsole() bool { return false }

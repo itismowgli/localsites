@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/localsites/localsites/internal/api"
 )
 
-// connections lists the programs LocalSites has an answer for, forgets one, or (Windows) answers who is waiting.
+// connections lists the programs LocalSites has an answer for, forgets one, or (Windows, Linux) answers who is waiting.
 func connections(c *api.Client, a []string) error {
 	if len(a) == 0 {
 		return show(c, "connectors.list", nil, printConnections)
@@ -113,18 +112,21 @@ func allowWaiting(c *api.Client) error {
 		fmt.Println("No program is waiting. Start the program that should connect, then run this again.")
 		return nil
 	}
+	fmt.Println("A program that is let in can read your projects and ask for changes.")
+	fmt.Println("This only shows that a terminal is open, not who is typing. Allow only programs you started yourself.")
 	for _, w := range list {
-		fmt.Printf("Allow %s (%s) to use LocalSites? It can read your projects and ask for changes. [y/N] ", w.Name, w.Path)
+		fmt.Printf("\n%s\n  %s\nTo allow it, type its name (%s). Press Enter to skip it: ", w.Name, w.Path, w.Name)
 		line, err := readConsoleLine(90 * time.Second)
 		if err != nil { // the unanswered read would swallow the next answer, so stop here; the program keeps waiting
 			fmt.Println()
 			return errors.New("no answer in 90 seconds, so nothing was changed. Run `localsites connections allow` again")
 		}
-		ans := strings.ToLower(strings.TrimSpace(line))
-		if _, err := c.Call("connections.answer", map[string]any{"id": w.ID, "allow": ans == "y" || ans == "yes"}); err != nil {
+		if _, err := c.Call("connections.answer", map[string]any{"id": w.ID, "allow": typedName(line, w.Name)}); err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stdout)
 	}
 	return nil
 }
+
+// typedName: the person allowed the program by typing its name; anything else skips it.
+func typedName(line, name string) bool { return strings.TrimSpace(line) == name }

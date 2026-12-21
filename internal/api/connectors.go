@@ -240,6 +240,18 @@ func (s *Server) conn() *connectors {
 // nothing waits at the gate.
 func NoGate(net.Conn) Caller { return unsupportedCaller }
 
+var errUnknownProgram = errors.New("LocalSites can't tell which program this is, so it can't let it in without the LocalSites app open to ask.")
+
+// errNotKnown turns a first-time program away, the same words on every system that answers in a terminal.
+func errNotKnown(name string) error {
+	return errors.New("LocalSites doesn't know " + name + " yet. To let it in, run `localsites connections allow` in a terminal once, then try again.")
+}
+
+// appPresent: the app called within the last minute, so a question asked in it will be seen.
+func (s *Server) appPresent() bool {
+	return time.Since(time.Unix(0, s.appSeen.Load())) < time.Minute
+}
+
 // gate decides whether a program that isn't the app may go on. It returns the program's label for the
 // activity feed and approval cards, and its saved record (so Secrets can be checked).
 func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Connector, err error) {
@@ -250,7 +262,7 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 	cs := s.conn()
 	if !askInApp { // no app to ask in: the person answers in a terminal
 		if strings.HasPrefix(who.ID, "unknown:") {
-			return label, rec, errors.New("LocalSites can't tell which program this is, so it can't let it in on Windows.")
+			return label, rec, errUnknownProgram
 		}
 		if rec, ok := cs.get(who.ID); ok {
 			if !rec.Allowed {
@@ -260,9 +272,12 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 			return label, rec, nil
 		}
 		cs.addWaiting(who)
-		return label, rec, errors.New("LocalSites doesn't know " + who.Name + " yet. To let it in, run `localsites connections allow` in a terminal once, then try again.")
+		return label, rec, errNotKnown(who.Name)
 	}
 	if strings.HasPrefix(who.ID, "unknown:") {
+		if terminalAnswers && !s.appPresent() {
+			return label, rec, errUnknownProgram
+		}
 		// no way to tell such programs apart, so an answer can't be kept for "it": ask each time, keep nothing
 		body, _ := json.Marshal(map[string]string{"program": who.Name, "signed_by": "not verified"})
 		if err := s.pending.ask(true, "connections.allow", "connector", who.Name, body, done); err != nil {
@@ -279,6 +294,12 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 		}
 		cs.touch(who.ID)
 		return label, rec, nil
+	}
+	if terminalAnswers {
+		cs.addWaiting(who) // so `localsites connections allow` can answer too
+		if !s.appPresent() {
+			return label, rec, errNotKnown(who.Name)
+		}
 	}
 	cs.mu.Lock()
 	a, ok := cs.asking[who.ID]
@@ -297,6 +318,9 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 				err = cs.decide(who, true)
 			case errors.Is(err, errDenied):
 				_ = cs.decide(who, false)
+			}
+			if terminalAnswers {
+				cs.takeWaiting(who.ID)
 			}
 			cs.mu.Lock()
 			delete(cs.asking, who.ID)

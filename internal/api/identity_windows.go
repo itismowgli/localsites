@@ -20,6 +20,8 @@ const askInApp = false
 // provenCLIOnly: on Windows only LocalSites' own command-line program counts as the person; a name is no proof.
 const provenCLIOnly = true
 
+const terminalAnswers = true
+
 // installedPrograms: there is no Windows installer yet.
 var installedPrograms []string
 

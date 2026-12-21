@@ -970,7 +970,9 @@ func usage() {
   localsites doctor                      health check of everything, with fixes
   localsites setup [fix [id…]]           what's missing or broken in Homebrew (Apache, MySQL, PHP); fix installs and repairs it
   localsites check <folder>              test one project: DNS, PHP, database, HTTPS, certificate
-  localsites connections [allow | remove <name or id>]   programs that may use LocalSites; allow answers the waiting ones (Windows)
+  localsites connections [allow | remove <name or id>]   programs that may use LocalSites; allow answers the waiting ones in this terminal (Windows, Linux)
+  "connections allow" shows that a terminal is open, not who types: it keeps out agents that follow the rules,
+  not malware running as you. Allowing in the Mac app is signature-checked and stronger.
   localsites debug-bundle                zip of logs + configs (secrets removed) for bug reports
   localsites mcp [--allow-secrets]       MCP server for AI agents (stdio)
   localsites mcp config                  how to connect Claude Code, Claude Desktop, Cursor

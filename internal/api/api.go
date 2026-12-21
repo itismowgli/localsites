@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/localsites/localsites/internal/agentcfg"
@@ -324,7 +325,7 @@ var Methods = []Method{
 	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
 	{Name: "connectors.reset", Description: "Forget every program, so each asks again next time (the app only)", Mutates: true},
 	{Name: "connections.allow", Description: "Let this program use LocalSites. It can then read your projects and ask for changes; risky changes still ask you each time"},
-	{Name: "connections.waiting", Description: "Programs that were turned away and wait to be let in, for `localsites connections allow` (Windows)"},
+	{Name: "connections.waiting", Description: "Programs that were turned away and wait to be let in, for `localsites connections allow` (Windows, Linux)"},
 	{Name: "connections.answer", Description: "Let a waiting program in, or drop it from the list (the command-line program only)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allow", Type: "boolean", Required: true}}},
 	{Name: "approvals.decide", Description: "Approve or deny a waiting request (the app only; agents can't)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "approve", Type: "boolean", Required: true}, {Name: "for_a_while", Type: "boolean", Description: "Also approve the same request from the same caller on the same project for 10 minutes (everyday actions only)"}}},
 	{Name: "apps.list", Description: "Editors, terminals, git apps, database apps and browsers installed on this computer (for open), and the default editor and terminal the person chose"},
@@ -361,6 +362,7 @@ type Server struct {
 	pending  approvals
 	connOnce sync.Once
 	conns    *connectors
+	appSeen  atomic.Int64          // when the app last called (unix nanoseconds)
 	Identify func(net.Conn) Caller // who is on a connection (default: ask the system); tests may use NoGate
 }
 
@@ -430,6 +432,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	client := r.Header.Get("X-LocalSites-Client")
 	proven, _ := r.Context().Value(peerKey{}).(bool)
 	trusted, askable := callerTrust(client, proven, canProveApp())
+	if client == "app" && trusted {
+		s.appSeen.Store(time.Now().UnixNano())
+	}
 	if client == "app" && !trusted {
 		client = "unproven-app" // said it was the app, but isn't LocalSites signed like this service
 	}
@@ -438,7 +443,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	agent, found := agentName(r.Header.Get("X-LocalSites-Agent")), false
 	who, gated := r.Context().Value(callerKey{}).(Caller)
 	// "methods" is the fixed list of requests, no data: every client asks it first, before it says who it is
-	gated = gated && !trusted && who.ID != unsupportedCaller.ID && method != "methods"
+	// the command-line program, proven by its file, may list and answer who waits (it is how the person lets a program in)
+	terminal := terminalAnswer(client, proven, method)
+	gated = gated && !trusted && !terminal && who.ID != unsupportedCaller.ID && method != "methods"
 	var gateErr error
 	var rec Connector
 	if gated {
@@ -481,7 +488,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			res = map[string]any{"ok": err == nil}
 		}
 	case method == "connections.waiting" || method == "connections.answer":
-		if !trusted {
+		if !trusted && !terminal {
 			err = errors.New("only the person using LocalSites can answer this, with `localsites connections allow` in a terminal")
 			break
 		}
@@ -502,6 +509,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		if d.Allow { // the name and path are the service's own, from when the program knocked
 			err = s.conn().decide(Caller{ID: w.ID, Name: w.Name, Path: w.Path}, true)
 		}
+		s.recordTerminalAnswer(w.Name, d.Allow, err)
 		res = map[string]any{"ok": err == nil}
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
@@ -1339,6 +1347,11 @@ func ApprovalFields(method string, names []string) []string {
 // NeedsApproval reports whether a call waits for the person to approve it in the app.
 func NeedsApproval(client, method string, body []byte) bool {
 	return needsApproval(TrustedClient(client), method, body)
+}
+
+// terminalAnswer: the proven command-line program asking who waits, or answering for the person at the keyboard.
+func terminalAnswer(client string, proven bool, method string) bool {
+	return terminalAnswers && client == "cli" && proven && (method == "connections.waiting" || method == "connections.answer")
 }
 
 type peerKey struct{}

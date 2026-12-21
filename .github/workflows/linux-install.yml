@@ -79,7 +79,17 @@ jobs:
         run: |
           mkdir -p ~/Sites/localhost/hello   # the folder LocalSites looks in by default
           echo '<?php echo "php-works-", 6 * 7;' > ~/Sites/localhost/hello/index.php
-          # A person types these: run them in a terminal (script), or the gate holds them for approval in the app
+          # A person types these: run them in a terminal (script). LocalSites doesn't know this runner's shell yet,
+          # so it refuses at once and says which program to allow.
+          if out=$(script -qec "localsites settings http_port=8080 https_port=8443" /dev/null 2>&1); then echo "$out"; echo "expected the first command to be refused"; exit 1; fi
+          echo "$out"
+          echo "$out" | grep -q 'connections allow'
+          name=$(echo "$out" | tr -d '\r' | sed -n 's/.*LocalSites doesn.t know \(.*\) yet\..*/\1/p' | head -1)
+          [ -n "$name" ]
+          # a pipe must not be able to answer
+          if echo "$name" | localsites connections allow; then echo "a piped answer was accepted"; exit 1; fi
+          # then answer like a person in a terminal: type the program's name
+          printf '%s\n' "$name" | script -qec "localsites connections allow" /dev/null
           script -qec "localsites settings http_port=8080 https_port=8443" /dev/null   # no system step needed for high ports
           script -qec "localsites on hello" /dev/null
           ca=$(find ~/.local/share -name root.crt | head -1)
