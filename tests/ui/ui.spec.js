@@ -1212,6 +1212,43 @@ test('MySQL: connect settings per stack with port and login; ports table', async
   await expect(page.locator('.c-page table.t').last()).toContainText(`127.0.0.1:${set.mysql_port}`);
 });
 
+test('MySQL: Renew login… asks first, writes into a project when chosen, then shows the login', async ({ page }) => {
+  await call(page, 'db.create', { name: 'renewme' }).catch(() => {});
+  const asked = [];
+  await page.route('**/__call/db.renew_login', r => { const b = JSON.parse(r.request().postData()); asked.push(b); return r.fulfill(b.folder === 'pubapp' ? { status: 400, json: { error: 'no .env here' } } : { json: { database: 'renewme', user: 'ls_renewme', changed: b.folder ? ['/x/.env'] : [], note: '' } }); });
+  await page.goto('/#databases');
+  const open = async () => { await page.locator('[data-dbmore="mysql|renewme"]').click(); await page.locator('#menu [data-dbact="renew|mysql|renewme"]').click(); };
+  await open();
+  const dlg = page.locator('#keysDialog');
+  await expect(dlg).toContainText('Renew the login for renewme?');
+  await expect(dlg).toContainText('the old one stops working');
+  await expect(dlg.locator('#rnProj option').first()).toHaveText('No project');
+  for (const scheme of ['light', 'dark']) if (process.env.LS_SHOTS) { await page.emulateMedia({ colorScheme: scheme }); await page.evaluate(t => { document.documentElement.dataset.theme = t; }, scheme); await page.waitForTimeout(200); await dlg.screenshot({ path: path.join(process.env.LS_SHOTS, `renew-${scheme}-${test.info().project.name}.png`) }); }
+  const [a, b] = await Promise.all([dlg.locator('[data-dlg="cancel"]').boundingBox(), dlg.locator('[data-rn]').boundingBox()]);
+  expect(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2))).toBeLessThan(1.5);
+  await dlg.locator('[data-rn]').click();
+  await expect(page.locator('#toasts')).toContainText('New login for renewme saved');
+  await expect(dlg).toContainText('Connect to LocalSites MySQL · renewme'); // Show login opens
+  expect(asked[0]).toEqual({ name: 'renewme' });
+  await page.keyboard.press('Escape');
+  await open(); await dlg.locator('#rnProj').selectOption('blog'); await dlg.locator('[data-rn]').click();
+  await expect(page.locator('#toasts')).toContainText('.env updated (a backup was made)');
+  expect(asked[1]).toEqual({ name: 'renewme', folder: 'blog' });
+  await page.keyboard.press('Escape');
+  await open(); await dlg.locator('#rnProj').selectOption('pubapp'); await dlg.locator('[data-rn]').click();
+  await expect(dlg.locator('[role="alert"]')).toContainText('no .env here');
+});
+
+test('MySQL: a lost password in Show login offers Renew login…', async ({ page }) => {
+  await call(page, 'db.create', { name: 'renewme' }).catch(() => {});
+  await page.route('**/__call/db.credentials', r => r.fulfill({ status: 400, json: { error: 'LocalSites no longer has the password for renewme’s login. Renew it in Databases, then update the project’s settings' } }));
+  await page.goto('/#databases');
+  await page.locator('[data-dbmore="mysql|renewme"]').click();
+  await page.locator('#menu [data-dbact="connect|mysql|renewme"]').click();
+  await page.locator('#toasts [data-dbrenew="renewme"]').click();
+  await expect(page.locator('#keysDialog')).toContainText('Renew the login for renewme?');
+});
+
 test('responsive: no screen spills past its panel from 460 to 1440 px', async ({ page, browserName }) => {
   test.skip(browserName !== 'webkit', 'layout check runs once, in the macOS engine');
   test.setTimeout(420_000);
