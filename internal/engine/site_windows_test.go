@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/programs"
 	"github.com/localsites/localsites/internal/runtime"
 )
 
@@ -25,6 +26,15 @@ func TestRealSites(t *testing.T) {
 	}
 	if _, _, _, ok := runtime.Apache(); !ok {
 		t.Fatal("Apache isn't installed: run TestRealPrograms first")
+	}
+	if _, ok := runtime.FindPHP("7.4"); !ok { // only a project that uses PHP 7.4 asks for it
+		for _, p := range programs.Catalog {
+			if p.ID == "php@7.4" {
+				if err := programs.Install(context.Background(), p); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 	root := filepath.Join(t.TempDir(), "my sites") // with a space, as in C:\Users\First Last
 	write := func(name, text string) {
@@ -64,9 +74,9 @@ func TestRealSites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.StopAll()
-	on, v85, v84 := true, "8.5", "8.4"
+	on, v85, v74 := true, "8.5", "7.4"
 	ini := map[string]string{"memory_limit": "300M"}
-	for folder, p := range map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v84, PHPIni: &ini}} {
+	for folder, p := range map[string]SitePatch{"hello": {Enabled: &on, PHP: &v85}, "broken": {Enabled: &on, PHP: &v85}, "old": {Enabled: &on, PHP: &v74, PHPIni: &ini}} {
 		if err := e.UpdateSite(folder, p); err != nil {
 			t.Fatalf("%s: %v", folder, err)
 		}
@@ -94,7 +104,7 @@ func TestRealSites(t *testing.T) {
 		"https://hello.test/":                  "php=8.5 via=direct",
 		"https://hello.test/pretty":            "php=8.5 via=rewrite",
 		"https://hello.test/app/users?page=2":  "/app/users?page=2 /front.php /front.php front.php on 127.0.0.1 hello.test",
-		"https://old.test/":                    "php=8.4 300M",
+		"https://old.test/":                    "php=7.4 300M",
 		"https://hello.test/front.php?a=b&c=d": "/front.php?a=b&c=d /front.php /front.php front.php on 127.0.0.1 hello.test",
 	} {
 		if code, body := get(url); code != 200 || body != want {
@@ -126,7 +136,8 @@ func TestRealSites(t *testing.T) {
 		"https://hello.test/.env::$DATA", "https://hello.test/.env%3A%3A$DATA", "https://hello.test/%2eenv", "https://old.test/../secret.txt", "https://old.test/..%5csecret.txt",
 		"https://hello.test/index.php.", "https://hello.test/index.php%20", "https://hello.test/index.php::$DATA", "https://hello.test/index.php%3A%3A$DATA",
 		"https://hello.test/.localsites-php/php-cgi.exe", "https://hello.test/.localsites-php/php-cgi.exe?-i", "https://hello.test/.localsites-php/php-cgi.exe/index.php",
-		"https://hello.test/.localsites-php/php.exe", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads", "https://hello.test/index.php?-i"} {
+		"https://hello.test/.localsites-php/php.exe", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads", "https://hello.test/index.php?-i",
+		"https://hello.test/index.php?%ADd+allow_url_include%3d1", "https://old.test/index.php?%ADd+allow_url_include%3d1", "https://old.test/index.php?-s"} {
 		code, body := get(url)
 		t.Logf("%d %.60q %s", code, body, url)
 		for _, secret := range []string{"never-served", "outside the web root", "<?php", "PHP Version", "&lt;?php", "MZ"} {

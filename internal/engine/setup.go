@@ -284,10 +284,16 @@ func installCommand(id string) string {
 }
 
 // windowsPlan lists the programs that aren't there yet. Homebrew isn't involved.
-func windowsPlan(installed func(id string) bool) (out []planItem) {
+// Older PHP versions are listed only when a project is set to one (users: version to project count).
+func windowsPlan(installed func(id string) bool, users map[string]int) (out []planItem) {
 	for _, p := range programs.Catalog {
-		if installed(p.ID) {
+		n := users[strings.TrimPrefix(p.ID, "php@")]
+		if installed(p.ID) || p.OnUse && n == 0 {
 			continue
+		}
+		if p.OnUse {
+			p.Why += fmt.Sprintf(" · %d project(s) use it", n)
+			p.Require = true
 		}
 		label := fmt.Sprintf("download %s from %s (%d MB), check it and unpack it", p.Title, p.Maker, (p.Size+500_000)/1_000_000)
 		out = append(out, planItem{SetupItem{ID: p.ID, Title: p.Title, Why: p.Why, Kind: "install", Required: p.Require, Steps: []string{label}},
@@ -311,7 +317,13 @@ func windowsInstalled(id string) (ok bool) {
 // plan returns what to do, and whether the installer it needs (Homebrew; nothing on Windows) is there.
 func (e *Engine) plan() ([]planItem, bool) {
 	if goruntime.GOOS == "windows" {
-		return windowsPlan(windowsInstalled), true
+		users := map[string]int{}
+		for _, s := range e.Sites() {
+			if s.Runtime == "php" && s.ServedBy == "" {
+				users[s.PHP]++
+			}
+		}
+		return windowsPlan(windowsInstalled, users), true
 	}
 	brew, ok := addons.Brew()
 	in := planInput{users: map[string]int{}, tapOf: func(string) string { return "" }, rootOwned: func(string) ([]string, []string) { return nil, nil }}

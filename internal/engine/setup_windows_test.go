@@ -29,7 +29,7 @@ func TestRealPrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Sup.StopAll(5 * time.Second)
-	if v := e.Setup(); len(v.Items) != len(programs.Catalog) {
+	if v := e.Setup(); len(v.Items) != 4 { // Apache, MySQL, PHP 8.5 and 8.4: older PHP waits for a project that uses it
 		t.Fatalf("before: %+v", v.Items)
 	}
 	e.Apply()
