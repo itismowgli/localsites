@@ -113,6 +113,16 @@ func Run() error {
 	return nil
 }
 
+// stoppedFromOutside: the service was asked to stop by a signal someone sent it (macOS ending a
+// force-quit app's processes, a logout, a kill command), not a crash: it's restarted, but not reported.
+func stoppedFromOutside(lastErr string) bool {
+	switch lastErr {
+	case "signal: terminated", "signal: interrupt", "signal: hangup":
+		return true
+	}
+	return false
+}
+
 // serviceDetail is the error and the end of a service's log, for a problem report.
 func serviceDetail(e *engine.Engine, name string, st proc.Status) string {
 	d := "Last error: " + st.LastErr
@@ -189,7 +199,7 @@ func watchProcesses(e *engine.Engine) {
 		time.Sleep(10 * time.Second)
 		for _, n := range e.Sup.Names() {
 			st := e.Sup.Status(n)
-			if st.Restarts > restarts[n] && time.Since(lastCrash[n]) > 5*time.Minute {
+			if st.Restarts > restarts[n] && !stoppedFromOutside(st.LastErr) && time.Since(lastCrash[n]) > 5*time.Minute {
 				lastCrash[n] = time.Now()
 				e.Notify(notices.Notice{Kind: notices.KindCrash, Title: friendlyName(n) + " stopped unexpectedly",
 					Text: "It was restarted. Logs has the details.", Ref: n, Open: "log:" + n})
