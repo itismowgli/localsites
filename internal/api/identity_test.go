@@ -78,3 +78,21 @@ func TestOutermostApp(t *testing.T) {
 		}
 	}
 }
+
+func TestLauncherName(t *testing.T) {
+	for _, c := range []struct {
+		path, goos string
+		want       bool
+	}{
+		{`C:\Windows\System32\cmd.exe`, "windows", true},
+		{"PWSH.EXE", "windows", true},
+		{"powershell.exe", "windows", true},
+		{"Code.exe", "windows", false},
+		{"cmd.exe", "darwin", false},
+		{"/bin/zsh", "darwin", true},
+	} {
+		if got := launcherName(c.path, c.goos); got != c.want {
+			t.Errorf("launcherName(%q, %q) = %v, want %v", c.path, c.goos, got, c.want)
+		}
+	}
+}

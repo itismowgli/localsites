@@ -35,8 +35,10 @@ jobs:
           foreach ($i in 1..20) {
             Start-Sleep 1
             if ($p.HasExited) { break }
-            $answer = .\ls.exe version --json
-            if ($LASTEXITCODE -eq 0) { "The service answered: $answer"; Stop-Process $p; exit 0 }
+            # a script isn't the person typing, so the gate must turn it away and say how to let it in
+            $answer = .\ls.exe version --json 2>&1 | Out-String
+            if ($answer -match 'connections allow') { "The service answered, and the gate turned the script away: $answer"; Stop-Process $p; exit 0 }
+            if ($LASTEXITCODE -eq 0) { "The gate let a script in: $answer"; Stop-Process $p; exit 1 }
           }
           "exited: $($p.HasExited)"; Get-Content out.txt, err.txt; exit 1
       - name: Another user of the PC can't read LocalSites' files

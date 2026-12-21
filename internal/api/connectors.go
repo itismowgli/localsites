@@ -27,11 +27,73 @@ type Connector struct {
 
 // connectors keeps the decisions in connectors.json (private to the person, replaced atomically).
 type connectors struct {
-	mu     sync.Mutex
-	file   string // empty: kept in memory only
-	loaded bool
-	items  map[string]*Connector
-	asking map[string]*askResult // one waiting question per program
+	mu      sync.Mutex
+	file    string // empty: kept in memory only
+	loaded  bool
+	items   map[string]*Connector
+	asking  map[string]*askResult // one waiting question per program
+	waiting []waiter              // programs turned away where the question is asked in a terminal (memory only)
+}
+
+// waiter is a program turned away until the person answers in a terminal.
+type waiter struct {
+	ID   string    `json:"id"`
+	Name string    `json:"name"`
+	Path string    `json:"path"`
+	At   time.Time `json:"-"`
+}
+
+const (
+	maxWaiting = 20
+	waitingFor = 10 * time.Minute
+)
+
+// pruneWaiting drops old entries; the caller holds mu.
+func (c *connectors) pruneWaiting() {
+	keep := c.waiting[:0]
+	for _, w := range c.waiting {
+		if time.Since(w.At) < waitingFor {
+			keep = append(keep, w)
+		}
+	}
+	c.waiting = keep
+}
+
+func (c *connectors) addWaiting(who Caller) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pruneWaiting()
+	for i, w := range c.waiting {
+		if w.ID == who.ID {
+			c.waiting = append(c.waiting[:i], c.waiting[i+1:]...)
+			break
+		}
+	}
+	c.waiting = append(c.waiting, waiter{who.ID, who.Name, who.Path, time.Now()})
+	if len(c.waiting) > maxWaiting {
+		c.waiting = c.waiting[len(c.waiting)-maxWaiting:]
+	}
+}
+
+func (c *connectors) waitList() []waiter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pruneWaiting()
+	return append([]waiter{}, c.waiting...)
+}
+
+// takeWaiting removes and returns the waiting program with this id.
+func (c *connectors) takeWaiting(id string) (waiter, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pruneWaiting()
+	for i, w := range c.waiting {
+		if w.ID == id {
+			c.waiting = append(c.waiting[:i], c.waiting[i+1:]...)
+			return w, true
+		}
+	}
+	return waiter{}, false
 }
 
 type askResult struct {
@@ -175,7 +237,7 @@ func (s *Server) conn() *connectors {
 }
 
 // NoGate is for tests that run the service and its caller in one process: no program is told apart, so
-// nothing waits at the gate (as on Windows today).
+// nothing waits at the gate.
 func NoGate(net.Conn) Caller { return unsupportedCaller }
 
 // gate decides whether a program that isn't the app may go on. It returns the program's label for the
@@ -186,6 +248,20 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 		label += " (not verified)"
 	}
 	cs := s.conn()
+	if !askInApp { // no app to ask in: the person answers in a terminal
+		if strings.HasPrefix(who.ID, "unknown:") {
+			return label, rec, errors.New("LocalSites can't tell which program this is, so it can't let it in on Windows.")
+		}
+		if rec, ok := cs.get(who.ID); ok {
+			if !rec.Allowed {
+				return label, rec, errors.New("LocalSites doesn't allow " + who.Name + ". To change that, run `localsites connections remove \"" + who.Name + "\"` and then `localsites connections allow` in a terminal.")
+			}
+			cs.touch(who.ID)
+			return label, rec, nil
+		}
+		cs.addWaiting(who)
+		return label, rec, errors.New("LocalSites doesn't know " + who.Name + " yet. To let it in, run `localsites connections allow` in a terminal once, then try again.")
+	}
 	if strings.HasPrefix(who.ID, "unknown:") {
 		// no way to tell such programs apart, so an answer can't be kept for "it": ask each time, keep nothing
 		body, _ := json.Marshal(map[string]string{"program": who.Name, "signed_by": "not verified"})

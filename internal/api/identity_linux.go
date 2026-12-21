@@ -14,6 +14,10 @@ import (
 
 const gateOS = true
 
+const askInApp = true
+
+const provenCLIOnly = false
+
 // installedPrograms: where the Linux packages put the app and the CLI (both root-owned).
 var installedPrograms = []string{"/opt/LocalSites/LocalSites", "/usr/bin/localsites"}
 

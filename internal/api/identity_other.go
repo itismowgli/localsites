@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package api
 
@@ -7,8 +7,11 @@ import (
 	"net"
 )
 
-// shortcut: Windows has no peer-program check yet, so the gate is off there (as before); LS-12 step 3.
 const gateOS = false
+
+const askInApp = true
+
+const provenCLIOnly = false
 
 var installedPrograms []string
 
