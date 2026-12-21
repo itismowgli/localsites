@@ -21,7 +21,8 @@
       "LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time",
       "Each release comes with a list of every library it is made of, so you can check them yourself",
       "AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong",
-      "Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow"
+      "Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow",
+      "You can stop a setup that is running. The step it is on finishes cleanly, what is done stays done, and Fix these continues with the rest"
     ],
     "kinds": [
       "new",

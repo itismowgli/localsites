@@ -349,7 +349,7 @@ async function loadSetup() {
   trackSetup(prev, S.setup);
   if (was && S.setup && !S.setup.running) { // a fix just finished: say how it went and check again
     const bad = Object.entries(S.setup.results || {}).filter(([, v]) => v !== 'ok' && v !== 'opened');
-    toast(bad.length ? `Setup finished, but ${bad.map(([k]) => k).join(', ')} didn’t work; see Overview` : 'Everything is installed and repaired', bad.length ? 'warn' : 'ok');
+    if (S.setup.stopped) toast('Setup stopped'); else toast(bad.length ? `Setup finished, but ${bad.map(([k]) => k).join(', ')} didn’t work; see Overview` : 'Everything is installed and repaired', bad.length ? 'warn' : 'ok');
     command('doctor', { quiet: true });
   }
 }
@@ -737,7 +737,7 @@ function setupCard() {
   const res = su.results || {}, failed = Object.entries(res).filter(([k, v]) => v !== 'ok' && v !== 'opened');
   if (su.running) { const at = S.setupRun?.at || Date.now();
     return `<section class="ov-sec setup"><div class="setup-h"><span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><div><h2>Getting LocalSites ready</h2>
-    <p class="note">${esc(su.step || 'Working…')}</p></div><span class="spacer"></span><span class="pl-total note" title="Time so far"><span data-elapsed="${at}">${fmtClock(Date.now() - at)}</span></span>${UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' })}</div>
+    <p class="note">${esc(su.step || 'Working…')}</p></div><span class="spacer"></span><span class="pl-total note" title="Time so far"><span data-elapsed="${at}">${fmtClock(Date.now() - at)}</span></span>${UI.btn('Stop', { ic: 'x', kind: 'ghost', attrs: 'data-cmd="setupstop"' + (su.step?.startsWith('Stopping') ? ' disabled' : '') })}${UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' })}</div>
     ${setupPipeline(su)}
     <p class="note">This can take a few minutes. You can keep using LocalSites; projects restart by themselves when it’s done.</p></section>`; }
   if (!su.homebrew) return `<section class="ov-sec setup"><div class="setup-h"><span class="st-ic">${icon.download2}</span><div><h2>One step before your projects run</h2>
@@ -753,6 +753,7 @@ function setupCard() {
   const need = su.items.filter(i => i.required).length, pw = su.items.some(i => i.password);
   const title = need ? `${need === 1 ? 'One thing needs' : `${need} things need`} fixing before every project can run` : 'LocalSites can fix these for you';
   return `<section class="ov-sec setup"><div class="setup-h"><span class="${need ? 'bad' : 'note'}">${icon.alertCircle}</span><div><h2>${esc(title)}</h2>
+    ${su.stopped ? `<p class="note setup-stopped">Stopped. Installed: ${esc((su.done || []).join(', ') || 'nothing')}. Not done: ${esc((su.not_done || []).join(', ') || 'nothing')}.</p>` : ''}
     <p class="note">${su.items.every(i => i.kind === 'system') ? 'One click sets this up' : 'One click installs or repairs everything below with Homebrew'}${pw ? (isMac ? '. macOS asks for your Mac password once' : '. It asks for your password once') : ''}.</p></div></div>
     ${su.items.map(i => `<div class="ov-row su-row"><span class="chip">${{ repair: 'Repair', system: 'Set up' }[i.kind] || 'Install'}</span><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${esc(i.why)}</span></span>
       ${res[i.id] && res[i.id] !== 'ok' ? `<span class="bad note" title="${esc(res[i.id])}">failed last time</span><button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}Retry</button>` : ''}</div>`).join('')}
@@ -5367,6 +5368,11 @@ async function command(cmd, opts = {}) {
     case 'setuprun': {
       const r = await act(() => bridge.call('setup.run', {}), 'Setup');
       if (r) { S.setup = r; toast('Installing and repairing in the background'); render(); }
+      return;
+    }
+    case 'setupstop': {
+      const r = await act(() => bridge.call('setup.stop'), 'Setup');
+      if (r) { S.setup = r; render(); }
       return;
     }
     case 'setuphomebrew': {

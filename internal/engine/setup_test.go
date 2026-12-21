@@ -150,3 +150,27 @@ func TestWindowsPlan(t *testing.T) {
 		t.Fatalf("PHP 8.4 is installed already: %+v", items)
 	}
 }
+
+func TestStopSetupEndsAfterTheRunningStep(t *testing.T) {
+	e := &Engine{P: paths.Paths{Logs: t.TempDir()}}
+	oldApply, oldExec := setupApply, setupExec
+	defer func() { setupApply, setupExec = oldApply, oldExec }()
+	setupApply = func(*Engine) {}
+	var ran []string
+	setupExec = func(_ context.Context, _ string, args []string, _ io.Writer) error {
+		ran = append(ran, args[0])
+		if args[0] == "a1" {
+			_ = e.askStop() // asked while the step runs: it still finishes
+		}
+		return nil
+	}
+	items := []planItem{
+		{SetupItem: SetupItem{ID: "a", Title: "A"}, steps: []step{{label: "1", brew: []string{"a1"}}, {label: "2", brew: []string{"a2"}}}},
+		{SetupItem: SetupItem{ID: "b", Title: "B"}, steps: []step{{label: "1", brew: []string{"b1"}}}},
+	}
+	e.setup.running, e.setup.results = true, map[string]string{}
+	e.runSetup("/bin/false", t.TempDir(), items)
+	if strings.Join(ran, ",") != "a1" || !e.setup.stopped || e.setup.running || len(e.setup.results) != 0 {
+		t.Fatalf("ran %v state %+v", ran, e.setup)
+	}
+}

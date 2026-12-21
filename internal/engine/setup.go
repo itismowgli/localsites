@@ -47,8 +47,11 @@ type SetupView struct {
 	Homebrew bool              `json:"homebrew"`
 	Items    []SetupItem       `json:"items"`
 	Running  bool              `json:"running"`
-	Step     string            `json:"step,omitempty"`    // what is happening now
-	Results  map[string]string `json:"results,omitempty"` // id: "ok" or what went wrong (last run)
+	Step     string            `json:"step,omitempty"`     // what is happening now
+	Results  map[string]string `json:"results,omitempty"`  // id: "ok" or what went wrong (last run)
+	Stopped  bool              `json:"stopped,omitempty"`  // the person stopped the last run
+	Done     []string          `json:"done,omitempty"`     // when stopped: titles that finished
+	NotDone  []string          `json:"not_done,omitempty"` // when stopped: titles that didn't
 	Log      string            `json:"log"`
 }
 
@@ -57,6 +60,35 @@ type setupState struct {
 	running bool
 	step    string
 	results map[string]string
+	stop    bool        // a stop was asked for: end after the running step
+	stopped bool        // the last run ended because of it
+	titles  [][2]string // id, title of the last run's items, in order
+}
+
+// StopSetup lets the running step end cleanly, then stops before the next one.
+func (e *Engine) StopSetup() (SetupView, error) {
+	if err := e.askStop(); err != nil {
+		return e.Setup(), err
+	}
+	return e.Setup(), nil
+}
+
+func (e *Engine) askStop() error {
+	e.setup.mu.Lock()
+	if !e.setup.running {
+		e.setup.mu.Unlock()
+		return errors.New("setup isn't running")
+	}
+	e.setup.stop = true
+	e.setup.mu.Unlock()
+	e.setStep("Stopping after this step…")
+	return nil
+}
+
+func (e *Engine) stopAsked() bool {
+	e.setup.mu.Lock()
+	defer e.setup.mu.Unlock()
+	return e.setup.stop
 }
 
 // step is one command of a fix.
@@ -349,6 +381,15 @@ func (e *Engine) Setup() SetupView {
 	}
 	e.setup.mu.Lock()
 	v.Running, v.Step = e.setup.running, e.setup.step
+	if v.Stopped = e.setup.stopped && !e.setup.running; v.Stopped {
+		for _, t := range e.setup.titles {
+			if e.setup.results[t[0]] == "ok" {
+				v.Done = append(v.Done, t[1])
+			} else {
+				v.NotDone = append(v.NotDone, t[1])
+			}
+		}
+	}
 	if len(e.setup.results) > 0 {
 		v.Results = map[string]string{}
 		for k, r := range e.setup.results {
@@ -427,6 +468,7 @@ func (e *Engine) RunSetup(ids []string) (SetupView, error) {
 		return e.Setup(), errors.New("setup is already running")
 	}
 	e.setup.running, e.setup.results = true, map[string]string{}
+	e.setup.stop, e.setup.stopped = false, false
 	e.setup.mu.Unlock()
 	prefix := ""
 	if ok {
@@ -456,9 +498,19 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 	if prefix == "" {
 		cellar = "\x00" // no Homebrew: nothing can be inside its Cellar
 	}
+	e.setup.mu.Lock()
+	e.setup.titles = nil
+	for _, it := range items {
+		e.setup.titles = append(e.setup.titles, [2]string{it.ID, it.Title})
+	}
+	e.setup.mu.Unlock()
+	stopped := false
 	for _, it := range items {
 		var failed error
 		for _, s := range it.steps {
+			if stopped = e.stopAsked(); stopped {
+				break
+			}
 			e.setStep(it.Title + ": " + s.label)
 			fmt.Fprintf(log, "\n==> %s: %s\n", it.Title, s.label)
 			switch {
@@ -492,6 +544,9 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 				break
 			}
 		}
+		if stopped { // the rest wasn't started: no result, so it stays on the list
+			break
+		}
 		e.setup.mu.Lock()
 		if failed != nil {
 			e.setup.results[it.ID] = failed.Error()
@@ -503,7 +558,7 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 	e.setStep("Starting projects")
 	setupApply(e)
 	e.setup.mu.Lock()
-	e.setup.running, e.setup.step = false, ""
+	e.setup.running, e.setup.step, e.setup.stopped = false, "", stopped
 	var failed []string
 	for _, it := range items {
 		if r := e.setup.results[it.ID]; r != "ok" && it.Title != "" {
@@ -511,7 +566,9 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 		}
 	}
 	e.setup.mu.Unlock()
-	if len(failed) == 0 && !anyFailed(e, items) {
+	if stopped {
+		e.Notify(notices.Notice{Kind: notices.KindSetup, Title: "Setup stopped", Text: "Fix these continues with what's left.", Open: "view:overview"})
+	} else if len(failed) == 0 && !anyFailed(e, items) {
 		e.Notify(notices.Notice{Kind: notices.KindSetup, Title: "Everything is installed and repaired", Text: "Your projects were restarted.", Open: "view:overview"})
 	} else {
 		text := "Overview has the details."

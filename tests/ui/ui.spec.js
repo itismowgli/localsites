@@ -2227,3 +2227,28 @@ test('project pane: places are flat rows edge to edge; icons and chevrons line u
   near(paint.x, pane.x, 'the hover starts at the pane edge');
   near(paint.right, pane.right, 'the hover ends at the pane edge');
 });
+
+// LS-323: screenshots of the screens below, in light and dark, when LS_SHOTS names a folder
+const snap = async (page, n, loc) => { if (!process.env.LS_SHOTS) return; for (const s of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, s); await page.waitForTimeout(250); await (loc || page).screenshot({ path: path.join(process.env.LS_SHOTS, `${n}-${s}.png`) }); } };
+const fulfil = (page, m, body) => page.route('**/__call/' + m, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(typeof body === 'function' ? body(r) : body) }));
+
+test('setup can be stopped; what is done stays done and Fix these continues with the rest', async ({ page }) => {
+  const items = [{ id: 'php@5.6', title: 'PHP 5.6', why: 'not installed · 1 project uses it', kind: 'install', required: true, password: false, steps: ['brew install shivammathur/php/php@5.6'] },
+    { id: 'httpd', title: 'Apache', why: 'not installed', kind: 'install', required: true, password: false, steps: ['brew install httpd'] }];
+  let state = 'running', stopCalls = 0;
+  await fulfil(page, 'setup.status', () => state === 'running' ? { homebrew: true, items, running: true, step: 'PHP 5.6: brew install shivammathur/php/php@5.6', log: '' }
+    : { homebrew: true, items: [items[1]], running: false, stopped: true, done: ['PHP 5.6'], not_done: ['Apache'], results: { 'php@5.6': 'ok' }, log: '' });
+  await fulfil(page, 'setup.stop', () => { stopCalls++; state = 'stopped'; return { homebrew: true, items: [items[1]], running: false, stopped: true, done: ['PHP 5.6'], not_done: ['Apache'], log: '' }; });
+  await page.locator('#side a[data-view="overview"]').click();
+  await page.reload();
+  const card = page.locator('.ov-sec.setup');
+  await expect(card).toContainText('Getting LocalSites ready');
+  await snap(page, 'setup-running', card);
+  await card.locator('[data-cmd="setupstop"]').click();
+  await expect(card).toContainText('Stopped. Installed: PHP 5.6. Not done: Apache.');
+  expect(stopCalls).toBe(1);
+  await expect(card.locator('[data-cmd="setuprun"]')).toBeVisible(); // "Fix these" continues with what's left
+  await expect(card.locator('[data-cmd="setupstop"]')).toHaveCount(0);
+  await snap(page, 'setup-stopped', card);
+  for (const m of ['setup.status', 'setup.stop']) await page.unroute('**/__call/' + m);
+});

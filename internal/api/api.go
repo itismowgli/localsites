@@ -241,6 +241,7 @@ var Methods = []Method{
 	{Name: "setup.status", Description: "What LocalSites needs from Homebrew and isn't there or is broken (Apache, MySQL, Nginx, the PHP versions projects use), with the commands that fix each, and the progress of a running fix"},
 	{Name: "setup.run", Description: "Install and repair everything setup.status lists (or only the given ids) in the background: Homebrew software, and on Macs without Valet the one-time .test domains and certificate setup (id \"domains\"). May ask for the Mac password once", Mutates: true, Approve: true, Params: []Param{
 		{Name: "ids", Type: "array", Description: "Item ids from setup.status (formulas such as php@7.4); empty: all"}}},
+	{Name: "setup.stop", Description: "Stop a running setup after the step it is on finishes. What is done stays done; setup.status says what is left. The app only", Mutates: true},
 	{Name: "setup.homebrew", Description: "Download Homebrew's official installer, check Apple's notarization and open it. The app only", Mutates: true, Approve: true},
 	{Name: "doctor", Description: "Full health check of LocalSites with a fix for each problem"},
 	{Name: "attention", Description: "How many things need the person: folders waiting for macOS access, failed Doctor checks (from the last run) and running projects with a problem"},
@@ -509,6 +510,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("only the person using LocalSites can move projects to the Trash, from the app or the CLI")
 	case !trusted && !askable && method == "projects.wp_admin_password":
 		err = errors.New("only the person using LocalSites can read the WordPress admin password, from the app or the CLI")
+	case !trusted && !askable && method == "setup.stop":
+		err = errors.New("only the person using LocalSites can stop setup, from the app")
 	case !trusted && !askable && method == "setup.homebrew":
 		err = errors.New("only the person using LocalSites can install Homebrew, from the app")
 	case !trusted && !askable && (method == "problems.send" || method == "problems.ui"):
@@ -735,6 +738,8 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		return e.Setup(), nil
 	case "setup.run":
 		return e.RunSetup(a.IDs)
+	case "setup.stop":
+		return e.StopSetup()
 	case "setup.homebrew":
 		msg, err := e.InstallHomebrew()
 		return map[string]any{"log": []string{msg}}, err
@@ -1271,7 +1276,7 @@ func callerTrust(client string, proven, canProve bool) (trusted, askable bool) {
 // personOnly: requests agents and scripts can't make at all; a terminal command asks for them instead.
 func personOnly(method string) bool {
 	switch method {
-	case "update.install", "update.rollback", "sites.trash", "projects.wp_admin_password", "setup.homebrew", "problems.send", "problems.ui":
+	case "update.install", "update.rollback", "sites.trash", "projects.wp_admin_password", "setup.homebrew", "setup.stop", "problems.send", "problems.ui":
 		return true
 	}
 	return false

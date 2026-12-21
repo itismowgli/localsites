@@ -6,35 +6,25 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 ## 1.9.0 (2027-01-03): Pull requests in worktrees, and backups before your data changes
 
-### New
-
 - Open a GitHub pull request in its own worktree, by its number or from a list. It starts switched off, and one from a fork gets no .env and no packages unless you tick them
 - LocalSites backs up its own MySQL and PostgreSQL databases before row edits and queries that change data, and one click puts the old data back
 - Backups of PostgreSQL databases can be listed and restored, and restoring makes a backup first
 - A worktree of a WordPress project can have its own copy of the database, with its own wp-config.php and address
-
-### Improved
-
 - Ubuntu: the package brings in sqlite3, and the health check now says when a project's dev server can be reached from your network
-
-### Fixed
-
 - Apache no longer crashes after about 125 changes to projects or settings, or when a change lands just as it starts. Sites used to stop answering for a moment
 - Typing in a field is no longer lost when the page refreshes at that moment
 - A .env that has the same key twice is changed in both places. Before, the old value could win, so a worktree with its own database copy could keep using the main project's database
 - Adding a projects folder works when another one in the list is missing, such as on a new computer or with a drive unplugged
 - A file in a project that never ends, such as a link to a device, no longer makes LocalSites hang
-- AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong
-
-### Security
-
 - Mac: the passwords LocalSites saves in the keychain can be read without asking only by LocalSites itself
 - Agents and scripts need your approval for every way of changing where your projects are
 - A query on a SQLite file that isn't allowed to change data can no longer write to another file
 - Filling in .env for a new project no longer follows a link out of the project
 - LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time
 - Each release comes with a list of every library it is made of, so you can check them yourself
+- AI apps show as connected only when LocalSites has checked, as the app would, that their settings start it and it answers. Otherwise Settings says what's wrong
 - Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow
+- You can stop a setup that is running. The step it is on finishes cleanly, what is done stays done, and Fix these continues with the rest
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 
