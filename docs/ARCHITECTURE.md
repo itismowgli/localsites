@@ -25,6 +25,20 @@
 | `internal/programs` | Windows only: downloads Apache, PHP and MySQL from their makers, checks size and SHA-256, unpacks |
 | `desktop/` | Wails app: native window using the OS web view; plain HTML/CSS/JS UI, no build step |
 
+### Connections
+
+Every program that is not the app passes a gate before anything else. The service asks the operating system who is on the
+other end of the socket (the peer's process id), walks up past LocalSites itself and shells to the first other program, and
+names it: on macOS by its code signature (`mac:<team>:<identifier>`, the outermost `.app` for helper processes), otherwise
+by its file path. A program seen for the first time waits for Allow or Deny in the app (`connections.allow`, one card however
+many calls arrive, 90 seconds, never "for a while"); the answer is kept in `connectors.json` in the data folder
+(`connectors.list`, `connectors.update`, `connectors.remove`, the app only). Passwords and other secrets (methods marked
+`Sensitive`) go only to a program the person gave the Secrets permission; otherwise each call asks.
+
+Limits: it stops programs LocalSites hasn't seen and scripts started by them (a script run by an allowed app is a program of
+its own, so it asks). It can't stop harmful software running as the person inside an allowed app. Linux knows programs by
+path only, so nothing is "verified" there. Windows has no gate yet.
+
 ## Git worktrees
 
 Every worktree of a project is its own site at `<branch>.<project address>` (id `<project>@<folder>`). It

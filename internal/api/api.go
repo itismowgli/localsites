@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/localsites/localsites/internal/agentcfg"
@@ -315,6 +316,10 @@ var Methods = []Method{
 	{Name: "uptime", Description: "For each switched-on project, the minutes it was served and down, hour by hour, for the last 24 hours"},
 	{Name: "approvals.grants", Description: "Active 10-minute approvals: which caller may repeat which action on which project, and until when"},
 	{Name: "approvals.revoke", Description: "End a 10-minute approval early (the app only)", Params: []Param{{Name: "id", Type: "string", Required: true}}},
+	{Name: "connectors.list", Description: "Programs that have asked to use LocalSites, and whether each is allowed (the app only)"},
+	{Name: "connectors.update", Description: "Allow or deny a program, or let it read secrets without asking each time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allowed", Type: "boolean"}, {Name: "secrets", Type: "boolean"}}},
+	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
+	{Name: "connections.allow", Description: "Let this program use LocalSites. It can then read your projects and ask for changes; risky changes still ask you each time"},
 	{Name: "approvals.decide", Description: "Approve or deny a waiting request (the app only; agents can't)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "approve", Type: "boolean", Required: true}, {Name: "for_a_while", Type: "boolean", Description: "Also approve the same request from the same caller on the same project for 10 minutes (everyday actions only)"}}},
 	{Name: "apps.list", Description: "Editors, terminals, git apps, database apps and browsers installed on this computer (for open), and the default editor and terminal the person chose"},
 	{Name: "apps.default", Description: "Choose the default code editor or terminal for the Open buttons (app \"\" forgets the choice, \"ask\" asks every time). Only when the person asked for it", Mutates: true, Params: []Param{
@@ -346,6 +351,9 @@ type Server struct {
 	token    string
 	srv      *http.Server
 	pending  approvals
+	connOnce sync.Once
+	conns    *connectors
+	Identify func(net.Conn) Caller // who is on a connection (default: ask the system); tests may use NoGate
 }
 
 func socketPath(p paths.Paths) string { return p.Socket("api") }
@@ -378,7 +386,11 @@ func (s *Server) Listen() error {
 	s.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		// who is on the other end, checked once per connection (see callerTrust)
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			return context.WithValue(ctx, peerKey{}, peerIsSelf(c))
+			who := identify
+			if s.Identify != nil {
+				who = s.Identify
+			}
+			return context.WithValue(context.WithValue(ctx, peerKey{}, peerIsSelf(c)), callerKey{}, who(c))
 		}}
 	go s.srv.Serve(ln)
 	return nil
@@ -410,10 +422,49 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if client == "app" && !trusted {
 		client = "unproven-app" // said it was the app, but isn't LocalSites signed like this service
 	}
+	// Every connection that isn't the app passes the gate first (the context always has the program, set for
+	// each connection in Listen; calls made without a connection, as in tests, are not gated).
+	agent, found := agentName(r.Header.Get("X-LocalSites-Agent")), false
+	who, gated := r.Context().Value(callerKey{}).(Caller)
+	gated = gated && !trusted && who.ID != unsupportedCaller.ID
+	var gateErr error
+	var rec Connector
+	if gated {
+		agent, rec, gateErr = s.gate(who, r.Context().Done())
+		found = true
+	}
+	m, known := FindMethod(method)
+	// secrets go only to programs the person allowed to have them; others ask each time
+	secretsAsk := gated && gateErr == nil && known && m.Sensitive && !rec.Secrets
 	start := time.Now()
 	var res any
 	var err error
 	switch {
+	case gateErr != nil:
+		err = gateErr
+	case method == "connections.allow":
+		err = errors.New("this isn't a request: LocalSites asks it by itself when a new program connects")
+	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove":
+		if !trusted {
+			err = errors.New("only the person using LocalSites can change which programs may use it, in the app")
+			break
+		}
+		var d struct {
+			ID      string `json:"id"`
+			Allowed *bool  `json:"allowed"`
+			Secrets *bool  `json:"secrets"`
+		}
+		_ = json.Unmarshal(body, &d)
+		switch method {
+		case "connectors.list":
+			res = s.conn().list()
+		case "connectors.update":
+			err = s.conn().update(d.ID, d.Allowed, d.Secrets)
+			res = map[string]any{"ok": err == nil}
+		default:
+			err = s.conn().remove(d.ID)
+			res = map[string]any{"ok": err == nil}
+		}
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
 	case !trusted && withoutBackup(body):
@@ -462,17 +513,17 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("only the person using LocalSites can install Homebrew, from the app")
 	case !trusted && !askable && (method == "problems.send" || method == "problems.ui"):
 		err = errors.New("only the person using LocalSites can send problem reports, from the app")
-	case needsApproval(trusted, method, body) || !trusted && s.changesPullRequest(method, body) || askable && personOnly(method):
-		if err = s.pending.wait(method, client, agentName(r.Header.Get("X-LocalSites-Agent")), body, r.Context().Done()); err == nil {
-			res, err = s.call(method, creator(client, r.Header.Get("X-LocalSites-Agent")), body)
+	case needsApproval(trusted, method, body) || secretsAsk || !trusted && s.changesPullRequest(method, body) || askable && personOnly(method):
+		if err = s.pending.ask(found, method, client, agent, body, r.Context().Done()); err == nil {
+			res, err = s.call(method, creator(client, agent), body)
 		}
 	default:
-		res, err = s.call(method, creator(client, r.Header.Get("X-LocalSites-Agent")), body)
+		res, err = s.call(method, creator(client, agent), body)
 	}
-	if m, ok := FindMethod(method); ok && m.Mutates {
+	if known && m.Mutates {
 		s.E.Changes.Bump() // tell waiting clients (the app, the menu bar) to refresh
 	}
-	s.record(client, agentName(r.Header.Get("X-LocalSites-Agent")), method, body, err, time.Since(start))
+	s.record(client, agent, found, method, body, err, time.Since(start))
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		out := map[string]any{"error": err.Error()}
@@ -1199,6 +1250,7 @@ func NeedsApproval(client, method string, body []byte) bool {
 }
 
 type peerKey struct{}
+type callerKey struct{}
 
 // callerTrust decides how far a caller is trusted.
 //

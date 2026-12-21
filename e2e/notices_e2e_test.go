@@ -13,7 +13,7 @@ import (
 
 func TestAgentRequestNotice(t *testing.T) {
 	ev := setup(t)
-	srv := &api.Server{E: ev.e}
+	srv := &api.Server{E: ev.e, Identify: api.NoGate}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}

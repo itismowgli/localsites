@@ -687,6 +687,7 @@ function describe(a) {
     case 'db.create': return `Created database ${p.name}`;
     case 'db.backup': return `Backed up ${p.name}`;
     case 'import.database': return `Copied database ${p.name}`;
+    case 'connections.allow': return 'Use LocalSites';
     case 'restart': return 'Restarted services';
     case 'stop': return 'Stopped services';
     case 'data.query': return 'Ran a query';
@@ -2163,7 +2164,7 @@ function agentCard(c) {
     sub: c.config ? `<code title="${esc(c.config)}">${esc(c.config.replace(/^\/Users\/[^/]+/, '~')).replace(/\//g, '/<wbr>')}</code>` : c.id === 'claude-code' ? 'Uses <code>claude mcp add</code>' : '', foot, on: c.connected, attrs: `data-agent="${c.id}"` });
 }
 /* --- Go / No-go: an agent's risky request, shown as exactly what will run --- */
-const whoAsks = (a) => a.client === 'mcp' ? (a.agent || 'An AI agent') : { cli: 'A command in the terminal', 'unproven-app': 'A program calling itself LocalSites' }[a.client] || 'A script or command (no terminal)';
+const whoAsks = (a) => a.named && a.agent ? a.agent : a.client === 'mcp' ? (a.agent || 'An AI agent') : { cli: 'A command in the terminal', 'unproven-app': 'A program calling itself LocalSites' }[a.client] || 'A script or command (no terminal)';
 const toolName = (m) => m.replace(/\./g, '_'); // the name agents know it by (MCP tool names)
 const scopeLabel = (sc = '') => { const i = sc.indexOf(':'); return i < 0 ? sc : sc.slice(i + 1); };
 // How much is at stake, from the method list (not guessed from the name)

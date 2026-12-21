@@ -439,7 +439,7 @@ try { $pdo->query("SELECT * FROM mysql.user"); echo " escaped"; } catch (Excepti
 
 func TestAPIAndMCP(t *testing.T) {
 	ev := setup(t)
-	srv := &api.Server{E: ev.e}
+	srv := &api.Server{E: ev.e, Identify: api.NoGate}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}
@@ -1309,7 +1309,7 @@ func TestAdminer(t *testing.T) {
 
 func TestAgentApprovals(t *testing.T) {
 	ev := setup(t)
-	srv := &api.Server{E: ev.e}
+	srv := &api.Server{E: ev.e, Identify: api.NoGate}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}

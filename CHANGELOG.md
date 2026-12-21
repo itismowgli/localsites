@@ -34,6 +34,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Filling in .env for a new project no longer follows a link out of the project
 - LocalSites is built with a newer Go, which fixes a known weakness: a project that misbehaves could make LocalSites use a lot of processor time
 - Each release comes with a list of every library it is made of, so you can check them yourself
+- Programs LocalSites hasn't seen before must be allowed in LocalSites before they can use it, and passwords go only to programs you allow
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 

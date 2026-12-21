@@ -31,7 +31,7 @@ const activityMax = 300
 var clientRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 // record keeps every change and every call made by an agent (reads from the app are too noisy).
-func (s *Server) record(client, agent, method string, body []byte, err error, took time.Duration) {
+func (s *Server) record(client, agent string, found bool, method string, body []byte, err error, took time.Duration) {
 	m, known := FindMethod(method)
 	if !clientRe.MatchString(client) {
 		client = "unknown"
@@ -40,7 +40,7 @@ func (s *Server) record(client, agent, method string, body []byte, err error, to
 		return
 	}
 	a := Activity{Time: time.Now(), Client: client, Method: method, Summary: summarize(m, body), Duration: took.Milliseconds()}
-	if client == "mcp" {
+	if client == "mcp" || found {
 		a.Agent = agent
 	}
 	if err != nil {

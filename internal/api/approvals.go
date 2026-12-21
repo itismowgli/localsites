@@ -23,7 +23,8 @@ type Approval struct {
 	ID     string `json:"id"`
 	Method string `json:"method"`
 	Client string `json:"client"`
-	Agent  string `json:"agent,omitempty"` // the agent app's own name (it can say anything)
+	Agent  string `json:"agent,omitempty"` // the agent app's own name (it can say anything), or the program LocalSites found
+	Named  bool   `json:"named,omitempty"` // Agent was found by LocalSites, not said by the caller
 	Scope  string `json:"scope,omitempty"` // the project or database it's about
 	// Grantable: the person may approve the same request from the same caller for a while.
 	Grantable bool   `json:"grantable"`
@@ -174,6 +175,13 @@ func (a *approvals) list() []Approval {
 
 // wait registers a request and blocks until it is decided, times out, or the caller goes away.
 func (a *approvals) wait(method, client, agent string, body []byte, done <-chan struct{}) error {
+	return a.ask(false, method, client, agent, body, done)
+}
+
+var errDenied = errors.New("the user denied this in LocalSites. Don't retry unless they ask you to")
+
+// ask is wait for a caller whose name may be shown as found (named) rather than as said.
+func (a *approvals) ask(named bool, method, client, agent string, body []byte, done <-chan struct{}) error {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	var params map[string]any
@@ -185,7 +193,7 @@ func (a *approvals) wait(method, client, agent string, body []byte, done <-chan 
 	maskSecrets(params) // never show secrets in the prompt
 	sum, _ := json.Marshal(params)
 	m, _ := FindMethod(method)
-	p := &Approval{ID: hex.EncodeToString(b), Method: method, Client: client, Agent: agent, Scope: scope, Grantable: grantable[method],
+	p := &Approval{ID: hex.EncodeToString(b), Method: method, Client: client, Agent: agent, Named: named, Scope: scope, Grantable: grantable[method],
 		Summary: string(sum), Description: m.Description, Destructive: m.Destructive, Created: time.Now(), Expires: time.Now().Add(approvalWait), answer: make(chan bool, 1)}
 	a.mu.Lock()
 	if a.pending == nil {
@@ -204,10 +212,13 @@ func (a *approvals) wait(method, client, agent string, body []byte, done <-chan 
 		}
 	}()
 	who := requester(client)
-	if agent != "" && client == "mcp" {
+	if agent != "" && (named || client == "mcp") {
 		who = agent
 	}
 	title, text := who+" is waiting for your approval", humanMethod(method)+". Approve or deny it here or in LocalSites."
+	if method == "connections.allow" {
+		title, text = agent+" wants to use LocalSites", "Allow or deny it here or in LocalSites."
+	}
 	if a.onNotice != nil {
 		a.onNotice(title, text, p.ID)
 	} else {
@@ -216,7 +227,7 @@ func (a *approvals) wait(method, client, agent string, body []byte, done <-chan 
 	select {
 	case ok := <-p.answer:
 		if !ok {
-			return errors.New("the user denied this in LocalSites. Don't retry unless they ask you to")
+			return errDenied
 		}
 		return nil
 	case <-time.After(approvalWait):

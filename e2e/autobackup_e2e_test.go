@@ -130,7 +130,7 @@ func TestAutomaticBackups(t *testing.T) {
 	if got := read("localsites", "shop", "SELECT count(*) FROM posts"); got != "2" {
 		t.Fatalf("the table has %s rows", got)
 	}
-	srv := &api.Server{E: e}
+	srv := &api.Server{E: e, Identify: api.NoGate}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}

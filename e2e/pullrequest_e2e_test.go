@@ -263,7 +263,7 @@ func TestPullRequestStaysCareful(t *testing.T) {
 		}
 	}
 
-	srv := &api.Server{E: ev.e}
+	srv := &api.Server{E: ev.e, Identify: api.NoGate}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}

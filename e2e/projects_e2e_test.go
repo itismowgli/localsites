@@ -106,7 +106,7 @@ func TestHideRenameTrash(t *testing.T) {
 	})
 
 	t.Run("agents can't move projects to the Trash", func(t *testing.T) {
-		srv := &api.Server{E: ev.e}
+		srv := &api.Server{E: ev.e, Identify: api.NoGate}
 		if err := srv.Listen(); err != nil {
 			t.Fatal(err)
 		}
