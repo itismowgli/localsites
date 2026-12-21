@@ -203,7 +203,9 @@ func (l *linuxStore) Get(key string) (string, error) {
 	ss := l.keyring()
 	if ferr == nil {
 		if ss != nil && ss.Set(key, fv) == nil {
-			_ = l.file.Delete(key)
+			if v, err := ss.Get(key); err == nil && v == fv { // read back before the file copy goes
+				_ = l.file.Delete(key)
+			}
 		}
 		return fv, nil
 	}

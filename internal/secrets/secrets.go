@@ -1,5 +1,6 @@
-// Package secrets stores passwords in the system's keychain: the macOS Keychain, or the Secret Service
-// keyring on Linux desktops (GNOME Keyring, KWallet). Without one, an owner-only file is used.
+// Package secrets stores passwords in the system's keychain: the macOS Keychain, Windows Credential
+// Manager, or the Secret Service keyring on Linux desktops (GNOME Keyring, KWallet). Without one, an
+// owner-only file is used.
 package secrets
 
 import (
@@ -57,6 +58,9 @@ func New(fallbackDir string) Store {
 	file := &fileStore{file: filepath.Join(fallbackDir, "secrets.json")}
 	if runtime.GOOS == "linux" && os.Getenv("LOCALSITES_SECRETS") != "file" {
 		return &linuxStore{file: file, ssOpen: openKeyring}
+	}
+	if runtime.GOOS == "windows" && os.Getenv("LOCALSITES_SECRETS") != "file" {
+		return newWinStore(file)
 	}
 	return file
 }

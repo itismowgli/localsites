@@ -11,8 +11,9 @@ the network, and that its credentials and certificates can't be misused outside 
   and loopback IPs. A certificate for any real domain fails verification even if the CA key leaked
   (see `internal/ca/ca_test.go`). Leaf certificates last 397 days.
 - **Secrets.** The MySQL root password and per-project passwords are generated randomly and stored in the macOS
-  Keychain (the desktop keyring, or an owner-only file, on Linux). Other programs running as you can read them after
-  macOS asks you; a store only LocalSites can read is planned for 1.10.0. If the MySQL root password is lost,
+  Keychain (Credential Manager on Windows, encrypted for your Windows user so a copied disk or another account can't
+  read them; the desktop keyring, or an owner-only file, on Linux). Other programs running as you can read them (on
+  the Mac after macOS asks you); a store only LocalSites can read is planned for 1.10.0. If the MySQL root password is lost,
   Settings → MySQL → Root password sets a new one by restarting MySQL once with an owner-only file. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
   variables. The PostgreSQL add-on needs a password over TCP (also in the Keychain); LocalSites itself uses
   its socket, in a folder only you can open. MinIO gets a random password per Mac.
