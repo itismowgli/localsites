@@ -2342,3 +2342,20 @@ test('Disconnect for Zed shows the lines to remove, where they are, and a Copy b
   await expect(dlg).not.toBeVisible();
   await page.unroute('**/__call/agents.list');
 });
+
+test('a cancelled password prompt says what was not set up and offers Try again', async ({ page }) => {
+  const item = { id: 'domains', title: '.test domains and HTTPS', why: 'not set up yet', kind: 'system', required: true, password: true, steps: ['send .test to LocalSites'] };
+  let runs = 0;
+  await fulfil(page, 'setup.status', { homebrew: true, items: [item], running: false, results: { domains: ".test domains and HTTPS weren't set up, because the password prompt was cancelled" }, log: '' });
+  await fulfil(page, 'setup.run', () => { runs++; return { homebrew: true, items: [item], running: true, step: 'x', log: '' }; });
+  await page.locator('#side a[data-view="overview"]').click();
+  await page.reload();
+  const card = page.locator('.ov-sec.setup');
+  await expect(card).toContainText("weren't set up, because the password prompt was cancelled");
+  await expect(card).not.toContainText('failed last time');
+  await snap(page, 'setup-password-cancelled', card);
+  await expect(card.locator('[data-setupfix="domains"]')).toContainText('Try again');
+  await card.locator('[data-setupfix="domains"]').click();
+  await expect.poll(() => runs).toBe(1);
+  for (const m of ['setup.status', 'setup.run']) await page.unroute('**/__call/' + m);
+});

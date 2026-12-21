@@ -356,7 +356,7 @@ async function loadSetup() {
   trackSetup(prev, S.setup);
   if (was && S.setup && !S.setup.running) { // a fix just finished: say how it went and check again
     const bad = Object.entries(S.setup.results || {}).filter(([, v]) => v !== 'ok' && v !== 'opened');
-    if (S.setup.stopped) toast('Setup stopped'); else toast(bad.length ? `Setup finished, but ${bad.map(([k]) => k).join(', ')} didn’t work; see Overview` : 'Everything is installed and repaired', bad.length ? 'warn' : 'ok');
+    if (S.setup.stopped) toast('Setup stopped'); else toast(bad.length ? `Setup finished, but ${bad.map(([k, v]) => setupCancelled(v) ? v : `${k} didn’t work`).join(', ')}; see Overview` : 'Everything is installed and repaired', bad.length ? 'warn' : 'ok');
     command('doctor', { quiet: true });
   }
 }
@@ -738,6 +738,7 @@ function activityRows(items, empty) {
     return `<div class="ov-row"><span class="avatar ${a.client}" title="${who}">${ch}</span><span class="ov-title">${esc(describe(a))}${a.n > 1 ? ` ×${a.n}` : ''}</span>
       <span class="note">${who}</span>${a.error ? '<span class="chip warn">failed</span>' : ''}<span class="spacer"></span><span class="note" title="${esc(new Date(a.time).toLocaleString())}">${ago(a.time)}</span></div>`; }).join('');
 }
+const setupCancelled = (r) => /password prompt was cancelled/.test(r || '');
 // Setup: what LocalSites needs from Homebrew and isn't there or is broken, fixed with one click.
 function setupCard() {
   const su = S.setup; if (!su) return '';
@@ -756,14 +757,14 @@ function setupCard() {
       <button class="btn sm" data-setupfix="${esc(i.id)}">${icon.wrench}Set up</button></div>`).join('')}</section>`;
   if (!su.items.length) return failed.length ? `<section class="ov-sec setup"><div class="setup-h"><span class="bad">${icon.alertCircle}</span><div><h2>Some fixes didn’t finish</h2>
     ${failed.map(([k, v]) => `<p class="note">${esc(k)}: ${esc(v)}</p>`).join('')}</div><span class="spacer"></span>${UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' })}</div>
-    <div class="form-row">${failed.map(([k]) => `<button class="btn sm" data-setupfix="${esc(k)}">${icon.rotateCcw}Retry ${esc(k)}</button>`).join('')}</div></section>` : '';
+    <div class="form-row">${failed.map(([k, v]) => `<button class="btn sm" data-setupfix="${esc(k)}">${icon.rotateCcw}${setupCancelled(v) ? 'Try again' : `Retry ${esc(k)}`}</button>`).join('')}</div></section>` : '';
   const need = su.items.filter(i => i.required).length, pw = su.items.some(i => i.password);
   const title = need ? `${need === 1 ? 'One thing needs' : `${need} things need`} fixing before every project can run` : 'LocalSites can fix these for you';
   return `<section class="ov-sec setup"><div class="setup-h"><span class="${need ? 'bad' : 'note'}">${icon.alertCircle}</span><div><h2>${esc(title)}</h2>
     ${su.stopped ? `<p class="note setup-stopped">Stopped. Installed: ${esc((su.done || []).join(', ') || 'nothing')}. Not done: ${esc((su.not_done || []).join(', ') || 'nothing')}.</p>` : ''}
     <p class="note">${su.items.every(i => i.kind === 'system') ? 'One click sets this up' : 'One click installs or repairs everything below with Homebrew'}${pw ? (isMac ? '. macOS asks for your Mac password once' : '. It asks for your password once') : ''}.</p></div></div>
     ${su.items.map(i => `<div class="ov-row su-row"><span class="chip">${{ repair: 'Repair', system: 'Set up' }[i.kind] || 'Install'}</span><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${esc(i.why)}</span></span>
-      ${res[i.id] && res[i.id] !== 'ok' ? `<span class="bad note" title="${esc(res[i.id])}">failed last time</span><button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}Retry</button>` : ''}</div>`).join('')}
+      ${res[i.id] && res[i.id] !== 'ok' ? `<span class="bad note" title="${esc(res[i.id])}">${setupCancelled(res[i.id]) ? esc(res[i.id]) : 'failed last time'}</span><button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}${setupCancelled(res[i.id]) ? 'Try again' : 'Retry'}</button>` : ''}</div>`).join('')}
     <details class="setup-cmds"><summary class="note">Commands it runs</summary><pre class="mini">${esc(su.items.flatMap(i => i.steps).join('\n'))}</pre></details>
     <div class="form-row">${UI.btn(need ? 'Fix everything' : 'Fix these', { ic: 'wrench', kind: 'primary', attrs: 'data-cmd="setuprun"' })}${failed.length ? UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' }) : ''}</div></section>`;
 }

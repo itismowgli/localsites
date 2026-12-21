@@ -31,6 +31,8 @@ end run`
 	return "pkexec", append([]string{"/bin/sh", "-c", script, "sh"}, args...)
 }
 
+var errPasswordCancelled = errors.New("the password prompt was cancelled")
+
 // runAdmin runs script as root (replaced in tests). The output is returned for checks such as "TRUSTED".
 var runAdmin = func(ctx context.Context, prompt, script string, args ...string) (string, error) {
 	name, argv := adminCommand(goruntime.GOOS, prompt, script, args...)
@@ -41,7 +43,7 @@ var runAdmin = func(ctx context.Context, prompt, script string, args ...string) 
 	text := strings.TrimSpace(string(out))
 	switch {
 	case strings.Contains(text, "-128"), strings.Contains(text, "Request dismissed"), strings.Contains(text, "Not authorized"):
-		return text, errors.New("the password prompt was cancelled")
+		return text, errPasswordCancelled
 	case goruntime.GOOS == "linux" && (errors.Is(err, exec.ErrNotFound) || strings.Contains(text, "No session for cookie") || strings.Contains(text, "no authentication agent")):
 		return text, errors.New("this computer can't show a password prompt here (no polkit agent). Run it in a terminal instead: sudo sh -c " + shellQuote(script) + " sh " + strings.Join(quoteAll(args), " "))
 	}

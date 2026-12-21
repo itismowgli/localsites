@@ -174,3 +174,22 @@ func TestStopSetupEndsAfterTheRunningStep(t *testing.T) {
 		t.Fatalf("ran %v state %+v", ran, e.setup)
 	}
 }
+
+func TestCancelledPasswordPromptSaysWhatWasNotSetUp(t *testing.T) {
+	e := &Engine{P: paths.Paths{Logs: t.TempDir()}}
+	oldApply, oldExec, oldDom := setupApply, setupExec, setupDomains
+	defer func() { setupApply, setupExec, setupDomains = oldApply, oldExec, oldDom }()
+	setupApply = func(*Engine) {}
+	setupExec = func(context.Context, string, []string, io.Writer) error { return nil }
+	setupDomains = func(context.Context, domainsStep) error { return errPasswordCancelled }
+	items := []planItem{
+		{SetupItem: SetupItem{ID: "domains", Title: ".test domains and HTTPS"}, steps: []step{{label: "set up", domains: &domainsStep{}}}},
+		{SetupItem: SetupItem{ID: "httpd", Title: "Apache"}, steps: []step{{label: "install", brew: []string{"install", "httpd"}}}},
+	}
+	e.setup.running, e.setup.results = true, map[string]string{}
+	e.runSetup("/bin/false", t.TempDir(), items)
+	r := e.setup.results
+	if r["domains"] != ".test domains and HTTPS weren't set up, because the password prompt was cancelled" || r["httpd"] != "ok" {
+		t.Fatalf("results %v", r)
+	}
+}

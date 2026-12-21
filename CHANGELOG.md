@@ -29,6 +29,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - An approval you didn't answer in time is kept in Notifications as "Missed: …" with the time, so you can see what was asked and ask again
 - Stop sharing asks first: the link stops working at once, and sharing again gives a new link
 - Disconnecting Zed, whose settings are kept by hand, shows the exact lines to remove and where they are, with a Copy button, instead of an error
+- A password prompt you cancel during setup says exactly what wasn't set up and why, with Try again, and nothing is marked done that wasn't
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 

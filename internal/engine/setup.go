@@ -425,7 +425,7 @@ var setupChown = func(ctx context.Context, paths []string) error {
 	_, err := runAdmin(ctx, "LocalSites needs your password to fix file permissions in Homebrew, so it can repair PHP.",
 		`owner="$1"; shift; exec chown -R "$owner" "$@"`, append([]string{owner}, paths...)...)
 	if err != nil {
-		return fmt.Errorf("couldn't change file owners: %v", err)
+		return fmt.Errorf("couldn't change file owners: %w", err)
 	}
 	return nil
 }
@@ -548,7 +548,13 @@ func (e *Engine) runSetup(brew, prefix string, items []planItem) {
 			break
 		}
 		e.setup.mu.Lock()
-		if failed != nil {
+		if errors.Is(failed, errPasswordCancelled) { // say what wasn't done and why, so Try again makes sense
+			verb := "wasn't"
+			if it.ID == "domains" {
+				verb = "weren't"
+			}
+			e.setup.results[it.ID] = fmt.Sprintf("%s %s set up, because the password prompt was cancelled", it.Title, verb)
+		} else if failed != nil {
 			e.setup.results[it.ID] = failed.Error()
 		} else {
 			e.setup.results[it.ID] = "ok"
