@@ -85,6 +85,9 @@ async function setup(home, started) {
   const env = { ...process.env, LOCALSITES_REPORT_DSN: `http://testkey@127.0.0.1:${sentry.address().port}/1`, LOCALSITES_UPDATE_FEED: `http://127.0.0.1:${feed.address().port}/releases`, LOCALSITES_HOME: home, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1', LOCALSITES_SECRETS: 'file', LOCALSITES_NO_BREW: '1', LOCALSITES_TRASH_DIR: path.join(home, 'trash'), LOCALSITES_DEVUI_ADDR: `127.0.0.1:${ui}`, LOCALSITES_DEVUI_TOKEN: token,
     LOCALSITES_LAUNCHAGENTS_DIR: path.join(home, 'launchagents'),
     LOCALSITES_DEVUI_DIR: path.join(root, 'desktop', 'frontend', 'dist') };
+  // Programs that aren't the app wait for the person at the gate: the sandbox allows the two it uses (devui, and node for the teardown)
+  const allow = (p) => { const rp = fs.realpathSync(p); return { id: 'path:' + rp, name: path.basename(rp), path: rp, verified: false, allowed: true, secrets: true, added: new Date().toISOString(), last_used: new Date().toISOString() }; };
+  fs.writeFileSync(path.join(home, 'connectors.json'), JSON.stringify([allow(path.join(root, 'bin', 'devui')), allow(process.execPath)]), { mode: 0o600 });
   const devui = spawn(path.join(root, 'bin', 'devui'), [path.join(root, 'bin', 'localsites')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started(devui);
   devui.stderr.on('data', d => process.env.LS_DEBUG && process.stderr.write(d));
