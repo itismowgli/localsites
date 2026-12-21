@@ -2802,6 +2802,7 @@ function showDbMenu(anchor, kind, name) {
   const item = (act, ic, label, extra = '') => `<button data-dbact="${act}|${kind}|${esc(name)}" ${extra}>${icon[ic] || ic}${label}</button>`;
   menuAt(anchor, [
     kind === 'mysql' && d.owner ? item('connect', 'plugZap', 'Connect settings…') : '',
+    kind === 'mysql' && d.owner ? item('renew', 'key', 'Renew login…') : '',
     ...apps.map(a => `<button data-dbopenin="${esc(name)}|${esc(a.id)}">${icon.external}Open in ${esc(a.name)}</button>`),
     kind === 'pg' ? item('copyurl', 'copy', 'Copy connection URL') : '',
     '<hr>',
@@ -2811,10 +2812,32 @@ function showDbMenu(anchor, kind, name) {
     item('duplicate', 'copy', 'Duplicate…'), item('empty', 'eraser', 'Empty…'), item('drop', 'trash', 'Delete…', 'class="danger"'),
   ].join('').replace(/^<hr>|<hr>(?=<hr>)/g, ''));
 }
+// Renew a database's login: asks first, can write the new login into a project's .env, then shows it
+async function renewLoginDialog(name) {
+  const opts = ['<option value="">No project</option>', ...topSites().map(x => `<option value="${esc(x.folder)}">${esc(x.folder)}</option>`)].join('');
+  const p = dialog(`<h3>Renew the login for ${esc(name)}?</h3>
+    <p class="note">The login gets a new password and the old one stops working. A site that still uses the old one can’t reach the database until its settings have the new one.</p>
+    <label class="note" for="rnProj">Write it into a project’s .env</label>
+    <select class="input" id="rnProj" style="width:100%;margin-top:6px">${opts}</select>
+    <p class="note" id="rnErr" role="alert" hidden style="margin-top:10px;color:var(--danger)"></p>
+    <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" data-rn="go">Renew login</button></div>`);
+  const box = $('#keysDialog');
+  box.querySelector('[data-rn]').onclick = async (e) => {
+    const b = e.currentTarget, folder = $('#rnProj').value, err = $('#rnErr'); err.hidden = true; b.disabled = true;
+    try {
+      const r = await bridge.call('db.renew_login', folder ? { name, folder } : { name });
+      box.querySelector('[data-dlg="cancel"]').click();
+      toast([`New login for ${name} saved`, r.changed?.length ? '.env updated (a backup was made)' : '', r.note || ''].filter(Boolean).join('\n'));
+      return mysqlConnectDialog(name);
+    } catch (x) { err.textContent = x.message || String(x); err.hidden = false; b.disabled = false; }
+  };
+  return p;
+}
 async function dbAction(action, kind, name) {
   const api = kind === 'pg' ? 'pg' : 'db', label = name, after = async () => { await loadDBs(); render(); };
   switch (action) {
     case 'connect': return mysqlConnectDialog(name);
+    case 'renew': return renewLoginDialog(name);
     case 'copyurl': { const port = (S.status?.addons || []).find(a => a.id === 'postgres')?.port || 5433; await act(() => bridge.copy(`postgresql://postgres@127.0.0.1:${port}/${name}`)); return toast('Connection URL copied'); }
     case 'export': return exportFlow(label, name, (o) => bridge.call(api + '.export', { name, ...o }));
     case 'import': if (await importFlow(label, `A backup of ${name} is made first, so you can undo this from Backups.`, (file) => bridge.call(api + '.import', { name, file }))) await after(); return;
@@ -3698,7 +3721,12 @@ function mysqlSnippets(c) {
 async function mysqlConnectDialog(dbName = '') {
   if (!S.settings) await act(loadSettings);
   let c = { host: '127.0.0.1', port: S.settings?.mysql_port || 3306, socket: S.settings?.mysql_socket || '', database: '', user: '', password: '' };
-  if (dbName) { const r = await act(() => bridge.call('db.credentials', { name: dbName }), 'Login'); if (!r) return; c = { ...c, ...r }; }
+  if (dbName) {
+    try { c = { ...c, ...await bridge.call('db.credentials', { name: dbName }) }; } catch (e) {
+      if (unloading) return;
+      return void toast('Login: ' + (e.message || e), 'err', /no longer has the password/.test(e.message) ? { label: 'Renew login…', attrs: `data-dbrenew="${esc(dbName)}"` } : null);
+    }
+  }
   const items = mysqlSnippets(c);
   let curS = store.get('mysqlStack', 'Laravel'); if (!items.some(x => x[0] === curS)) curS = items[0][0];
   let reveal = false;
@@ -4671,7 +4699,7 @@ document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e
 const CLICKABLE = ['vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
-  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
+  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'dbrenew', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
 // whatever is underneath (a row, a tab, a button).
 let swallowClick = false;
@@ -4730,6 +4758,7 @@ document.addEventListener('click', async (e) => {
   if (d.dbopen) return openDatabase('localsites', d.dbopen);
   if (d.pgopen) { S.data.conns = await act(() => bridge.call('data.connections')) || S.data.conns; return openDatabase(pgConnID(d.pgopen), 'public'); }
   if (d.dbmore) { e.stopPropagation(); const [kind, name] = d.dbmore.split('|'); return showDbMenu(t, kind, name); }
+  if (d.dbrenew) return renewLoginDialog(d.dbrenew);
   if (d.dbact) { $('#menu').classList.remove('open'); const [a, kind, name] = d.dbact.split('|'); return dbAction(a, kind, name); }
   if (d.dataconn) return openDatabase(d.dataconn, '');
   // project filters & display

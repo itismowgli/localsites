@@ -210,7 +210,7 @@ func run(c *api.Client, a []string) error {
 			return nil
 		})
 	case "db":
-		if err := need(2, "db list|create|backup|credentials <name>"); err != nil {
+		if err := need(2, "db list|create|backup|credentials|renew-login <name>"); err != nil {
 			return err
 		}
 		switch a[1] {
@@ -221,6 +221,18 @@ func run(c *api.Client, a []string) error {
 				return err
 			}
 			return show(c, "db."+a[1], map[string]any{"name": a[2]}, printJSON)
+		case "renew-login":
+			// localsites db renew-login <name> [--project <folder>]
+			if err := need(3, "db renew-login <name> [--project <folder>]"); err != nil {
+				return err
+			}
+			p := map[string]any{"name": a[2]}
+			if len(a) == 5 && a[3] == "--project" {
+				p["folder"] = a[4]
+			} else if len(a) != 3 {
+				return errors.New("usage: db renew-login <name> [--project <folder>]")
+			}
+			return show(c, "db.renew_login", p, printJSON)
 		}
 	case "import":
 		return importCmd(c, a[1:])

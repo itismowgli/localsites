@@ -1637,3 +1637,87 @@ func TestMySQLSleepsWhenIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRenewDatabaseLogin(t *testing.T) {
+	ev := setup(t)
+	if _, ok := lsruntime.MySQL(); !ok {
+		missing(t, "MySQL 8.4 not installed")
+	}
+	login := func(user, pw string) error {
+		cfg := mysql.NewConfig()
+		cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = user, pw, "unix", ev.e.P.Socket("mysql"), "renewdb"
+		db, err := sql.Open("mysql", cfg.FormatDSN())
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		return db.Ping()
+	}
+	c, err := ev.e.CreateDatabase("renewdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPW := c.Password
+	if err := login(c.User, oldPW); err != nil {
+		t.Fatal(err)
+	}
+
+	// A lost saved password says what to do, then renewing fixes it
+	_ = ev.e.Secrets.Delete("db-renewdb")
+	if _, err := ev.e.DatabaseCredentials("renewdb"); err == nil || !strings.Contains(err.Error(), "Renew it in Databases") {
+		t.Fatalf("lost login not explained: %v", err)
+	}
+	n, err := ev.e.RenewDatabaseLogin("renewdb")
+	if err != nil || n.Password == "" || n.Password == oldPW {
+		t.Fatalf("renew: %v %+v", err, n)
+	}
+	if err := login(n.User, n.Password); err != nil {
+		t.Fatalf("new password: %v", err)
+	}
+	if err := login(n.User, oldPW); err == nil {
+		t.Fatal("old password still works")
+	}
+	if got, err := ev.e.DatabaseCredentials("renewdb"); err != nil || got.Password != n.Password {
+		t.Fatalf("saved login: %v", err)
+	}
+
+	// With a project: the Laravel .env gets the new password; the result never carries it
+	write(t, filepath.Join(ev.sites, "hello", ".env"), "APP_NAME=x\nDB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=renewdb\nDB_USERNAME=root\nDB_PASSWORD=stale\n")
+	r, err := ev.e.RenewAndConnect("renewdb", "hello")
+	if err != nil || len(r.Changed) == 0 {
+		t.Fatalf("renew with project: %v %+v", err, r)
+	}
+	cur, _ := ev.e.Secrets.Get("db-renewdb")
+	b, _ := os.ReadFile(filepath.Join(ev.sites, "hello", ".env"))
+	if !strings.Contains(string(b), "DB_PASSWORD="+cur) || strings.Contains(string(b), "stale") {
+		t.Fatalf(".env after renew:\n%s", b)
+	}
+	if j, _ := json.Marshal(r); strings.Contains(string(j), cur) {
+		t.Fatal("result carries the password")
+	}
+	if err := login(n.User, cur); err != nil {
+		t.Fatalf("login after project renew: %v", err)
+	}
+
+	// A login MySQL doesn't know: the ALTER fails and the saved password stays as it was
+	adm := ev.adminDB(t)
+	defer adm.Close()
+	for _, h := range []string{"localhost", "127.0.0.1"} {
+		if _, err := adm.Exec("DROP USER '" + n.User + "'@'" + h + "'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ev.e.RenewDatabaseLogin("renewdb"); err == nil || !strings.Contains(err.Error(), "no LocalSites login") {
+		t.Fatalf("missing user: %v", err)
+	}
+	if got, _ := ev.e.Secrets.Get("db-renewdb"); got != cur {
+		t.Fatal("old secret not restored")
+	}
+	_ = ev.e.Secrets.Delete("db-renewdb")
+	if _, err := ev.e.RenewDatabaseLogin("renewdb"); err == nil {
+		t.Fatal("renewed a login that doesn't exist")
+	}
+	if _, err := ev.e.Secrets.Get("db-renewdb"); err == nil {
+		t.Fatal("new secret left behind")
+	}
+}
