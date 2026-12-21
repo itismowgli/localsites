@@ -292,7 +292,7 @@ func windowsPlan(installed func(id string) bool, users map[string]int) (out []pl
 			continue
 		}
 		if p.OnUse {
-			p.Why += fmt.Sprintf(" · %d project(s) use it", n)
+			p.Why += map[bool]string{true: " · 1 project uses it", false: fmt.Sprintf(" · %d projects use it", n)}[n == 1]
 			p.Require = true
 		}
 		label := fmt.Sprintf("download %s from %s (%d MB), check it and unpack it", p.Title, p.Maker, (p.Size+500_000)/1_000_000)

@@ -161,14 +161,12 @@ func (s ApacheSite) php() string {
 `, url, url, filepath.ToSlash(s.CGI), filepath.ToSlash(s.CGIIni), filepath.ToSlash(filepath.Dir(s.CGI)))
 }
 
-// cgiGuard refuses query strings that php-cgi would read as options (CVE-2024-4577: a soft hyphen as "-d", or a
-// query without "=" that starts with "-"), before PHP runs. It sits in the virtual host, so it runs before the
-// project's own .htaccess rewrites, which have their own settings.
+// cgiGuard refuses query strings that php-cgi would read as options (CVE-2024-4577), before PHP runs. php-cgi
+// reads options only from a query without "=", split on "+": a word starting with "-", or with a soft hyphen
+// that Windows turns into one. It sits in the virtual host, so a project's own .htaccess can't switch it off.
 const cgiGuard = `    RewriteEngine On
-    RewriteCond %{QUERY_STRING} ^%ad [NC]
-    RewriteRule ^ - [F]
     RewriteCond %{QUERY_STRING} ^[^=]*$
-    RewriteCond %{QUERY_STRING} %2d|%ad|\- [NC]
+    RewriteCond %{QUERY_STRING} (^|\+)(-|%2d|%ad|%c2%ad) [NC]
     RewriteRule ^ - [F]
 `
 

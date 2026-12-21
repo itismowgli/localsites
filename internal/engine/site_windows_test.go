@@ -142,8 +142,10 @@ func TestRealSites(t *testing.T) {
 			t.Errorf("%s: %d %.80q, want 403", url, code, body)
 		}
 	}
-	if code, body := get("https://old.test/index.php?page=a-b"); code != 200 { // an ordinary address with "-" still works
-		t.Errorf("an ordinary address: %d %.80q", code, body)
+	for _, url := range []string{"https://old.test/index.php?page=a-b", "https://old.test/index.php?my-page"} { // ordinary addresses with "-" still work
+		if code, body := get(url); code != 200 {
+			t.Errorf("%s: %d %.80q, want 200", url, code, body)
+		}
 	}
 
 	// PHP 7.4 logs in to MySQL 8.4 first, before anything else has, so no login is cached

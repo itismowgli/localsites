@@ -7,7 +7,7 @@ import (
 
 func TestApacheCGIGuard(t *testing.T) {
 	win := ApacheSite{Folder: "a", CGI: `C:\php\php-cgi.exe`, CGIIni: `C:\php.ini`}.php()
-	for _, want := range []string{"RewriteEngine On", `^%ad [NC]`, `^[^=]*$`, `%2d|%ad|\-`, "[F]"} {
+	for _, want := range []string{"RewriteEngine On", `^[^=]*$`, `(^|\+)(-|%2d|%ad|%c2%ad) [NC]`, "[F]"} {
 		if !strings.Contains(win, want) {
 			t.Errorf("Windows output misses %q:\n%s", want, win)
 		}
