@@ -35,7 +35,8 @@ var windowsLaunchers = map[string]bool{"cmd": true, "powershell": true, "pwsh": 
 func launcherName(path, goos string) bool {
 	if goos == "windows" { // filepath.Base only splits on the running OS's separator
 		base := strings.ToLower(path[strings.LastIndexAny(path, `\/`)+1:])
-		return windowsLaunchers[strings.TrimSuffix(base, ".exe")]
+		base = strings.TrimSuffix(base, ".exe")
+		return windowsLaunchers[base] || launcherNames[base] // Unix shells too: Git Bash and MSYS have zsh and fish
 	}
 	return launcherNames[filepath.Base(path)]
 }
