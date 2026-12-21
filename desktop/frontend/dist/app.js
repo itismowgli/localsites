@@ -348,7 +348,16 @@ function showKeys() {
 }
 
 /* -------------------------------------------------------------------- data */
-async function loadStatus() { S.status = await bridge.call('status'); }
+async function loadStatus() { S.status = await bridge.call('status'); recheckDoctor(); }
+// Doctor results taken while services were still starting are stale once they are up: on Overview, check again
+// (quietly) when any service's running state differs from when Doctor last ran, at most once every 10 s.
+const serviceSig = () => { const s = S.status; return s ? JSON.stringify([s.front_door_running, s.apache?.running, s.mysql?.running, s.nginx?.running, (s.php || []).map(p => p.running)]) : ''; };
+function recheckDoctor() {
+  if (cur().view !== 'overview' || !S.doctor || S.doctorBusy || S.doctorSig == null || serviceSig() === S.doctorSig) return;
+  const wait = 10000 - (Date.now() - (S.doctorAt || 0));
+  if (wait > 0) { clearTimeout(recheckDoctor.t); recheckDoctor.t = setTimeout(recheckDoctor, wait); return; }
+  command('doctor', { quiet: true });
+}
 async function loadSites() { S.sites = await bridge.call('sites.list') || []; }
 async function loadSetup() {
   const was = S.setup?.running, prev = S.setup;
@@ -469,6 +478,7 @@ function onEnter(view) {
   if (view === 'logs') loadLog();
   if (view === 'doctor' && !S.doctor && !S.doctorBusy) command('doctor');
   if (view === 'overview' && !S.doctor && !S.doctorBusy) command('doctor', { quiet: true });
+  if (view === 'overview') recheckDoctor();
   if (view === 'overview') act(async () => { await loadProblems(); if (cur().view === 'overview') renderView(); });
   if (view === 'overview') { loadUptime(); if (!S.agents) act(async () => { S.agents = await bridge.call('agents.list') || []; if (cur().view === 'overview') renderView(); }); }
   if (view === 'agent') setTimeout(() => $('#agentInput')?.focus(), 30);
@@ -5348,12 +5358,12 @@ async function command(cmd, opts = {}) {
     }
     case 'doctor': {
       if (S.doctorBusy) return;
-      S.doctorBusy = true; S.doctorAt = Date.now(); if (cur().view === 'doctor') { renderHead(); if (S.doctor) renderView(); }
+      S.doctorBusy = true; S.doctorAt = Date.now(); S.doctorSig = serviceSig(); if (cur().view === 'doctor') { renderHead(); if (S.doctor) renderView(); }
       S.doctor = await act(() => bridge.call('doctor')) || [];
       S.doctorBusy = false; S.doctorTook = Date.now() - S.doctorAt; S.doctorWhen = new Date().toISOString();
       const fails = S.doctor.filter(c => c.status === 'fail').length;
       if (!opts.quiet && cur().view !== 'doctor') toast(fails ? `Doctor found ${fails} problem(s)` : 'Doctor: all good', fails ? 'err' : 'ok');
-      return render();
+      render(); return recheckDoctor();
     }
     case 'termsetup': { const r = await act(() => bridge.call('terminal.setup'), 'Terminal setup'); if (r) { S.terminal = await bridge.call('terminal.status'); renderView(); } return; }
     case 'bundle': { const r = await act(() => bridge.call('debug.bundle')); if (r) toast('Debug bundle saved (passwords removed):\n' + r.file); return; }
