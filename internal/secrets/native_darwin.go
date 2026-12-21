@@ -33,6 +33,7 @@ static int lsFixedCert(void) {
 // A prompt would hang the background service and surprise the CLI: turn every one into an error.
 // The setting is process-wide.
 static void lsNoPrompt(void) { SecKeychainSetUserInteractionAllowed(false); }
+static void lsPrompt(void) { SecKeychainSetUserInteractionAllowed(true); }
 
 // path "" means the default (login) keychain; only tests pass a file.
 static OSStatus lsOpen(const char *path, SecKeychainRef *kc) {
@@ -132,6 +133,13 @@ func newNative() nativeBackend {
 	return nativeKC{}
 }
 
+// withPrompts lets macOS ask the person during fn (the app only, after it has explained why).
+func withPrompts(fn func()) {
+	C.lsPrompt()
+	defer C.lsNoPrompt()
+	fn()
+}
+
 func selfTrusted() bool { return C.lsFixedCert() == 1 }
 
 const (
@@ -144,14 +152,15 @@ const (
 
 // statusError describes a Security status without ever containing a secret.
 func statusError(what string, st C.OSStatus) error {
+	if st == errSecUserCanceled {
+		return fmt.Errorf("keychain: couldn't %s: %w", what, ErrAskDenied)
+	}
 	var why string
 	switch st {
 	case errSecAuthFailed:
 		why = "the keychain refused access to this item"
 	case errSecInteractionNotAll:
 		why = "the keychain is locked (unlock the login keychain in Keychain Access) or would need to ask you"
-	case errSecUserCanceled:
-		why = "cancelled"
 	default:
 		why = "the keychain failed"
 	}

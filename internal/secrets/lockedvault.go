@@ -11,7 +11,7 @@ import (
 
 var (
 	// ErrWaitingForApp: the vault key hasn't arrived. Not ErrNotFound: GetOrCreate must not make a new password.
-	ErrWaitingForApp = errors.New("your saved passwords are locked until LocalSites is open: open the LocalSites app")
+	ErrWaitingForApp = errors.New("your saved passwords are locked until the LocalSites app unlocks them: open LocalSites, and if it shows a note about passwords, follow it")
 	// ErrPasswordsLost: the vault file is gone though the key says it should be there.
 	ErrPasswordsLost = errors.New("your saved passwords can't be found: the file that held them is missing")
 )

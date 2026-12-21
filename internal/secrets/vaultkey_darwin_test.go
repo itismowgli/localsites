@@ -148,3 +148,25 @@ func TestAddThenDropVaultKey(t *testing.T) {
 		t.Fatalf("key lost: %v", err)
 	}
 }
+
+// AskForVaultKey never makes a key, returns the one the keychain holds, and reports Cancel as ErrAskDenied.
+func TestAskForVaultKey(t *testing.T) {
+	kc := throwawayKeychain(t)
+	if _, err := AskForVaultKey(kc); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no key: %v, want ErrNotFound", err)
+	}
+	if names, _ := vaultKeyNames(nativeKC{path: kc}); len(names) != 0 {
+		t.Fatal("asking made a key")
+	}
+	want, _, err := LoadOrCreateVaultKey(kc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := AskForVaultKey(kc)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("ask = %v", err)
+	}
+	if err := statusError("read x", errSecUserCanceled); !errors.Is(err, ErrAskDenied) {
+		t.Fatalf("cancel = %v, want ErrAskDenied", err)
+	}
+}

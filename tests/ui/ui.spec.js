@@ -2468,3 +2468,67 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   await expect(page.locator('.settings .page h2')).toHaveText('Connections');
   for (const m of ['connectors.list', 'connectors.update', 'connectors.remove', 'connectors.reset', 'approvals.list', 'approvals.decide']) await page.unroute('**/__call/' + m);
 });
+
+// Saved passwords the app can't read (desktop/vault.go): one note above the page, with a button that asks macOS.
+async function vaultPage(browser, state, unlock) {
+  const ctx = await browser.newContext({ storageState: path.join(process.env.LS_RUN, 'lsui-auth.json') });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => { throw e; });
+  await page.addInitScript(([st, un]) => {
+    window.__ev = {};
+    window.runtime = { EventsOn: (n, f) => { window.__ev[n] = f; } };
+    window.go = { main: { App: {
+      Call: async (m, p) => { const r = await fetch('/__call/' + m, { method: 'POST', body: p }); const t = await r.text(); if (!r.ok) throw new Error(JSON.parse(t).error); return t; },
+      SetDragRegions: () => {}, LogUI: () => {}, Executable: async () => '/x', CopyText: async () => {}, SetWindowColour: () => {},
+      TakeNotice: async () => [], VaultState: async () => st,
+      UnlockVault: () => new Promise((ok, no) => { window.__unlock = { ok, no }; }),
+    } } };
+  }, [state]);
+  await page.goto('/#projects');
+  return { ctx, page };
+}
+
+test('vault note: locked shows Unlock…, and unlocking hides it with a toast', async ({ browser }) => {
+  const { ctx, page } = await vaultPage(browser, 'locked');
+  const note = page.locator('#view .callout');
+  await expect(note).toContainText('Your saved passwords are locked');
+  await expect(note).toContainText('LocalSites never sees what you type.');
+  const dir = process.env.LS_SHOTS;
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const n = await note.boundingBox(), below = await page.locator('#view .plist, #view .pbar, #view > :not(.callout)').first().boundingBox();
+    console.log(scheme, 'note', n.x, n.x + n.width, 'next', below.x, below.x + below.width);
+    if (dir) await page.screenshot({ path: path.join(dir, `vault-locked-${scheme}.png`) });
+  }
+  await note.getByRole('button', { name: 'Unlock…' }).click();
+  await expect(note.getByRole('button', { name: 'Waiting for macOS…' })).toBeDisabled();
+  await page.evaluate(() => { window.__unlock.ok(); window.__ev.vault(''); });
+  await expect(note).toHaveCount(0);
+  await expect(page.locator('#toasts')).toContainText('Saved passwords unlocked');
+  await ctx.close();
+});
+
+test('vault note: a refusal shows its message and the button works again', async ({ browser }) => {
+  const { ctx, page } = await vaultPage(browser, 'locked');
+  await page.getByRole('button', { name: 'Unlock…' }).click();
+  await page.evaluate(() => window.__unlock.no(new Error('macOS said no')));
+  await expect(page.locator('#view [role=alert]')).toHaveText('macOS said no');
+  await expect(page.getByRole('button', { name: 'Unlock…' })).toBeEnabled();
+  await ctx.close();
+});
+
+test('vault note: denied offers Try again; nothing shows when unlocked or in the browser', async ({ browser, page }) => {
+  const d = await vaultPage(browser, 'denied');
+  await expect(d.page.locator('#view .callout')).toContainText('Your saved passwords are still locked');
+  await expect(d.page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await d.page.evaluate(() => window.__ev.vault(''));
+  await expect(d.page.locator('#view .callout')).toHaveCount(0);
+  await d.ctx.close();
+  const u = await vaultPage(browser, '');
+  await expect(u.page.locator('#statusbar')).toContainText('Apache');
+  await expect(u.page.getByText('saved passwords')).toHaveCount(0);
+  await u.ctx.close();
+  await page.goto('/#projects');
+  await expect(page.locator('#statusbar')).toContainText('Apache');
+  await expect(page.getByText('saved passwords')).toHaveCount(0);
+});

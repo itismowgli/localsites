@@ -41,6 +41,19 @@ version, and permissions stay granted.
   user would be asked for folder permissions once more.
 - It doesn't replace an Apple Developer ID: a downloaded copy still needs Open Anyway the first time.
 
+## Once: keep the three keys behind a prompt
+
+The update key, the Linux package key and the certificate's private key are worth more than any one Mac:
+with them and our releases page, someone could ship a false update to every user. And since 1.10.0, an update
+signed with the certificate receives each user's password key without a prompt. So no program may read them
+silently. In Keychain Access, for `release-signing-key`, `package-signing-key` and the private key under
+**LocalSites Code Signing**: Get Info → Access Control → **Confirm before allowing access**, remove every app
+from the always-allowed list, Save.
+
+**A release now asks**: macOS shows a prompt when `tools/release` signs the update and the packages, and
+when `codesign` signs the app. Choose **Allow**, never Always Allow. A prompt at any other time means
+something else wants the keys: choose Deny.
+
 ## The release pattern
 
 Every release looks the same, so nothing stands out as different:

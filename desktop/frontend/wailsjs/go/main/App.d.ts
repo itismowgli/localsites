@@ -34,3 +34,7 @@ export function TakeNotice():Promise<Array<string>>;
 export function TitleBarDoubleClick():Promise<void>;
 
 export function ToggleFullscreen():Promise<void>;
+
+export function UnlockVault():Promise<void>;
+
+export function VaultState():Promise<string>;

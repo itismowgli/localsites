@@ -15,6 +15,9 @@ import (
 
 const vaultKeyPrefix = "vault-key-"
 
+// ErrAskDenied: the person pressed Deny or Cancel in macOS's prompt. Nothing was changed.
+var ErrAskDenied = errors.New("macOS didn't give LocalSites the key")
+
 // ErrKeyLocked: the keychain holds the vault key but won't hand it over. Never make a new key then.
 var ErrKeyLocked = errors.New("the vault key is in the keychain but can't be read")
 
@@ -145,4 +148,28 @@ func DropOtherVaultKeys(kcPath, keep string) error {
 		}
 	}
 	return nil
+}
+
+// AskForVaultKey reads the newest vault key and lets macOS ask the person for their OK (for a build that
+// didn't make the item: a manual reinstall, or a handover that failed). Only the app calls it, after its
+// note has said why the prompt comes. It never makes a key.
+func AskForVaultKey(kcPath string) ([]byte, error) {
+	newNative()
+	k := nativeKC{path: kcPath}
+	names, err := vaultKeyNames(k)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, ErrNotFound
+	}
+	var key []byte
+	withPrompts(func() {
+		for _, n := range names {
+			if key, err = readVaultKey(k, n); err == nil || errors.Is(err, ErrAskDenied) {
+				return
+			}
+		}
+	})
+	return key, err
 }

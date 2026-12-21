@@ -666,11 +666,30 @@ function renderStatus() {
     <button class="item" data-cmd="activitymenu" title="Recent activity">${icon.clock}</button>`);
 }
 
+// The saved passwords can't be read (see desktop/vault.go): one note above every page until the person unlocks them.
+function vaultNote() {
+  const st = S.vault;
+  if (st !== 'locked' && st !== 'denied') return '';
+  const locked = st === 'locked';
+  return `<div class="callout warn" style="margin:12px 20px 0">${icon.lock}<div><b>${locked ? 'Your saved passwords are locked' : 'Your saved passwords are still locked'}</b><br>${locked
+    ? 'This copy of LocalSites can’t open them yet. That happens after installing it by hand. When you press Unlock, macOS asks once for your Mac login password: choose Always Allow. LocalSites never sees what you type.'
+    : 'macOS didn’t give the OK, so nothing was changed. You can try again whenever you like.'}
+    ${S.vaultErr ? `<p class="note" role="alert">${esc(S.vaultErr)}</p>` : ''}
+    <div style="margin-top:8px">${S.vaultBusy ? UI.btn('Waiting for macOS…', { attrs: 'disabled' }) : UI.btn(locked ? 'Unlock…' : 'Try again', { attrs: 'data-vaultunlock' })}</div></div></div>`;
+}
+async function unlockVault() {
+  S.vaultBusy = true; S.vaultErr = ''; render();
+  try {
+    await window.go.main.App.UnlockVault();
+    S.vault = ''; toast('Saved passwords unlocked');
+  } catch (e) { S.vaultErr = String(e?.message || e); }
+  S.vaultBusy = false; render();
+}
 function renderView() {
   const fn = { overview: viewOverview, projects: viewProjects, databases: viewDatabases, data: viewData, agent: viewAgent, services: viewServices,
     logs: viewLogs, doctor: viewDoctor, import: viewImport, settings: viewSettings }[cur().view];
   const el = $('#view'), scroll = el.scrollTop, focusId = document.activeElement?.id, rbKeep = rbFocusKey();
-  if (!setHTML(el, fn())) return;
+  if (!setHTML(el, vaultNote() + fn())) return;
   el.scrollTop = scroll;
   rbRefocus(rbKeep, true); // rows reloading must not take the focus, or anything typed, from a rule
   if (focusId === 'agentInput') { const a = $('#agentInput'); if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); } }
@@ -4649,7 +4668,7 @@ document.addEventListener('change', (e) => {
 // The mouse's back button goes back inside the pane first, like Esc
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
-const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
+const CLICKABLE = ['vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
@@ -4694,6 +4713,7 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest(CLICK_SEL);
   if (!t) return;
   const d = t.dataset;
+  if (d.vaultunlock !== undefined) return unlockVault();
   if (t.id === 'tbSidebar') return toggleSidebar();
   if (t.id === 'tbBack') return goHistory(-1);
   if (t.id === 'tbFwd') return goHistory(1);
@@ -5747,6 +5767,12 @@ document.addEventListener('dblclick', (e) => {
   if (getComputedStyle(e.target).getPropertyValue('--wails-draggable').trim() !== 'drag') return;
   window.go?.main?.App?.TitleBarDoubleClick?.();
 });
+try {
+  if (window.go?.main?.App?.VaultState) {
+    window.go.main.App.VaultState().then(st => { S.vault = st; render(); }).catch(() => {});
+    window.runtime?.EventsOn?.('vault', st => { S.vault = st; render(); });
+  }
+} catch (_) { /* not in the desktop app */ }
 try { window.runtime?.EventsOn?.('menu', (cmd) => command(cmd)); } catch (_) { /* not in the desktop app */ }
 // A macOS notification (or its Open logs button) was clicked: open what it's about. The app keeps the press
 // until the page takes it, so one that woke a page unloaded to save memory isn't lost with the event.

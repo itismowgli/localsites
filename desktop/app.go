@@ -23,7 +23,10 @@ type App struct {
 	ctx    context.Context
 	mu     sync.Mutex
 	client *api.Client
-	life   lifecycle
+
+	vaultMu sync.Mutex
+	vaultSt string
+	life    lifecycle
 
 	noticeMu sync.Mutex
 	notice   []string // the last notification press the page hasn't taken yet: kind, ref, action
@@ -59,7 +62,7 @@ func (a *App) conn() (*api.Client, error) {
 		return nil, err
 	}
 	a.client = c.As("app")
-	handOverVaultKey(a.client)
+	a.handOverVaultKey(a.client)
 	return a.client, nil
 }
 
