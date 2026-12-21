@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,47 @@ func TestCallerTrust(t *testing.T) {
 		if tr != c.trusted || ask != c.askable {
 			t.Errorf("%s proven=%v canProve=%v: trusted=%v askable=%v", c.client, c.proven, c.canProve, tr, ask)
 		}
+	}
+}
+
+func TestCallerTrustWindowsRule(t *testing.T) {
+	for _, c := range []struct {
+		client  string
+		proven  bool
+		trusted bool
+	}{
+		{"cli", true, true},
+		{"cli", false, false}, // says "cli" but isn't LocalSites' own program
+		{"app", true, false},  // there is no Windows app
+		{"app", false, false},
+		{"devui", true, false},
+		{"mcp", true, false},
+	} {
+		tr, ask := callerTrustFor(c.client, c.proven, false, true)
+		if tr != c.trusted || ask {
+			t.Errorf("%s proven=%v: trusted=%v askable=%v", c.client, c.proven, tr, ask)
+		}
+	}
+}
+
+func TestWaitingList(t *testing.T) {
+	cs := &connectors{}
+	for i := 0; i < 25; i++ {
+		cs.addWaiting(Caller{ID: "path:/p" + strconv.Itoa(i), Name: "p"})
+	}
+	cs.addWaiting(Caller{ID: "path:/p24", Name: "p"}) // again: still one entry
+	if l := cs.waitList(); len(l) != maxWaiting || l[0].ID != "path:/p5" || l[len(l)-1].ID != "path:/p24" {
+		t.Errorf("list wrong: %d entries", len(l))
+	}
+	cs.waiting[0].At = time.Now().Add(-11 * time.Minute)
+	if l := cs.waitList(); len(l) != maxWaiting-1 {
+		t.Errorf("old entry kept: %d", len(l))
+	}
+	if _, ok := cs.takeWaiting("path:/p24"); !ok {
+		t.Error("entry not found")
+	}
+	if _, ok := cs.takeWaiting("path:/p24"); ok {
+		t.Error("entry answered twice")
 	}
 }
 

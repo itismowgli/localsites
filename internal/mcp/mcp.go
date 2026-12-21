@@ -150,7 +150,7 @@ func toolName(method string) string { return strings.ReplaceAll(method, ".", "_"
 
 func (s *Server) exposed(m api.Method) bool {
 	// only the person decides approvals; uptime is for the app's Overview
-	if m.Name == "methods" || m.Name == "approvals.decide" || m.Name == "approvals.revoke" || m.Name == "approvals.grants" || m.Name == "connectors.list" || m.Name == "connectors.update" || m.Name == "connectors.remove" || m.Name == "connections.allow" || m.Name == "uptime" {
+	if m.Name == "methods" || m.Name == "approvals.decide" || m.Name == "approvals.revoke" || m.Name == "approvals.grants" || m.Name == "connectors.list" || m.Name == "connectors.update" || m.Name == "connectors.remove" || m.Name == "connections.allow" || m.Name == "connections.waiting" || m.Name == "connections.answer" || m.Name == "uptime" {
 		return false
 	}
 	return !m.Sensitive || s.AllowSecrets

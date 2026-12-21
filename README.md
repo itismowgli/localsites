@@ -390,6 +390,7 @@ localsites db create shop                # database + its own login
 localsites db credentials shop --json    # for .env files and scripts
 localsites logs site-error shop
 localsites doctor                        # what's wrong, and how to fix it
+localsites connections                   # programs that may use LocalSites (Windows: `connections allow` answers the waiting ones)
 localsites check shop                    # follow one request end to end
 localsites call sites.update '{"folder":"shop","php":"8.5"}'   # any API method
 localsites use 8.3                       # PHP version of the project you are in

@@ -78,6 +78,10 @@ import (
 
 const gateOS = true
 
+const askInApp = true
+
+const provenCLIOnly = false
+
 var installedPrograms []string // the CLI is a link to the app, so the app's own file covers both
 
 func peerPID(c net.Conn) (int, error) {

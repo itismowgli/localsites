@@ -35,6 +35,12 @@ many calls arrive, 90 seconds, never "for a while"); the answer is kept in `conn
 (`connectors.list`, `connectors.update`, `connectors.remove`, the app only). Passwords and other secrets (methods marked
 `Sensitive`) go only to a program the person gave the Secrets permission; otherwise each call asks.
 
+On Windows there is no app to ask in (`askInApp` is false): a new program is refused at once and put on a waiting list in
+memory (20 entries, 10 minutes; `connections.waiting`), and the person answers in a terminal with `localsites connections
+allow` (`connections.answer`, the name and path come from the waiting entry). Only the CLI, proven by `peerIsSelf` (the
+peer's program file is LocalSites' own), is trusted there; "app" and "devui" are not. Neither request is offered to MCP.
+`localsites connections` lists the saved answers and `localsites connections remove <name or id>` forgets one.
+
 Limits: it stops programs LocalSites hasn't seen and scripts started by them (a script run by an allowed app is a program of
 its own, so it asks). It can't stop harmful software running as the person inside an allowed app. Linux knows programs by
 path only, so nothing is "verified" there. Windows has no gate yet.

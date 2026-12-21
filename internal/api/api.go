@@ -323,6 +323,8 @@ var Methods = []Method{
 	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
 	{Name: "connectors.reset", Description: "Forget every program, so each asks again next time (the app only)", Mutates: true},
 	{Name: "connections.allow", Description: "Let this program use LocalSites. It can then read your projects and ask for changes; risky changes still ask you each time"},
+	{Name: "connections.waiting", Description: "Programs that were turned away and wait to be let in, for `localsites connections allow` (Windows)"},
+	{Name: "connections.answer", Description: "Let a waiting program in, or drop it from the list (the command-line program only)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allow", Type: "boolean", Required: true}}},
 	{Name: "approvals.decide", Description: "Approve or deny a waiting request (the app only; agents can't)", Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "approve", Type: "boolean", Required: true}, {Name: "for_a_while", Type: "boolean", Description: "Also approve the same request from the same caller on the same project for 10 minutes (everyday actions only)"}}},
 	{Name: "apps.list", Description: "Editors, terminals, git apps, database apps and browsers installed on this computer (for open), and the default editor and terminal the person chose"},
 	{Name: "apps.default", Description: "Choose the default code editor or terminal for the Open buttons (app \"\" forgets the choice, \"ask\" asks every time). Only when the person asked for it", Mutates: true, Params: []Param{
@@ -475,6 +477,29 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			err = s.conn().remove(d.ID)
 			res = map[string]any{"ok": err == nil}
 		}
+	case method == "connections.waiting" || method == "connections.answer":
+		if !trusted {
+			err = errors.New("only the person using LocalSites can answer this, with `localsites connections allow` in a terminal")
+			break
+		}
+		if method == "connections.waiting" {
+			res = s.conn().waitList()
+			break
+		}
+		var d struct {
+			ID    string `json:"id"`
+			Allow bool   `json:"allow"`
+		}
+		_ = json.Unmarshal(body, &d)
+		w, ok := s.conn().takeWaiting(d.ID)
+		if !ok {
+			err = errors.New("that program isn't waiting any more; run the command again")
+			break
+		}
+		if d.Allow { // the name and path are the service's own, from when the program knocked
+			err = s.conn().decide(Caller{ID: w.ID, Name: w.Name, Path: w.Path}, true)
+		}
+		res = map[string]any{"ok": err == nil}
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
 	case !trusted && withoutBackup(body):
@@ -1289,7 +1314,16 @@ type callerKey struct{}
 // the service, is the app. A command typed in a terminal is no longer taken at its word (a program can give
 // itself a pretend terminal), but its person-only requests wait for Approve in the app instead of being
 // refused: askable. Without signatures (Linux, development builds) the caller's own name decides, as before.
+//
+// On Windows (provenCLIOnly) there is no app and no signature: only the CLI, proven by its program file, is trusted.
 func callerTrust(client string, proven, canProve bool) (trusted, askable bool) {
+	return callerTrustFor(client, proven, canProve, provenCLIOnly)
+}
+
+func callerTrustFor(client string, proven, canProve, cliOnly bool) (trusted, askable bool) {
+	if cliOnly {
+		return client == "cli" && proven, false
+	}
 	if !canProve {
 		return TrustedClient(client), false
 	}

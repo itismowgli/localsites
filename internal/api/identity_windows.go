@@ -12,8 +12,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// shortcut: the gate stays off until the terminal question exists (LS-325 slice 2).
-const gateOS = false
+const gateOS = true
+
+// askInApp: there is no Windows app yet, so the question is asked in a terminal (`localsites connections allow`).
+const askInApp = false
+
+// provenCLIOnly: on Windows only LocalSites' own command-line program counts as the person; a name is no proof.
+const provenCLIOnly = true
 
 // installedPrograms: there is no Windows installer yet.
 var installedPrograms []string

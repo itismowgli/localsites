@@ -20,8 +20,8 @@ import (
 
 func gateServer(t *testing.T) *Server {
 	t.Helper()
-	if !gateOS {
-		t.Skip("the gate is off on this system")
+	if !gateOS || !askInApp { // Windows asks in a terminal: see gate_windows_test.go
+		t.Skip("the gate is off, or asks somewhere else, on this system")
 	}
 	s := &Server{E: &engine.Engine{P: paths.Paths{Logs: t.TempDir(), Data: t.TempDir()}}, token: "tok"}
 	s.pending.onNotice = func(string, string, string) {}

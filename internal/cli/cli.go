@@ -11,6 +11,7 @@
 //	localsites shell-setup            make "php" and "composer" in your terminal follow the project
 //	localsites new <name> --type laravel|wordpress|nextjs|php|static | --git <url> | --folder <path>   a new project
 //	localsites worktree add|status|remove|prune|ls   a git worktree per branch, each at <branch>.<project address>
+//	localsites connections [allow|remove]   programs allowed to use LocalSites
 //	localsites call <method> '{"json":"params"}'   any API method (agents should use "localsites mcp")
 //
 // Add --json to any command for machine-readable output.
@@ -105,7 +106,7 @@ func Known(name string) bool {
 	case "status", "sites", "ls", "on", "off", "set", "use", "quit", "apply", "restart", "stop", "logs", "db",
 		"import", "open", "notices", "hide", "unhide", "hidden", "rename", "trash", "new", "worktree", "worktrees",
 		"apps", "methods", "version", "settings", "folders", "install", "connect-db", "restore-env", "doctor",
-		"setup", "check", "debug-bundle", "call", "which-php", "shell-setup", "help", "--json":
+		"setup", "check", "connections", "debug-bundle", "call", "which-php", "shell-setup", "help", "--json":
 		return true
 	}
 	return false
@@ -503,6 +504,8 @@ func run(c *api.Client, a []string) error {
 		return srv.Serve(os.Stdin, os.Stdout)
 	case "doctor":
 		return show(c, "doctor", nil, printChecks)
+	case "connections":
+		return connections(c, a[1:])
 	case "setup":
 		if len(a) > 1 && a[1] == "fix" {
 			return show(c, "setup.run", map[string]any{"ids": a[2:]}, printSetup)
@@ -967,6 +970,7 @@ func usage() {
   localsites doctor                      health check of everything, with fixes
   localsites setup [fix [id…]]           what's missing or broken in Homebrew (Apache, MySQL, PHP); fix installs and repairs it
   localsites check <folder>              test one project: DNS, PHP, database, HTTPS, certificate
+  localsites connections [allow | remove <name or id>]   programs that may use LocalSites; allow answers the waiting ones (Windows)
   localsites debug-bundle                zip of logs + configs (secrets removed) for bug reports
   localsites mcp [--allow-secrets]       MCP server for AI agents (stdio)
   localsites mcp config                  how to connect Claude Code, Claude Desktop, Cursor
