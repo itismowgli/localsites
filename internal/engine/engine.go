@@ -1387,7 +1387,7 @@ func (e *Engine) Log(kind, folder string, lines int) (string, error) {
 	default:
 		return "", errors.New("unknown log")
 	}
-	return tailFile(file, lines), nil
+	return e.redactor()(tailFile(file, lines)), nil
 }
 
 /* ---------------------------------------------------------------- helpers */

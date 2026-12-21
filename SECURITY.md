@@ -57,3 +57,5 @@ Limits: a program you have allowed can be misused by whatever runs inside it, an
 replaced on disk by another under the same path. Windows has no gate yet. The gate doesn't stop a program running
 as you from reading your files, including the service token, so it raises the bar rather than isolating you from
 your own account.
+
+Logs that agents read through MCP, the CLI or the API have known secret values cut out and replaced with `[secret NAME]`: the environment variables saved in LocalSites, and values of secret-looking names (password, secret, token, key) in each project's `.env` and `.env.local`. Limits: values shorter than 8 characters stay, passwords in the keychain are not yet included, and an agent that reads the log file on disk directly is not stopped.
