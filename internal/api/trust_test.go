@@ -31,7 +31,7 @@ func TestCallerTrust(t *testing.T) {
 		{"cli-script", false, false, false, false},
 	}
 	for _, c := range cases {
-		tr, ask := callerTrust(c.client, c.proven, c.canProve)
+		tr, ask := callerTrustFor(c.client, c.proven, c.canProve, false) // the Windows rule has its own test
 		if tr != c.trusted || ask != c.askable {
 			t.Errorf("%s proven=%v canProve=%v: trusted=%v askable=%v", c.client, c.proven, c.canProve, tr, ask)
 		}
@@ -200,7 +200,7 @@ func TestRevokeIsPersonOnly(t *testing.T) {
 	if _, out := call("mcp", "approvals.grants", `{}`); !strings.Contains(out, `"method":"db.import"`) {
 		t.Errorf("grants = %s", out)
 	}
-	if !canProveApp() { // without signatures the app is who it says it is (development builds, Linux)
+	if !canProveApp() && !provenCLIOnly { // without signatures the app is who it says it is (development builds, Linux)
 		if code, out := call("app", "approvals.revoke", `{"id":"g1"}`); code != 200 {
 			t.Fatalf("the app couldn't end an approval: %d %s", code, out)
 		}
