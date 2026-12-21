@@ -84,7 +84,7 @@ missing `SHA256SUMS`; use it after changing the template.
 2. Run the full test gate (`make test-all`).
 3. Merge into `master` and push. Start Docker Desktop (the Linux repositories are built in a container).
 4. `make release` (add `SECURITY=1` for a security fix, `BETA=1` for the beta channel). It:
-   - refuses to tag until GitHub's CI, Windows and "Known security holes" checks have passed on the commit;
+   - refuses to tag until GitHub's CI, Windows, "Known security holes" and "Linux package" checks have passed on the commit;
    - pushes the tag `vX.Y.Z`, which starts GitHub building the Linux programs (`.github/workflows/linux-packages.yml`);
    - builds and zips the Mac app (`ditto`, so the code signature and the `Resources/bin/localsites` symlink to the app binary survive);
    - waits for GitHub, downloads the Linux programs and packages them here as `.deb` and `.rpm` (nfpm), the `.rpm`

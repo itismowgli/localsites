@@ -73,7 +73,7 @@ func tag() error {
 }
 
 // releaseChecks are GitHub's checks that must have passed on a commit before it is released.
-var releaseChecks = []string{"CI", "Windows", "Known security holes"}
+var releaseChecks = []string{"CI", "Windows", "Known security holes", "Linux package"}
 
 type ghRun struct {
 	Name       string `json:"workflowName"`
