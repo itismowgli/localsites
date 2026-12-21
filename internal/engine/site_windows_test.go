@@ -50,6 +50,7 @@ func TestRealSites(t *testing.T) {
 	write("hello/.htaccess", "RewriteEngine On\nRewriteRule ^pretty$ index.php?via=rewrite [L]\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^app/ front.php [L]\n")
 	write("hello/front.php", `<?php echo implode(" ", [$_SERVER["REQUEST_URI"], $_SERVER["SCRIPT_NAME"], $_SERVER["PHP_SELF"], basename($_SERVER["SCRIPT_FILENAME"]), $_SERVER["HTTPS"] ?? "no", $_SERVER["REMOTE_ADDR"], $_SERVER["HTTP_HOST"]]);`)
 	write("hello/.env", "SECRET=never-served\n")
+	write("hello/.git/config", "never-served\n")
 	write("hello/post.php", `<?php echo $_POST["name"] . " " . strlen($_POST["big"]);`)
 	write("hello/slow.php", `<?php sleep(12); echo "done";`)
 	write("hello/ext.php", `<?php echo implode(" ", array_filter(["curl","fileinfo","gd","intl","mbstring","mysqli","openssl","pdo_mysql","pdo_sqlite","zip"], fn($e) => !extension_loaded($e))), "|", ini_get("memory_limit"), "|", php_ini_loaded_file();`)
@@ -118,6 +119,31 @@ func TestRealSites(t *testing.T) {
 		t.Errorf("post: %d %.200q", code, body)
 	}
 
+	// PHP 7.4 and 8.0 still read options from some addresses (CVE-2024-4577): Apache refuses those for every project
+	for _, url := range []string{"https://old.test/index.php?%ADd+allow_url_include%3d1+%ADd+auto_prepend_file%3dphp://input", "https://old.test/index.php?-s",
+		"https://old.test/index.php?a+%ADs", "https://old.test/index.php?%2ds", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads"} {
+		if code, body := get(url); code != 403 || strings.Contains(body, "<?php") || strings.Contains(body, "&lt;?php") {
+			t.Errorf("%s: %d %.80q, want 403", url, code, body)
+		}
+	}
+	if code, body := get("https://old.test/index.php?page=a-b"); code != 200 { // an ordinary address with "-" still works
+		t.Errorf("an ordinary address: %d %.80q", code, body)
+	}
+
+	// PHP 7.4 logs in to MySQL 8.4 first, before anything else has, so no login is cached
+	cr, err := e.CreateDatabase("old_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("old/public/db.php", fmt.Sprintf(`<?php $m = new mysqli("127.0.0.1", %q, %q, %q, %d); echo $m->query("SELECT 'db ok'")->fetch_row()[0];`, cr.User, cr.Password, cr.Database, cr.Port))
+	if code, body := get("https://old.test/db.php"); body != "db ok" {
+		t.Errorf("PHP 7.4 and MySQL: %d %.300q", code, body)
+	}
+	write("old/public/pdo.php", fmt.Sprintf(`<?php $p = new PDO("mysql:host=127.0.0.1;port=%d;dbname=%s", %q, %q); echo $p->query("SELECT 'pdo ok'")->fetchColumn();`, cr.Port, cr.Database, cr.User, cr.Password))
+	if code, body := get("https://old.test/pdo.php"); body != "pdo ok" {
+		t.Errorf("PHP 7.4 and MySQL through PDO: %d %.300q", code, body)
+	}
+
 	if _, body := get("https://hello.test/env.php"); body != "[] ok" {
 		t.Errorf("a project sees the service's own environment: %s", body)
 	}
@@ -136,8 +162,7 @@ func TestRealSites(t *testing.T) {
 		"https://hello.test/.env::$DATA", "https://hello.test/.env%3A%3A$DATA", "https://hello.test/%2eenv", "https://old.test/../secret.txt", "https://old.test/..%5csecret.txt",
 		"https://hello.test/index.php.", "https://hello.test/index.php%20", "https://hello.test/index.php::$DATA", "https://hello.test/index.php%3A%3A$DATA",
 		"https://hello.test/.localsites-php/php-cgi.exe", "https://hello.test/.localsites-php/php-cgi.exe?-i", "https://hello.test/.localsites-php/php-cgi.exe/index.php",
-		"https://hello.test/.localsites-php/php.exe", "https://hello.test/index.php?-s", "https://hello.test/index.php?%ads", "https://hello.test/index.php?-i",
-		"https://hello.test/index.php?%ADd+allow_url_include%3d1", "https://old.test/index.php?%ADd+allow_url_include%3d1", "https://old.test/index.php?-s"} {
+		"https://hello.test/.localsites-php/php.exe", "https://hello.test/.ENV", "https://hello.test/.Git/config", "https://hello.test/index.PHP"} {
 		code, body := get(url)
 		t.Logf("%d %.60q %s", code, body, url)
 		for _, secret := range []string{"never-served", "outside the web root", "<?php", "PHP Version", "&lt;?php", "MZ"} {

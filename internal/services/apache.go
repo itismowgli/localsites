@@ -95,9 +95,13 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
     AllowOverride None
     Require all denied
 </Directory>
-<FilesMatch "^\.(ht|env|git)">
+# (?i): file names on macOS and Windows ignore upper and lower case
+<FilesMatch "(?i)^\.(ht|env|git)">
     Require all denied
 </FilesMatch>
+<LocationMatch "(?i)/\.(git|svn|hg)(/|$)">
+    Require all denied
+</LocationMatch>
 
 <VirtualHost 127.0.0.1:%d>
     ServerName localsites-default
@@ -133,7 +137,7 @@ SSLProtocol -all +TLSv1.2 +TLSv1.3
 // php is how the site's PHP files are run: by its PHP-FPM pool, or on Windows by php-cgi.
 func (s ApacheSite) php() string {
 	if s.CGI == "" {
-		return fmt.Sprintf(`    <FilesMatch "\.(php|phtml)$">
+		return fmt.Sprintf(`    <FilesMatch "(?i)\.(php|phtml)$">
         SetHandler "proxy:unix:%s|fcgi://%s"
     </FilesMatch>
 `, s.FPMSock, fcgiName(s.Folder))
@@ -141,7 +145,7 @@ func (s ApacheSite) php() string {
 	// Action sends existing .php files to php-cgi. Asking for php-cgi itself, which would let a visitor choose what
 	// it runs, is refused: only Apache's own redirect sets REDIRECT_STATUS.
 	const url = "/.localsites-php/php-cgi.exe"
-	return cgiGuard + fmt.Sprintf(`    <FilesMatch "\.(php|phtml)$">
+	return cgiGuard + fmt.Sprintf(`    <FilesMatch "(?i)\.(php|phtml)$">
         SetHandler application/x-localsites-php
     </FilesMatch>
     Action application/x-localsites-php %q
@@ -164,7 +168,7 @@ const cgiGuard = `    RewriteEngine On
     RewriteCond %{QUERY_STRING} ^%ad [NC]
     RewriteRule ^ - [F]
     RewriteCond %{QUERY_STRING} ^[^=]*$
-    RewriteCond %{QUERY_STRING} %2d|\- [NC]
+    RewriteCond %{QUERY_STRING} %2d|%ad|\- [NC]
     RewriteRule ^ - [F]
 `
 

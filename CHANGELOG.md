@@ -4,6 +4,12 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.8.4 (2026-12-21): Private project files stay private
+
+### Security
+
+- Private files in PHP projects, such as .env and the Git folder, could be opened through the project's address in some cases. They can't be any more. If you shared a project through a public link, change the passwords in its .env
+
 ## 1.8.3 (2026-12-19): Steadier worktrees, services and data filters
 
 ### Improved

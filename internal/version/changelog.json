@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.8.4",
+    "date": "2026-12-21",
+    "title": "Private project files stay private",
+    "items": [
+      "Private files in PHP projects, such as .env and the Git folder, could be opened through the project's address in some cases. They can't be any more. If you shared a project through a public link, change the passwords in its .env"
+    ],
+    "kinds": [
+      "security"
+    ]
+  },
+  {
     "version": "1.8.3",
     "date": "2026-12-19",
     "title": "Steadier worktrees, services and data filters",
