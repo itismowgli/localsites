@@ -171,7 +171,7 @@ func TestStopSetupEndsAfterTheRunningStep(t *testing.T) {
 	e.setup.running, e.setup.results = true, map[string]string{}
 	e.runSetup("/bin/false", t.TempDir(), items)
 	if strings.Join(ran, ",") != "a1" || !e.setup.stopped || e.setup.running || len(e.setup.results) != 0 {
-		t.Fatalf("ran %v state %+v", ran, e.setup)
+		t.Fatalf("ran %v stopped %v results %v", ran, e.setup.stopped, e.setup.results)
 	}
 }
 
