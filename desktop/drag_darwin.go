@@ -49,6 +49,12 @@ void lsInstallDrag(void) {
 			NSWindow *w = e.window;
 			if (w == nil || ![w.title isEqualToString:@"LocalSites"] || (w.styleMask & NSWindowStyleMaskFullScreen)) return e;
 			NSPoint p = e.locationInWindow;
+			// The close, minimize and zoom buttons sit over the page's top bar: clicks on them are never drags
+			NSWindowButton kinds[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+			for (int i = 0; i < 3; i++) {
+				NSButton *b = [w standardWindowButton:kinds[i]];
+				if (b != nil && !b.hidden && NSPointInRect([b convertPoint:p fromView:nil], b.bounds)) return e;
+			}
 			double x = p.x, y = w.contentView.frame.size.height - p.y; // page coordinates (top-left origin)
 			[gLock lock];
 			int hit = inRects(gDrag, gNDrag, x, y) && !inRects(gNo, gNNo, x, y);

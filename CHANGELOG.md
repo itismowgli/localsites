@@ -4,6 +4,12 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.9.1 (2026-12-21): The window's close and minimize buttons work again
+
+### Fixed
+
+- Mac: the red and yellow buttons at the top left of the window close and minimize it again. A click on them was taken as the start of dragging the window
+
 ## 1.9.0 (2026-12-21): Pull requests in worktrees, and backups before your data changes
 
 ### New
