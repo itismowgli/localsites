@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -27,6 +28,18 @@ type procFn func(pid int) (path string, ppid int, err error)
 var launcherNames = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true, "dash": true, "tcsh": true,
 	"csh": true, "ksh": true, "env": true, "login": true}
 
+var windowsLaunchers = map[string]bool{"cmd": true, "powershell": true, "pwsh": true, "bash": true, "sh": true,
+	"conhost": true, "wsl": true, "openconsole": true}
+
+// launcherName: is this program file a shell or launcher on the given OS? Windows names have .exe and any case.
+func launcherName(path, goos string) bool {
+	if goos == "windows" { // filepath.Base only splits on the running OS's separator
+		base := strings.ToLower(path[strings.LastIndexAny(path, `\/`)+1:])
+		return windowsLaunchers[strings.TrimSuffix(base, ".exe")]
+	}
+	return launcherNames[filepath.Base(path)]
+}
+
 const maxWalk = 16
 
 // resolveProgram walks up from pid past LocalSites itself and shells to the first other program. A
@@ -44,7 +57,7 @@ func resolveProgram(pid int, info procFn, isSelf func(path string) bool) (string
 		if pid == first {
 			firstParent = ppid
 		}
-		if isSelf(path) || launcherNames[filepath.Base(path)] {
+		if isSelf(path) || launcherName(path, runtime.GOOS) {
 			pid = ppid
 			continue
 		}
