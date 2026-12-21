@@ -13,7 +13,7 @@ the network, and that its credentials and certificates can't be misused outside 
 - **Secrets.** The MySQL root password and per-project passwords are generated randomly and stored in the macOS
   Keychain (the desktop keyring, or an owner-only file, on Linux). Other programs running as you can read them after
   macOS asks you; a store only LocalSites can read is planned for 1.10.0. If the MySQL root password is lost,
-  Settings → MySQL → Root password sets a new one by restarting MySQL once with an owner-only file. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
+  Settings → MySQL → Root password sets a new one by restarting MySQL once with an owner-only file. If a project's own login is lost, Databases → Renew login (or `localsites db renew-login <name>`) gives it a new password after you approve it. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
   variables. The PostgreSQL add-on needs a password over TCP (also in the Keychain); LocalSites itself uses
   its socket, in a folder only you can open. MinIO gets a random password per Mac.
   The first-start password file is `0600` and deleted once MySQL is up.

@@ -32,7 +32,7 @@ var hostileCases = map[string]string{
 	"worktree.list": "all", "worktree.status": "all", "worktree.branches": "all", "worktree.add": "all", "worktree.remove": "all",
 	"worktree.prune": "all", "worktree.reset": "all", "share.start": "all", "projects.wp_admin_password": "all", "logs": "all",
 	// a name that is a valid database name would start MySQL or PostgreSQL, so those values are left out
-	"db.create": "names", "db.backup": "names", "db.credentials": "names", "db.export": "names", "db.import": "names",
+	"db.create": "names", "db.backup": "names", "db.credentials": "names", "db.renew_login": "all", "db.export": "names", "db.import": "names",
 	"db.backups": "names", "db.restore": "names", "db.duplicate": "names", "db.empty": "names", "db.drop": "names",
 	"pg.create": "names", "pg.export": "names", "pg.import": "names", "pg.backup": "names", "pg.backups": "names",
 	"pg.restore": "names", "pg.duplicate": "names", "pg.empty": "names", "pg.drop": "names", "import.database": "names",

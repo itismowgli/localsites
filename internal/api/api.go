@@ -255,6 +255,8 @@ var Methods = []Method{
 	{Name: "stop", Description: "Stop all services (sites go offline)", Mutates: true, Destructive: true},
 	{Name: "db.list", Description: "Databases in LocalSites MySQL 8.4 with sizes"},
 	{Name: "db.create", Description: "Create a database with its own login limited to that database", Mutates: true, Params: []Param{pDB}},
+	{Name: "db.renew_login", Approve: true, Description: "Give a LocalSites database login a new password (the old one stops working); optionally write it into a project's .env", Mutates: true,
+		Params: []Param{pDB, {Name: "folder", Type: "string", Description: "Project folder whose .env gets the new login (optional)"}}},
 	{Name: "db.backup", Description: "Write a compressed backup of a database and return its file path", Mutates: true, Params: []Param{pDB}},
 	{Name: "db.credentials", Description: "Login (including password) for a project database", Sensitive: true, Params: []Param{pDB}},
 	{Name: "db.export", Approve: true, Description: "Export a LocalSites MySQL database to a .sql or .sql.gz file (mode: full, structure or data)", Mutates: true, Params: []Param{pDB, pFile, pMode, pOverwrite}},
@@ -886,6 +888,8 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		c, err := e.CreateDatabase(a.Name)
 		c.Password = ""
 		return c, err
+	case "db.renew_login":
+		return e.RenewAndConnect(a.Name, a.Folder)
 	case "db.credentials":
 		return e.DatabaseCredentials(a.Name)
 	case "db.backup":

@@ -1201,12 +1201,72 @@ func (e *Engine) creds(name, user, pw string) Credentials {
 func (e *Engine) DatabaseCredentials(name string) (Credentials, error) {
 	pw, err := e.Secrets.Get("db-" + name)
 	if errors.Is(err, secrets.ErrNotFound) {
-		return Credentials{}, fmt.Errorf("no LocalSites user for %s", name)
+		return Credentials{}, fmt.Errorf("LocalSites no longer has the password for %s's login. Renew it in Databases, then update the project's settings", name)
 	}
 	if err != nil {
 		return Credentials{}, err
 	}
 	return e.creds(name, services.UserFor(name), pw), nil
+}
+
+// RenewDatabaseLogin gives a database's LocalSites login a new password (the old one stops working)
+// and saves it. If MySQL refuses, the previously saved password is put back.
+func (e *Engine) RenewDatabaseLogin(name string) (Credentials, error) {
+	if !config.ValidDatabaseName(name) {
+		return Credentials{}, errors.New("database names may use letters, digits and _ only")
+	}
+	db, _, _, err := e.admin()
+	if err != nil {
+		return Credentials{}, err
+	}
+	defer db.Close()
+	old, oldErr := e.Secrets.Get("db-" + name)
+	pw := secrets.Generate(24)
+	if err := e.Secrets.Set("db-"+name, pw); err != nil {
+		return Credentials{}, err
+	}
+	user := services.UserFor(name)
+	if err := services.SetUserPassword(db, user, pw); err != nil {
+		if oldErr == nil {
+			_ = e.Secrets.Set("db-"+name, old)
+		} else {
+			_ = e.Secrets.Delete("db-" + name)
+		}
+		return Credentials{}, err
+	}
+	return e.creds(name, user, pw), nil
+}
+
+// RenewLoginResult is what renewing a login reports; the password is left out on purpose.
+type RenewLoginResult struct {
+	Database string   `json:"database"`
+	User     string   `json:"user"`
+	Changed  []string `json:"changed,omitempty"`
+	Note     string   `json:"note,omitempty"`
+}
+
+// RenewAndConnect renews the login and, when folder is given, writes it into that project's .env.
+// A project without a .env is not edited; the note says to copy the login by hand.
+func (e *Engine) RenewAndConnect(name, folder string) (RenewLoginResult, error) {
+	c, err := e.RenewDatabaseLogin(name)
+	if err != nil {
+		return RenewLoginResult{}, err
+	}
+	r := RenewLoginResult{Database: c.Database, User: c.User}
+	if folder == "" {
+		r.Note = "Copy the new login into the project's settings (Show login in Databases)."
+		return r, nil
+	}
+	s, err := e.site(folder)
+	if err != nil {
+		return r, err
+	}
+	if projectEnv(s.Path, e.envBackupDir(folder)) == nil {
+		r.Note = "This project has no .env with database settings. Copy the new login into the project's settings by hand (Show login in Databases)."
+		return r, nil
+	}
+	r.Changed, err = e.ConnectDatabase(folder, name)
+	return r, err
 }
 
 func (e *Engine) Backup(name string) (string, error) {

@@ -257,6 +257,29 @@ func CreateDatabase(db *sql.DB, name, user, password string) error {
 	return nil
 }
 
+// SetUserPassword gives an existing LocalSites login a new password on each host it exists on.
+// It never creates a database or a user. The password is never put in an error.
+func SetUserPassword(db *sql.DB, user, pw string) error {
+	found := false
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = ?", user, host).Scan(&n); err != nil {
+			return fmt.Errorf("look up %s@%s: %w", user, host, err)
+		}
+		if n == 0 {
+			continue
+		}
+		found = true
+		if _, err := db.Exec(fmt.Sprintf("ALTER USER '%s'@'%s' IDENTIFIED BY '%s'", user, host, pw)); err != nil {
+			return fmt.Errorf("ALTER USER '%s'@'%s': %w", user, host, err)
+		}
+	}
+	if !found {
+		return errors.New("there's no LocalSites login for this database")
+	}
+	return nil
+}
+
 // Backup writes a compressed dump of one database and returns the file path.
 func (m MySQL) Backup(rootPassword, name, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
