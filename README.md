@@ -186,6 +186,9 @@ LocalSites is an MCP server. Connect **Claude Desktop, Claude Code, Cursor, VS C
 `sites_list`, `sites_update`, `sites_check`, `doctor`, `logs`, and more. They also get project summaries as
 resources and ready-made prompts to diagnose a project.
 
+- **No unknown program gets in.** A program LocalSites hasn't seen before waits until you allow it in the app.
+  LocalSites names it by the app that started it, checked by its code signature on macOS, not by what it says it is.
+  Passwords go only to programs you allow, and Settings → Connections lists every program with Allow, Deny and Forget
 - Read-only tools run freely
 - **Risky tools wait for you**: stopping services, sharing a site, saving data edits, emptying a cache,
   exporting or importing a database, editing a project's `.env`, committing or pushing, starting a project, and setting a start command or environment
@@ -442,11 +445,14 @@ LocalSites runs servers on your own computer, so it is locked down by default. D
 - **Nothing on your network.** Apache, MySQL, PHP, add-ons, the proxy and DNS listen on `127.0.0.1` only
 - **A certificate authority that can't be misused.** The LocalSites root CA is name-constrained: it can only sign
   `*.test`, `localhost` and loopback addresses, so even a leaked key can't impersonate a real website
-- **Secrets in the Keychain**, never in command-line arguments, logs or config files
+- **Secrets in the Keychain** (the desktop keyring on Linux), never in command-line arguments, logs or config files.
+  A lost MySQL root password can be set again from Settings, without touching your data
+- **No unknown program gets in.** Programs LocalSites hasn't seen before must be allowed first, in Settings → Connections
 - **Least privilege.** One MySQL user per project; one PHP pool per project; `.env`, `.git` and `.ht*` are
   never served
 - **Control API** on an owner-only Unix socket with a token that changes on every start
 - **Agents ask first** for anything risky, and the app's pages run under a strict Content-Security-Policy
+- **A parts list with every release** (CycloneDX SBOM), and every change is checked for known security holes
 
 Found a security problem? Please report it privately (see [SECURITY.md](SECURITY.md)).
 
@@ -465,7 +471,7 @@ Found a security problem? Please report it privately (see [SECURITY.md](SECURITY
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | Desktop app and installer | ✅ | ✅ beta (.deb, .rpm) | planned |
-| Engine and CLI | ✅ | ✅ beta | compiles, not yet usable |
+| Engine and CLI | ✅ | ✅ beta | in progress, tested on GitHub's Windows machines |
 | PHP / Apache / MySQL runtimes | ✅ Homebrew | ✅ Homebrew | planned |
 | HTTPS domains | ✅ Valet or built-in | ✅ built-in (systemd-resolved) | planned |
 | Passwords | ✅ Keychain | ✅ desktop keyring | planned |

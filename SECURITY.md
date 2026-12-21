@@ -11,8 +11,9 @@ the network, and that its credentials and certificates can't be misused outside 
   and loopback IPs. A certificate for any real domain fails verification even if the CA key leaked
   (see `internal/ca/ca_test.go`). Leaf certificates last 397 days.
 - **Secrets.** The MySQL root password and per-project passwords are generated randomly and stored in the macOS
-  Keychain. Signed releases save them so that only LocalSites itself can read them back (not other programs running
-  as you); unsigned development builds use the weaker `security` tool. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
+  Keychain (the desktop keyring, or an owner-only file, on Linux). Other programs running as you can read them after
+  macOS asks you; a store only LocalSites can read is planned for 1.10.0. If the MySQL root password is lost,
+  Settings → MySQL → Root password sets a new one by restarting MySQL once with an owner-only file. They're passed to tools through stdin or an inherited pipe, never as command-line arguments or environment
   variables. The PostgreSQL add-on needs a password over TCP (also in the Keychain); LocalSites itself uses
   its socket, in a folder only you can open. MinIO gets a random password per Mac.
   The first-start password file is `0600` and deleted once MySQL is up.
@@ -40,5 +41,19 @@ Risky requests from AI agents (MCP), scripts and other non-interactive callers w
 approves them: anything that stops sites or loses work, exports or imports data, edits a project's `.env`,
 sets a start command or environment variables, or changes where projects live, what starts at login, or
 how problem reports and updates behave. This protects against an agent acting on its own, for example after
-reading a prompt injection in a project file. It is not a barrier against other programs running as you,
-which can read the service token like any of your files.
+reading a prompt injection in a project file.
+
+## Programs that connect
+
+Every connection is checked at a gate. LocalSites asks the system which process is on the other end of the socket
+and names the caller by the program that started it, walking past shells and LocalSites' own command line. On
+macOS a signed program is named by its developer team and app ID, checked against its code signature; anything
+else is named by its path. A program seen for the first time gets one Allow or Deny card in the app, and the
+answer is kept in an owner-only file. Settings → Connections lists every program, whether it was verified, and
+when it last connected, with Allow, Deny, Passwords, Forget and Reset. Methods that reveal passwords need that
+program's Passwords switch, or an approval each time. A caller whose program can't be found is asked every time.
+
+Limits: a program you have allowed can be misused by whatever runs inside it, and an unsigned program can be
+replaced on disk by another under the same path. Windows has no gate yet. The gate doesn't stop a program running
+as you from reading your files, including the service token, so it raises the bar rather than isolating you from
+your own account.
