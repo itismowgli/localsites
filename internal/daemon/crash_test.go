@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"os/exec"
+	"runtime"
 	"testing"
 )
 
@@ -14,6 +15,9 @@ func TestStoppedFromOutside(t *testing.T) {
 		if got := stoppedFromOutside(msg); got != want {
 			t.Errorf("%q: %v, want %v", msg, got, want)
 		}
+	}
+	if runtime.GOOS == "windows" {
+		return // no SIGTERM on Windows
 	}
 	// the text really is what the supervisor records for a terminated process
 	cmd := exec.Command("sh", "-c", "kill -TERM $$")

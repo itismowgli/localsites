@@ -54,6 +54,9 @@ esac
 }
 
 func TestPullRequests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in gh is a shell script")
+	}
 	dir := t.TempDir()
 	for _, a := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@personal:acme/shop.git"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, a...)...).CombinedOutput(); err != nil {

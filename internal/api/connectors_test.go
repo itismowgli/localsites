@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -171,7 +172,7 @@ func TestConnectorStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(c.file)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) { // Windows has no mode bits; the gate is off there
 		t.Fatalf("file: %v %v", st, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".connectors.*")); len(left) != 0 {
