@@ -4228,6 +4228,7 @@ const REPORT_MODES = [['off', 'Off'], ['ask', 'Ask me'], ['auto', 'Automatic']];
 async function loadProblems() { // an older service doesn't know problems yet: stay quiet until it restarts
   try { S.prob = await bridge.call('problems.list'); } catch (e) { if (!/unknown method/i.test(String(e?.message || e))) throw e; S.prob = { problems: [], report: { mode: 'off', can_send: false }, old: true }; }
 }
+async function loadGone() { try { S.probGone = (await bridge.call('problems.list', { dismissed: true })).problems || []; } catch (_) { S.probGone = []; } }
 function probNew() { return (S.prob?.problems || []).filter(p => !p.sent && p.kind !== 'ui').length; }
 async function reviewProblem(id) {
   const p = (S.prob?.problems || []).find(x => x.id === id); if (!p) return;
@@ -4264,18 +4265,23 @@ async function reviewProblem(id) {
 function problemsPage() {
   if (!S.prob) act(async () => { await loadProblems(); renderView(); });
   const list = S.prob?.problems || [], info = S.prob?.report || { mode: 'off', can_send: false }, mode = setVal('report_mode') || info.mode || 'off';
-  const row = (p) => { const [label, st] = PROB_KIND[p.kind] || [p.kind, 'off'];
+  const gone = S.probShowGone ? S.probGone || [] : [], goneN = S.prob?.dismissed || 0;
+  if (S.probShowGone && !S.probGone) act(async () => { await loadGone(); renderView(); });
+  const row = (p, back) => { const [label, st] = PROB_KIND[p.kind] || [p.kind, 'off'];
     return `<div class="prob ${p.sent ? 'sent' : ''}"><div class="prob-main">
       <div class="prob-t">${UI.status(st, label)}<span class="prob-title">${esc(p.title)}</span></div>
       <div class="note">${p.count > 1 ? `${p.count} times · last ` : ''}${ago(p.last)} · LocalSites ${esc(p.version)}${p.sent ? ` · ${icon.check} Report sent ${ago(p.sent)}` : ''}</div></div>
-      <div class="prob-a">${UI.btn(p.sent ? 'View report' : info.can_send ? 'Review and send' : 'View report', { attrs: `data-probreview="${esc(p.id)}"` })}${UI.iconBtn('x', 'Dismiss', `data-probdismiss="${esc(p.id)}"`)}</div></div>`; };
+      <div class="prob-a">${back ? UI.btn('Restore', { ic: 'rotateCcw', attrs: `data-probrestore="${esc(p.id)}"` })
+        : UI.btn(p.sent ? 'View report' : info.can_send ? 'Review and send' : 'View report', { attrs: `data-probreview="${esc(p.id)}"` }) + UI.iconBtn('x', 'Dismiss', `data-probdismiss="${esc(p.id)}"`)}</div></div>`; };
   return `<h2>Problems</h2><p class="lead">Things that went wrong on this Mac: crashes, services that stopped, failed updates and installs, and app errors. They stay here unless you choose to send a report.</p>
     ${settingRow('Send problem reports', 'Reports help fix bugs. Each report is cleaned first: passwords, tokens, e-mail and IP addresses and your user name are removed, project names become codes. Off means nothing is ever sent; with Ask me, you review each report first.',
       `<div class="seg" role="group" aria-label="Send problem reports">${REPORT_MODES.map(([id, l]) => `<button data-repmode="${id}" class="${mode === id ? 'on' : ''}">${l}</button>`).join('')}</div>`)}
     ${info.can_send ? '' : '<p class="note">This build has no report address yet, so reports can be copied (for a GitHub issue) but not sent.</p>'}
     <h3 class="sub">On this Mac${list.length ? ` · ${list.length}` : ''}</h3>
-    ${!S.prob ? '<span class="skeleton" style="width:40%"></span>' : list.length ? list.map(row).join('') + `<div class="form-row" style="justify-content:flex-end;margin-top:12px">${UI.btn('Clear all', { kind: 'ghost', attrs: 'data-probdismiss=""' })}</div>`
-      : `<div class="prob-empty">${icon.check}<div><div class="label">No problems</div><div class="note">When something goes wrong, it appears here with the details needed to fix it.</div></div></div>`}`;
+    ${!S.prob ? '<span class="skeleton" style="width:40%"></span>' : list.length ? list.map(p => row(p)).join('') + `<div class="form-row" style="justify-content:flex-end;margin-top:12px">${UI.btn('Clear all', { kind: 'ghost', attrs: 'data-probdismiss=""' })}</div>`
+      : `<div class="prob-empty">${icon.check}<div><div class="label">No problems</div><div class="note">When something goes wrong, it appears here with the details needed to fix it.</div></div></div>`}
+    ${goneN ? `<div class="form-row" style="margin-top:12px"><button class="btn ghost" data-probgone="1">${S.probShowGone ? 'Hide dismissed' : `Show dismissed (${goneN})`}</button><span class="note">Kept for 30 days, then removed.</span></div>` : ''}
+    ${gone.map(p => row(p, true)).join('')}`;
 }
 /* --- Theme Studio. Pick an accent hue,
    drag the corner radius, watch a sample card restyle as you go, then copy the CSS variables. Saved on this
@@ -4617,7 +4623,7 @@ document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e
 const CLICKABLE = ['openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
-  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
+  'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'probgone', 'probrestore', 'dbmore', 'dbact', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
 // Slide-over sidebar: a press outside it only closes it. The press, and the click that follows, never reach
 // whatever is underneath (a row, a tab, a button).
 let swallowClick = false;
@@ -4920,7 +4926,9 @@ document.addEventListener('click', async (e) => {
   if (d.setsec) { S.setSec = d.setsec; S.setErrors = {}; return renderView(); }
   if (d.repmode) { if (d.repmode !== (setVal('report_mode') || 'off')) { await setUpdSetting('report_mode', d.repmode); await act(loadProblems); renderView(); } return; }
   if (d.probreview) return reviewProblem(d.probreview);
-  if (d.probdismiss !== undefined) { await act(() => bridge.call('problems.dismiss', { id: d.probdismiss })); await act(loadProblems); return renderView(); }
+  if (d.probdismiss !== undefined) { await act(() => bridge.call('problems.dismiss', { id: d.probdismiss })); await act(loadProblems); S.probGone = null; return renderView(); }
+  if (d.probgone) { S.probShowGone = !S.probShowGone; S.probGone = null; return renderView(); }
+  if (d.probrestore) { await act(() => bridge.call('problems.restore', { id: d.probrestore })); await act(loadProblems); S.probGone = null; return renderView(); }
   if (d.updchan) { if (d.updchan !== (setVal('update_channel') || 'stable')) await setUpdSetting('update_channel', d.updchan); return; }
   if (d.rootdel !== undefined) { const r = rootsDraft(); r.splice(+d.rootdel, 1); setDraft('roots', r); return renderView(); }
   if (d.rootpick !== undefined) { const p = await act(() => window.go.main.App.ChooseFolder()); if (p) { const r = rootsDraft(); r[+d.rootpick].path = p; if (!r[+d.rootpick].label) r[+d.rootpick].label = p.split('/').pop(); setDraft('roots', r); renderView(); } return; }

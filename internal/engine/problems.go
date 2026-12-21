@@ -84,13 +84,17 @@ func (e *Engine) AddProblem(kind, title, detail string) problems.Problem {
 }
 
 // Problems lists problems, newest first, without their details.
-func (e *Engine) Problems() map[string]any {
-	list := e.ProblemStore().List()
+func (e *Engine) Problems(dismissed bool) map[string]any {
+	st := e.ProblemStore()
+	list := st.List()
+	if dismissed {
+		list = st.Dismissed()
+	}
 	out := make([]ProblemView, 0, len(list))
 	for _, p := range list {
 		out = append(out, ProblemView{Problem: p})
 	}
-	return map[string]any{"problems": out, "report": ReportInfo{CanSend: reportDSN() != "", Mode: e.reportMode()}}
+	return map[string]any{"problems": out, "dismissed": len(st.Dismissed()), "report": ReportInfo{CanSend: reportDSN() != "", Mode: e.reportMode()}}
 }
 
 func (e *Engine) cleaner(keepNames bool) problems.Cleaner {
@@ -170,7 +174,13 @@ func (e *Engine) sendProblem(id string, bundle, auto bool) (string, error) {
 	return eid, nil
 }
 
-// DismissProblem removes one problem, or all when id is "".
+// RestoreProblem brings a dismissed problem back into the list.
+func (e *Engine) RestoreProblem(id string) {
+	e.ProblemStore().Restore(id)
+	e.Changes.Bump()
+}
+
+// DismissProblem hides one problem, or all when id is "".
 func (e *Engine) DismissProblem(id string) {
 	e.ProblemStore().Dismiss(id)
 	e.Changes.Bump()

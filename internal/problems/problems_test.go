@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCleanRemovesSecretsAndPersonalData(t *testing.T) {
@@ -64,9 +65,23 @@ func TestRepeatsCountUp(t *testing.T) {
 	if len(s.List()) != 1 {
 		t.Fatal("dismiss")
 	}
+	if len(s.Dismissed()) != 1 || s.Dismissed()[0].ID != a.ID {
+		t.Fatal("a dismissed problem is kept")
+	}
+	s.Restore(a.ID)
+	if len(s.List()) != 2 || len(s.Dismissed()) != 0 {
+		t.Fatal("restore")
+	}
 	s.Dismiss("")
-	if len(s.List()) != 0 {
+	if len(s.List()) != 0 || len(s.Dismissed()) != 2 {
 		t.Fatal("dismiss all")
+	}
+	// dismissed over 30 days ago are removed when the file is read
+	list := s.load()
+	list[0].Dismissed = time.Now().Add(-31 * 24 * time.Hour)
+	_ = s.save(list)
+	if len(s.Dismissed()) != 1 {
+		t.Fatal("old dismissed problems go")
 	}
 }
 

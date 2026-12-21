@@ -30,6 +30,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Stop sharing asks first: the link stops working at once, and sharing again gives a new link
 - Disconnecting Zed, whose settings are kept by hand, shows the exact lines to remove and where they are, with a Copy button, instead of an error
 - A password prompt you cancel during setup says exactly what wasn't set up and why, with Try again, and nothing is marked done that wasn't
+- A problem report you dismiss is kept for 30 days: Show dismissed lists them and Restore brings one back
 
 ## 1.8.4 (2026-12-21): Private project files stay private
 

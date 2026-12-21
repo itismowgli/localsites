@@ -300,12 +300,13 @@ var Methods = []Method{
 	{Name: "update.rollback", Description: "Switch to the version kept from before the last update (same steps as update.install). The app only", Mutates: true, Destructive: true, Params: []Param{
 		{Name: "app_path", Type: "string", Required: true}, {Name: "app_pid", Type: "integer", Required: true},
 		{Name: "then", Type: "string", Required: true, Enum: []string{"open", "open-bg", "service"}}}},
-	{Name: "problems.list", Description: "Things that went wrong on this Mac (crashes, services that stopped, failed updates and installs, app errors), newest first, and whether reports can be sent"},
+	{Name: "problems.list", Description: "Things that went wrong on this Mac (crashes, services that stopped, failed updates and installs, app errors), newest first, and whether reports can be sent. Dismissed ones are hidden (their number is \"dismissed\"); dismissed: true lists them", Params: []Param{{Name: "dismissed", Type: "boolean", Description: "List the dismissed problems instead"}}},
 	{Name: "problems.preview", Description: "Exactly what a problem report would contain, cleaned (no passwords, tokens, e-mails, user name; project names hashed)", Params: []Param{
 		{Name: "id", Type: "string", Required: true}, {Name: "bundle", Type: "boolean", Description: "Include a cleaned debug bundle"}}},
 	{Name: "problems.send", Description: "Send the cleaned report (the app only, after the person reviewed it)", Mutates: true, Params: []Param{
 		{Name: "id", Type: "string", Required: true}, {Name: "bundle", Type: "boolean"}}},
-	{Name: "problems.dismiss", Description: "Remove a problem from the list (all when id is empty)", Mutates: true, Params: []Param{{Name: "id", Type: "string"}}},
+	{Name: "problems.dismiss", Description: "Hide a problem (all when id is empty). It is kept for 30 days; problems.restore brings it back", Mutates: true, Params: []Param{{Name: "id", Type: "string"}}},
+	{Name: "problems.restore", Description: "Bring a dismissed problem back into the list", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
 	{Name: "problems.ui", Description: "Record an error in the app's page (the app only)", Params: []Param{{Name: "message", Type: "string", Required: true}}},
 	{Name: "storage.list", Description: "What LocalSites keeps on disk (databases, add-on data, backups, logs, .env backups) and the clean-ups available"},
 	{Name: "storage.clean", Description: "Run one clean-up from storage.list (removes only files LocalSites created)", Mutates: true, Destructive: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
@@ -571,6 +572,7 @@ type args struct {
 	Bundle         bool     `json:"bundle"`
 	Message        string   `json:"message"`
 	IDs            []string `json:"ids"`
+	Dismissed      bool     `json:"dismissed"`
 	Remember       bool     `json:"remember"`
 	Kinds          []string `json:"kinds"`
 	Branch         string   `json:"branch"`
@@ -974,7 +976,7 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		}
 		return map[string]string{"status": "installing"}, nil
 	case "problems.list":
-		return e.Problems(), nil
+		return e.Problems(a.Dismissed), nil
 	case "problems.preview":
 		return e.PreviewProblem(a.ID, a.Bundle, false)
 	case "problems.send":
@@ -982,6 +984,9 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 		return map[string]any{"event_id": id, "log": []string{"Report sent. Thank you!"}}, err
 	case "problems.dismiss":
 		e.DismissProblem(a.ID)
+		return map[string]bool{"ok": true}, nil
+	case "problems.restore":
+		e.RestoreProblem(a.ID)
 		return map[string]bool{"ok": true}, nil
 	case "problems.ui":
 		msg := strings.TrimSpace(a.Message)

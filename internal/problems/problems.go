@@ -37,10 +37,15 @@ type Problem struct {
 	Count   int       `json:"count"`            // the same problem again (same kind and title) only counts up
 	Last    time.Time `json:"last"`
 	Sent    time.Time `json:"sent,omitzero"`
-	EventID string    `json:"event_id,omitempty"`
+	// Dismissed: when the person dismissed it. It is hidden, can be restored, and goes after 30 days.
+	Dismissed time.Time `json:"dismissed,omitzero"`
+	EventID   string    `json:"event_id,omitempty"`
 }
 
-const keep = 50
+const (
+	keep          = 50
+	dismissedKeep = 30 * 24 * time.Hour
+)
 
 // Store keeps problems as one JSON file in dir.
 type Store struct {
@@ -63,14 +68,32 @@ func (s *Store) load() []Problem {
 	if b, err := os.ReadFile(s.file()); err == nil {
 		_ = json.Unmarshal(b, &list)
 	}
-	return list
+	out := list[:0] // dismissed over 30 days ago are gone
+	for _, p := range list {
+		if p.Dismissed.IsZero() || time.Since(p.Dismissed) < dismissedKeep {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s *Store) save(list []Problem) error {
 	sort.Slice(list, func(i, j int) bool { return list[i].Last.After(list[j].Last) })
-	if len(list) > keep {
-		list = list[:keep]
+	var live, gone []Problem // the dismissed ones don't take the places of the others
+	for _, p := range list {
+		if p.Dismissed.IsZero() {
+			live = append(live, p)
+		} else {
+			gone = append(gone, p)
+		}
 	}
+	if len(live) > keep {
+		live = live[:keep]
+	}
+	if len(gone) > keep {
+		gone = gone[:keep]
+	}
+	list = append(live, gone...)
 	b, _ := json.MarshalIndent(list, "", " ")
 	tmp := s.file() + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
@@ -92,7 +115,7 @@ func (s *Store) Add(kind, title, detail string) Problem {
 	s.mu.Lock()
 	list := s.load()
 	for i := range list {
-		if list[i].Kind == kind && list[i].Title == title && list[i].Sent.IsZero() && list[i].Version == s.Version {
+		if list[i].Kind == kind && list[i].Title == title && list[i].Sent.IsZero() && list[i].Dismissed.IsZero() && list[i].Version == s.Version {
 			list[i].Count++
 			list[i].Last, list[i].Detail = now, detail
 			p := list[i]
@@ -113,11 +136,21 @@ func (s *Store) Add(kind, title, detail string) Problem {
 	return p
 }
 
-// List returns problems, newest first.
-func (s *Store) List() []Problem {
+// List returns the problems that aren't dismissed, newest first.
+func (s *Store) List() []Problem { return s.list(false) }
+
+// Dismissed returns the dismissed problems, newest first.
+func (s *Store) Dismissed() []Problem { return s.list(true) }
+
+func (s *Store) list(dismissed bool) []Problem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := s.load()
+	var list []Problem
+	for _, p := range s.load() {
+		if p.Dismissed.IsZero() != dismissed {
+			list = append(list, p)
+		}
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Last.After(list[j].Last) })
 	return list
 }
@@ -145,22 +178,26 @@ func (s *Store) MarkSent(id, eventID string) {
 	_ = s.save(list)
 }
 
-// Dismiss removes one problem, or every problem when id is "".
+// Dismiss hides one problem, or every problem when id is "". It is kept for 30 days and can be restored.
 func (s *Store) Dismiss(id string) {
+	s.mark(id, time.Now(), func(p Problem) bool { return p.Dismissed.IsZero() })
+}
+
+// Restore brings a dismissed problem back.
+func (s *Store) Restore(id string) {
+	s.mark(id, time.Time{}, func(p Problem) bool { return !p.Dismissed.IsZero() })
+}
+
+func (s *Store) mark(id string, at time.Time, applies func(Problem) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id == "" {
-		_ = s.save(nil)
-		return
-	}
 	list := s.load()
-	out := list[:0]
-	for _, p := range list {
-		if p.ID != id {
-			out = append(out, p)
+	for i := range list {
+		if (id == "" || list[i].ID == id) && applies(list[i]) {
+			list[i].Dismissed = at
 		}
 	}
-	_ = s.save(out)
+	_ = s.save(list)
 }
 
 func firstLine(s string) string {

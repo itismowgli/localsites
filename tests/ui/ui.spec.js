@@ -2359,3 +2359,26 @@ test('a cancelled password prompt says what was not set up and offers Try again'
   await expect.poll(() => runs).toBe(1);
   for (const m of ['setup.status', 'setup.run']) await page.unroute('**/__call/' + m);
 });
+
+test('problems: a dismissed report is kept, shown on request, and can be restored', async ({ page }) => {
+  const tag = 'T' + Date.now();
+  await call(page, 'problems.dismiss', { id: '' });
+  await call(page, 'problems.ui', { message: `[ui] error: Dismissed on purpose ${tag}` });
+  await call(page, 'problems.ui', { message: '[ui] error: Still here ' + Date.now() });
+  await page.goto('/#settings'); await page.reload();
+  await page.locator('[data-setsec="problems"]').click();
+  const pg = page.locator('.settings .page');
+  await expect(pg.locator('.prob')).toHaveCount(2);
+  await pg.locator('.prob', { hasText: tag }).locator('[data-probdismiss]').click();
+  await expect(pg.locator('.prob')).toHaveCount(1);
+  const show = pg.locator('[data-probgone]');
+  await expect(show).toContainText(/Show dismissed \(\d+\)/);
+  await show.click();
+  const gone = pg.locator('.prob', { hasText: tag });
+  await expect(gone).toBeVisible();
+  await expect(gone.locator('[data-probrestore]')).toContainText('Restore');
+  await snap(page, 'problems-dismissed-shown', pg);
+  await gone.locator('[data-probrestore]').click();
+  await expect(pg.locator('.prob', { hasText: tag }).locator('[data-probdismiss]')).toHaveCount(1); // back among the live ones
+  await call(page, 'problems.dismiss', { id: '' });
+});
