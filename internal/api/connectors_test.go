@@ -229,3 +229,15 @@ func TestAnsweredTellsRefusalFromNoService(t *testing.T) {
 		t.Errorf("missing service counted as an answer: %v", err)
 	}
 }
+
+// Every client (the app included) asks "methods" before it says who it is: that must never wait at the gate,
+// or the app's start waits on a card about itself.
+func TestMethodsNeverWaitsAtTheGate(t *testing.T) {
+	s := gateServer(t)
+	for _, who := range []Caller{unknownProg, orphanCaller} {
+		start := time.Now()
+		if code, out := gatedCall(s, who, "", "methods", `{}`); code != 200 || time.Since(start) > time.Second || len(s.pending.list()) != 0 {
+			t.Errorf("%s: %d %.80s after %v", who.ID, code, out, time.Since(start))
+		}
+	}
+}

@@ -432,7 +432,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	// each connection in Listen; calls made without a connection, as in tests, are not gated).
 	agent, found := agentName(r.Header.Get("X-LocalSites-Agent")), false
 	who, gated := r.Context().Value(callerKey{}).(Caller)
-	gated = gated && !trusted && who.ID != unsupportedCaller.ID
+	// "methods" is the fixed list of requests, no data: every client asks it first, before it says who it is
+	gated = gated && !trusted && who.ID != unsupportedCaller.ID && method != "methods"
 	var gateErr error
 	var rec Connector
 	if gated {
