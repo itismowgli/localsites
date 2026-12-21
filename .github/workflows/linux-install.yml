@@ -87,7 +87,8 @@ jobs:
           name=$(echo "$out" | tr -d '\r' | sed -n 's/.*LocalSites doesn.t know \(.*\) yet\..*/\1/p' | head -1)
           [ -n "$name" ]
           # answer like a person in a terminal: type the program's name
-          printf '%s\n' "$name" | script -qec "localsites connections allow" /dev/null
+          # one question per waiting program (earlier steps may have knocked too): any other answer skips that one
+          printf '%s\n' "$name" "$name" "$name" "$name" | script -qec "localsites connections allow" /dev/null
           # a pipe must not be able to answer (afterwards: the piped call puts its own runner on the list)
           if echo "$name" | localsites connections allow; then echo "a piped answer was accepted"; exit 1; fi
           script -qec "localsites settings http_port=8080 https_port=8443" /dev/null   # no system step needed for high ports
