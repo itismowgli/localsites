@@ -15,6 +15,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 - Mac: after installing LocalSites by hand, the app explains first and macOS then asks you once to unlock your saved passwords; Deny changes nothing
 - A new page in the docs says where each password lives on each system and how to get it back
+- What's new is shorter: the version you're on is open, the five before it take one line each, and older releases sit behind one more line
 
 ### Fixed
 

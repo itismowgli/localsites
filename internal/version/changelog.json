@@ -12,7 +12,8 @@
       "Windows: passwords LocalSites makes are kept in Credential Manager instead of a file",
       "Windows: programs LocalSites doesn't know are turned away until you let them in with localsites connections allow",
       "Windows: PHP 7.4 to 8.3 is installed when a project needs one",
-      "A new page in the docs says where each password lives on each system and how to get it back"
+      "A new page in the docs says where each password lives on each system and how to get it back",
+      "What's new is shorter: the version you're on is open, the five before it take one line each, and older releases sit behind one more line"
     ],
     "kinds": [
       "security",
@@ -23,6 +24,7 @@
       "security",
       "security",
       "new",
+      "improved",
       "improved"
     ]
   },

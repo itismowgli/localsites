@@ -445,6 +445,32 @@ test("help menu shows What's new and opens the full changelog", async ({ page })
   await expect(page.locator('.help .unread')).toHaveCount(0);
 });
 
+test("What's new: this version open, the next five one line each, the rest folded away", async ({ page }) => {
+  await page.waitForFunction(() => window.__localsites.state().version);
+  const v = await call(page, 'version');
+  await page.locator('.help').click();
+  await expect(page.locator('#menu .timeline button')).toHaveCount(2);
+  await expect(page.locator('#menu .timeline button').first()).toHaveText(`${v.changelog[0].version} · ${v.changelog[0].title}`);
+  await page.locator('#menu .timeline button', { hasText: 'Full changelog' }).click();
+  const top = page.locator('.settings .page > details.release');
+  await expect(top).toHaveCount(7);
+  await expect(top.first()).toHaveAttribute('open', '');
+  await expect(page.locator('.settings .page > details.release[open]')).toHaveCount(1);
+  await expect(top.first().locator('li')).toHaveCount(v.changelog[0].items.length);
+  await expect(page.locator('details.older > summary')).toContainText(`${v.changelog.length - 6}`);
+  // one line per release, 42 px, one left and one right edge
+  const rows = await page.locator('.settings .page > details.release > summary').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.height]; }));
+  for (const [l, r, h] of rows) { expect(l).toBe(rows[0][0]); expect(r).toBe(rows[0][1]); expect(h).toBe(42); }
+  await page.locator('.settings .page > details.release').nth(1).locator('summary').click();
+  await expect(page.locator('.settings .page > details.release').nth(1).locator('li').first()).toBeVisible();
+  await page.locator('details.older > summary').click();
+  await expect(page.locator('details.older > details.release').first()).toBeVisible();
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${process.env.SHOTS || 'test-results'}/whatsnew-${scheme}.png` });
+  }
+});
+
 test('import: connect a project to its copied database, then undo', async ({ page }) => {
   const envFile = path.join(process.env.LS_HOME, 'sites', 'hello', '.env');
   const original = 'APP=1\nDB_HOST=localhost\nDB_NAME=helloshop\nDB_USER=root\nDB_PASS=secret\n';

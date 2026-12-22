@@ -4279,7 +4279,13 @@ function updatesPage() {
       UI.btn(u?.kept ? `Switch to ${u.kept}` : 'Nothing kept yet', { ic: 'history2', attrs: `data-cmd="updrollback" ${u?.kept && u?.supported ? '' : 'disabled'}` }))}
     <p class="note upd-safety">${icon.shield}<span>Every update is signed. Before installing, LocalSites checks the signature against the key built into this app, the download’s checksum, and that the new app starts on this Mac. If any check fails, the download is deleted and nothing changes.</span></p>
     <h3 class="sub">What's new</h3>
-    ${(v?.changelog || []).map(r => `<div class="release"><h3>${esc(r.version)} · ${esc(r.title)}</h3><div class="note">${esc(r.date)}</div><ul>${r.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}`;
+    ${releaseList(v?.changelog || [])}`;
+}
+// The version this app is stays open; the next few are one line each; the rest sit behind one more line.
+function releaseList(cl, shown = 6) {
+  const rel = (r, open) => `<details class="release"${open ? ' open' : ''}><summary>${icon.chevronR}<b>${esc(r.version)}</b><span class="rel-t">${esc(r.title)}</span><span class="rel-d">${esc(r.date)}</span></summary><ul>${r.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></details>`;
+  return cl.slice(0, shown).map((r, i) => rel(r, i === 0)).join('')
+    + (cl.length > shown ? `<details class="release older"><summary>${icon.chevronR}<span class="rel-t">Older releases</span><span class="rel-d">${cl.length - shown}</span></summary>${cl.slice(shown).map(r => rel(r, false)).join('')}</details>` : '');
 }
 /* --- problems: what went wrong on this Mac, and opt-in reports (cleaned, reviewed before sending) --- */
 const PROB_KIND = { crash: ['Crash', 'err'], service: ['Service', 'warn'], update: ['Update', 'warn'], install: ['Install', 'warn'], ui: ['App', 'off'] };
@@ -5180,7 +5186,7 @@ function showHelpMenu(anchor) {
     <button data-menu="launchshow">${icon.listChecks}Show the setup checklist</button>
     <button data-menu="clihelp">${icon.cli}Command-line tool</button>
     <button data-menu="goto-settings">${icon.settings}Settings<span class="kb">G then ,</span></button>
-    ${latest ? `<div class="label2">What's new</div><div class="timeline">${latest.items.slice(0, 3).map(i => `<button data-menu="whatsnew" title="${esc(i)}"><span>${esc(i.split(/[:;,(]/)[0].trim())}</span></button>`).join('')}
+    ${latest ? `<div class="label2">What's new</div><div class="timeline"><button data-menu="whatsnew" title="${esc(latest.title)}"><span>${esc(latest.version)} · ${esc(latest.title)}</span></button>
       <button data-menu="whatsnew">Full changelog</button></div>` : ''}`);
   if (S.version) { S.seenVersion = S.version.version; saveUI(); renderSide(); }
 }

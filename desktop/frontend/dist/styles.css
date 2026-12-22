@@ -381,11 +381,19 @@ p, .note { text-wrap: pretty; }
 .timeline button:hover::before { background: var(--text); }
 .help { position: relative; }
 .help .unread { position: absolute; top: -1px; right: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 2px var(--win); }
-.release { padding: 16px 0; border-bottom: 1px solid var(--line-soft); }
+.release { border-bottom: 1px solid var(--line-soft); }
 .release:last-child { border-bottom: 0; }
-.release h3 { font-size: 14px; margin: 0 0 2px; }
-.release ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); }
+.release > summary { list-style: none; display: flex; align-items: center; gap: 8px; height: 42px; cursor: pointer; min-width: 0; }
+.release > summary::-webkit-details-marker { display: none; }
+.release > summary svg { width: 14px; height: 14px; flex: none; color: var(--muted-foreground); transition: transform .14s var(--ease); }
+.release[open] > summary svg { transform: rotate(90deg); }
+.release > summary b { font-weight: 600; flex: none; }
+.release .rel-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.release .rel-d { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.release ul { margin: 0 0 14px; padding-left: 40px; color: var(--text-2); }
 .release li { margin: 4px 0; }
+.release.older > .release { padding-left: 22px; }
+.release.older > .release:last-child { border-bottom: 0; }
 
 /* ---------- data browser ---------- */
 .dataview { display: grid; grid-template-columns: 280px 1fr; height: 100%; min-height: 0; }
