@@ -118,7 +118,7 @@ open a project in an editor, LocalSites asks which one you use instead of guessi
 
 <img src="docs/screenshots/data-browser.jpg" alt="LocalSites data browser showing a products table in MySQL, read-only by default" width="900">
 
-- **MySQL 8.4 LTS** with **one login per project** (no shared `root`), passwords in the macOS Keychain (or your Linux desktop keyring)
+- **MySQL 8.4 LTS** with **one login per project** (no shared `root`), passwords only LocalSites can read on a Mac (see [PASSWORDS.md](docs/PASSWORDS.md)), your desktop keyring on Linux, Credential Manager on Windows
 - **Data browser** for LocalSites MySQL, MAMP's MySQL, any MySQL/MariaDB (with SSH tunnels), PostgreSQL and SQLite:
   tables, rows, structure, SQL with autocomplete and history
 - **Safe by default.** Every connection starts read-only. In Edit mode changes are staged, you review the exact
@@ -446,7 +446,7 @@ LocalSites runs servers on your own computer, so it is locked down by default. D
 - **Nothing on your network.** Apache, MySQL, PHP, add-ons, the proxy and DNS listen on `127.0.0.1` only
 - **A certificate authority that can't be misused.** The LocalSites root CA is name-constrained: it can only sign
   `*.test`, `localhost` and loopback addresses, so even a leaked key can't impersonate a real website
-- **Secrets in the Keychain** (the desktop keyring on Linux), never in command-line arguments, logs or config files.
+- **Secrets only LocalSites can read on a Mac**: an encrypted file whose key sits in the Keychain where only LocalSites can open it (the desktop keyring on Linux, Credential Manager on Windows), never in command-line arguments, logs or config files.
   A lost MySQL root password can be set again from Settings, without touching your data. See [Your passwords](docs/PASSWORDS.md)
 - **No unknown program gets in.** Programs LocalSites hasn't seen before must be allowed first, in Settings → Connections
 - **Least privilege.** One MySQL user per project; one PHP pool per project; `.env`, `.git` and `.ht*` are
@@ -475,7 +475,7 @@ Found a security problem? Please report it privately (see [SECURITY.md](SECURITY
 | Engine and CLI | ✅ | ✅ beta | in progress, tested on GitHub's Windows machines |
 | PHP / Apache / MySQL runtimes | ✅ Homebrew | ✅ Homebrew | planned |
 | HTTPS domains | ✅ Valet or built-in | ✅ built-in (systemd-resolved) | planned |
-| Passwords | ✅ Keychain | ✅ desktop keyring | planned |
+| Passwords | ✅ encrypted file, key in the Keychain | ✅ desktop keyring | ✅ Credential Manager |
 | Tray icon | ✅ menu bar | ✅ beta (StatusNotifierItem) | planned |
 | Updates | ✅ in the app | ✅ signed apt/dnf repository, or in the app | planned |
 | Import from MAMP PRO / MAMP / XAMPP | ✅ | not needed (no MAMP on Linux) | planned |

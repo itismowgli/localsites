@@ -4,6 +4,29 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.10.0 (2026-12-22): Passwords only LocalSites can read, and Linux without the app
+
+### New
+
+- Renew login gives a database login LocalSites made a new password when its saved copy is lost, from Databases or with localsites db renew-login
+- Windows: PHP 7.4 to 8.3 is installed when a project needs one
+
+### Improved
+
+- Mac: after installing LocalSites by hand, the app explains first and macOS then asks you once to unlock your saved passwords; Deny changes nothing
+- A new page in the docs says where each password lives on each system and how to get it back
+
+### Fixed
+
+- Linux: without the desktop app open, every command waited and then failed; now an unknown program is turned away at once and let in by typing its name in localsites connections allow
+
+### Security
+
+- Mac: your saved passwords now live in one encrypted file whose key only LocalSites can read, and an update hands that key to the new version without asking you
+- Secret values from a project's .env are replaced with [secret NAME] in site logs, problem reports and the debug bundle
+- Windows: passwords LocalSites makes are kept in Credential Manager instead of a file
+- Windows: programs LocalSites doesn't know are turned away until you let them in with localsites connections allow
+
 ## 1.9.1 (2026-12-21): The window's close and minimize buttons work again
 
 ### Fixed
