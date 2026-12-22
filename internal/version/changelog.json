@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.10.1",
+    "date": "2026-12-23",
+    "title": "Updates go straight to the newest version",
+    "items": [
+      "An update always goes to the newest version, even when the app had found an older one earlier, and Check again is on every update",
+      "AI apps that were connected before an update keep working after it; they got \"unauthorized\" until they were restarted",
+      "Mac: after an update, the previous version could open again by mistake and run your sites; it can't any more, and Switch back still works",
+      "Mac: the app replaces a background service that is older than itself"
+    ],
+    "kinds": [
+      "improved",
+      "fixed",
+      "fixed",
+      "fixed"
+    ]
+  },
+  {
     "version": "1.10.0",
     "date": "2026-12-22",
     "title": "Passwords only LocalSites can read, and Linux without the app",

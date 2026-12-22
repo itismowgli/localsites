@@ -4,6 +4,18 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.10.1 (2026-12-23): Updates go straight to the newest version
+
+### Improved
+
+- An update always goes to the newest version, even when the app had found an older one earlier, and Check again is on every update
+
+### Fixed
+
+- AI apps that were connected before an update keep working after it; they got "unauthorized" until they were restarted
+- Mac: after an update, the previous version could open again by mistake and run your sites; it can't any more, and Switch back still works
+- Mac: the app replaces a background service that is older than itself
+
 ## 1.10.0 (2026-12-22): Passwords only LocalSites can read, and Linux without the app
 
 ### New
