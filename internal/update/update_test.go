@@ -126,6 +126,24 @@ func newFeed(t *testing.T, priv ed25519.PrivateKey, ver string, tamper bool) *fe
 	return f
 }
 
+// macOS must not be able to open the kept version: as an app it once ran an old service after an update.
+func TestKeptVersionIsNotAnApp(t *testing.T) {
+	needMac(t)
+	dir := t.TempDir()
+	prev := filepath.Join(dir, "previous")
+	fakeApp(t, prev, "1.9.0") // as versions up to 1.10.0 left it
+	if err := os.WriteFile(filepath.Join(prev, "version.txt"), []byte("1.9.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := New(dir)
+	if u.Status().Kept != "1.9.0" {
+		t.Fatalf("switching back was lost: %+v", u.Status())
+	}
+	if apps, _ := filepath.Glob(filepath.Join(prev, "*.app")); len(apps) > 0 {
+		t.Fatalf("still an app: %v", apps)
+	}
+}
+
 func TestDownloadTakesTheNewest(t *testing.T) {
 	needMac(t)
 	priv := testKey(t)

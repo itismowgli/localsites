@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/localsites/localsites/internal/secrets"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"github.com/localsites/localsites/internal/proc"
 	"github.com/localsites/localsites/internal/terminal"
 	"github.com/localsites/localsites/internal/update"
+	"github.com/localsites/localsites/internal/version"
 )
 
 // Run starts every service and serves the API until SIGINT/SIGTERM, then stops everything.
@@ -204,6 +206,36 @@ func Ensure(self string) (*api.Client, error) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return nil, fmt.Errorf("LocalSites did not start; see %s", filepath.Join(p.Logs, "daemon-stdout.log"))
+}
+
+// EnsureCurrent is Ensure for the app: a service older than this app (left running when the app was replaced
+// by hand, or started by an old copy) is stopped and started again from self.
+func EnsureCurrent(self string) (*api.Client, error) {
+	c, err := Ensure(self)
+	if err != nil {
+		return nil, err
+	}
+	if !olderService(c) {
+		return c, nil
+	}
+	if _, err := c.As("app").Call("quit", nil); err != nil {
+		return c, nil // it said no: an older service is better than none
+	}
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		// its socket goes only once everything has stopped; another program may start the new one first
+		if c, err := api.Dial(paths.Default()); err != nil && !api.Answered(err) || err == nil && !olderService(c) {
+			break
+		}
+	}
+	return Ensure(self)
+}
+
+func olderService(c *api.Client) bool {
+	var v struct {
+		Version string `json:"version"`
+	}
+	raw, err := c.Call("version", nil)
+	return err == nil && json.Unmarshal(raw, &v) == nil && v.Version != "" && update.Less(v.Version, version.Version)
 }
 
 // watchProcesses sends a notification when a service had to be restarted after a crash, and when a

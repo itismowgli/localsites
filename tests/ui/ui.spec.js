@@ -983,6 +983,8 @@ test('a failed long operation keeps its error until dismissed', async ({ page })
 });
 
 test('setup checklist: only required steps count, extras are optional, it hides once a project runs and Help brings it back', async ({ page }) => {
+  // the sandbox never sets up .test domains, which counts as required once a project is on: answer as a finished setup does
+  await page.route('**/__call/setup.status', async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, json: { ...await res.json(), items: [] } }); });
   await page.goto('/#overview');
   const launch = page.locator('.launch');
   await expect(launch).toBeVisible();

@@ -57,7 +57,7 @@ func (a *App) conn() (*api.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := daemon.Ensure(self)
+	c, err := daemon.EnsureCurrent(self)
 	if err != nil {
 		return nil, err
 	}

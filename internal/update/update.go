@@ -127,6 +127,8 @@ type saved struct {
 
 // New loads the saved state from dir.
 func New(dir string) *Updater {
+	// versions up to 1.10.0 kept it as LocalSites.app
+	_ = os.Rename(filepath.Join(dir, "previous", AppName), filepath.Join(dir, "previous", keptName))
 	u := &Updater{Dir: dir, Current: version.Version}
 	u.st = Status{Current: u.Current, Phase: Idle, Signed: PublicKey != "", Supported: runtime.GOOS == "darwin" || installedFormat() != ""}
 	var s saved
@@ -153,12 +155,16 @@ func New(dir string) *Updater {
 	return u
 }
 
+// keptName is the folder of the version kept for switching back. It doesn't end in .app, so macOS (the Dock,
+// Spotlight, Open With) never opens it by mistake and runs an old service. The signature doesn't depend on it.
+const keptName = "LocalSites.kept"
+
 func keptVersion(dir string) string {
 	b, err := os.ReadFile(filepath.Join(dir, "previous", "version.txt"))
 	if err != nil {
 		return ""
 	}
-	if _, err := os.Stat(filepath.Join(dir, "previous", AppName)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "previous", keptName)); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
@@ -653,19 +659,19 @@ func (u *Updater) Prepare(target string, rollback bool) (Plan, error) {
 		if kept == "" {
 			return Plan{}, errors.New("no other version is kept")
 		}
-		if err := CheckBundle(filepath.Join(u.Dir, "previous", AppName), kept); err != nil {
+		if err := CheckBundle(filepath.Join(u.Dir, "previous", keptName), kept); err != nil {
 			return Plan{}, err
 		}
 		if secrets.VaultInUse() {
 			// the kept app must still be the build recorded when it was put aside
 			if rec, err := os.ReadFile(filepath.Join(u.Dir, "previous", "cdhash.txt")); err == nil {
 				p.WantHash = strings.TrimSpace(string(rec))
-				if info, err := codesign.Bundle(filepath.Join(u.Dir, "previous", AppName)); err != nil || info.CDHash != p.WantHash {
+				if info, err := codesign.Bundle(filepath.Join(u.Dir, "previous", keptName)); err != nil || info.CDHash != p.WantHash {
 					return Plan{}, errors.New("the kept version was changed since it was put aside; install the release again")
 				}
 			}
 		}
-		if err := move(filepath.Join(u.Dir, "previous", AppName), filepath.Join(inc, AppName)); err != nil {
+		if err := move(filepath.Join(u.Dir, "previous", keptName), filepath.Join(inc, AppName)); err != nil {
 			return Plan{}, err
 		}
 		p.FromVer = kept
@@ -699,7 +705,7 @@ func (u *Updater) Prepare(target string, rollback bool) (Plan, error) {
 // Cancel returns to the state before Prepare when the helper couldn't be started.
 func (u *Updater) Cancel(p Plan, rollback bool) {
 	if rollback {
-		_ = move(p.From, filepath.Join(u.Dir, "previous", AppName))
+		_ = move(p.From, filepath.Join(u.Dir, "previous", keptName))
 	}
 	u.set(func(s *Status) {
 		s.Phase = Idle
@@ -832,7 +838,7 @@ func apply(p *Plan) error {
 		}
 	}
 	keep := filepath.Join(p.Dir, "previous")
-	old := filepath.Join(keep, AppName)
+	old := filepath.Join(keep, keptName)
 	_ = os.RemoveAll(keep)
 	if err := os.MkdirAll(keep, 0o700); err != nil {
 		return err
