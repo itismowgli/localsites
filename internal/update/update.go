@@ -397,6 +397,15 @@ func (u *Updater) ready(v string) bool {
 	return err == nil
 }
 
+// DownloadNewest checks again before it downloads: the offer on screen can be a day old, and downloading it
+// would only lead to a second update. When the check gets no answer, the version already found is used.
+func (u *Updater) DownloadNewest(channel string, done func(Status)) (Status, error) {
+	if p := u.Status().Phase; p == Available || p == Failed {
+		u.Check(channel)
+	}
+	return u.Download(done)
+}
+
 // Download fetches and unpacks the available update in the background. done is called when it finishes.
 func (u *Updater) Download(done func(Status)) (Status, error) {
 	u.mu.Lock()

@@ -4206,7 +4206,7 @@ async function promptUpdateReady() {
   const r = await dialog(`<h3>LocalSites ${esc(v)} is ready to install</h3>${items ? `<ul class="upd-notes">${items}</ul>` : ''}
     <p class="note">Restarting takes a few seconds and your projects keep their settings. If you choose later, it installs the next time you quit LocalSites.</p>
     <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Not now</button><button class="btn" data-dlg="later">When I quit</button><button class="btn primary" data-dlg="ok">Restart now</button></div>`);
-  if (r === true) return installUpdate();
+  if (r === true) return command('updinstall');
   if (r === 'later') return command('updlater');
 }
 async function installUpdate(rollback = false) {
@@ -4228,6 +4228,7 @@ function updCard(u) {
   const facts = m ? [m.security ? UI.status('warn', 'Security fix') : '', m.date ? UI.tag(m.date) : '', u.size ? UI.tag(mb(u.size)) : '', m.channel === 'beta' ? UI.tag('beta') : ''].join('') : '';
   const page = u.release_url ? UI.btn('Release page', { ic: 'external', kind: 'ghost', attrs: `data-openweb="${esc(u.release_url)}"` }) : '';
   const canInstall = u.supported && u.signed;
+  const again = UI.btn('Check again', { kind: 'ghost', ic: 'refresh', attrs: 'data-cmd="updcheck"' });
   if (u.phase === 'checking') return `<div class="upd">${head('refresh', 'Checking for updates…', 'Reading the list of releases.', UI.status('busy', 'Checking'))}</div>`;
   if (u.phase === 'installing') return `<div class="upd">${head('rocket', 'Installing…', 'LocalSites quits, swaps the app and opens again. Projects pause for a few seconds.', UI.status('busy', 'Installing'))}${m ? updPipeline(u) : ''}</div>`;
   if (m && u.phase === 'downloading') {
@@ -4240,18 +4241,18 @@ function updCard(u) {
   if (m && u.phase === 'ready') {
     const later = u.on_quit;
     return `<div class="upd ready">${head('rocket', `LocalSites ${ver} is ready to install`, m.title ? esc(m.title) : '', `<span class="upd-facts">${facts}</span>${later ? UI.status('on', 'Installs when you quit') : ''}`)}${updPipeline(u)}${notes(m)}
-      <div class="upd-f">${UI.btn('Restart now', { kind: 'primary', ic: 'refresh', attrs: 'data-cmd="updinstall"' })}${later ? '' : UI.btn('Install when I quit', { attrs: 'data-cmd="updlater"' })}<span class="spacer"></span>${UI.btn('Skip this version', { kind: 'ghost', attrs: 'data-cmd="updskip"' })}</div>
-      <p class="note">Projects pause for a few seconds while LocalSites restarts. Settings are backed up first.${later ? ' If you don’t restart now, it installs the next time you quit LocalSites.' : ''}</p></div>`;
+      <div class="upd-f">${UI.btn('Restart now', { kind: 'primary', ic: 'refresh', attrs: 'data-cmd="updinstall"' })}${later ? '' : UI.btn('Install when I quit', { attrs: 'data-cmd="updlater"' })}<span class="spacer"></span>${again}${UI.btn('Skip this version', { kind: 'ghost', attrs: 'data-cmd="updskip"' })}</div>
+      <p class="note">Projects pause for a few seconds while LocalSites restarts. Settings are backed up first. ${checked}${later ? ' If you don’t restart now, it installs the next time you quit LocalSites.' : ''}</p></div>`;
   }
   if (m && (u.phase === 'available' || (u.phase === 'error' && m))) {
     const err = u.phase === 'error' ? `<p class="upd-err" role="alert">${esc(u.error)}</p>` : '';
     if (u.skipped) return `<div class="upd">${head('sparkles', `LocalSites ${ver} is available`, 'You chose to skip this version. Automatic checks won’t mention it again.', `<span class="upd-facts">${facts}</span>`)}
-      <div class="upd-f">${UI.btn('Show it again', { attrs: 'data-cmd="updunskip"' })}${page}</div></div>`;
+      <div class="upd-f">${UI.btn('Show it again', { attrs: 'data-cmd="updunskip"' })}${page}<span class="spacer"></span>${again}</div></div>`;
     const main = canInstall ? UI.btn(u.phase === 'error' ? 'Try again' : 'Download and install', { kind: 'primary', ic: 'download2', attrs: 'data-cmd="updget"' })
       : UI.btn('Download from the release page', { kind: 'primary', ic: 'external', attrs: `data-openweb="${esc(u.release_url || '')}"` });
     return `<div class="upd">${head('sparkles', `LocalSites ${ver} is available`, m.title ? esc(m.title) : '', `<span class="upd-facts">${facts}</span>`)}${notes(m)}${err}
-      <div class="upd-f">${main}${canInstall ? UI.btn('Download only', { attrs: 'data-cmd="upddl"' }) : ''}<span class="spacer"></span>${UI.btn('Skip this version', { kind: 'ghost', attrs: 'data-cmd="updskip"' })}</div>
-      ${canInstall ? `<p class="note">You’re on ${esc(u.current)}. ${u.size ? mb(u.size) + ' download. ' : ''}LocalSites restarts to install it; projects pause for a few seconds.${u.release_url ? ` <a class="link" data-openweb="${esc(u.release_url)}">Release page</a>` : ''}</p>`
+      <div class="upd-f">${main}${canInstall ? UI.btn('Download only', { attrs: 'data-cmd="upddl"' }) : ''}<span class="spacer"></span>${again}${UI.btn('Skip this version', { kind: 'ghost', attrs: 'data-cmd="updskip"' })}</div>
+      ${canInstall ? `<p class="note">You’re on ${esc(u.current)}. ${u.size ? mb(u.size) + ' download. ' : ''}LocalSites restarts to install it; projects pause for a few seconds. ${checked}${u.release_url ? ` <a class="link" data-openweb="${esc(u.release_url)}">Release page</a>` : ''}</p>`
         : `<p class="note">${u.supported ? 'This build has no update key, so it can’t install updates itself.' : (isMac ? 'Installing from inside the app works on macOS for now.' : 'This copy wasn’t installed from the .deb or .rpm package, so it can’t update itself. Install the package from the release page; after that, updates also arrive with your system updates.')}</p>`}</div>`;
   }
   if (u.phase === 'error') return `<div class="upd">${head('alert', 'Couldn’t check for updates', esc(u.error), UI.status('err', 'Problem'))}<div class="upd-f">${UI.btn('Try again', { ic: 'refresh', attrs: 'data-cmd="updcheck"' })}</div></div>`;
@@ -4272,7 +4273,7 @@ function updatesPage() {
     ${ask}
     ${u ? updCard(u) : '<div class="upd"><span class="skeleton" style="width:40%"></span></div>'}
     <h3 class="sub">How updates work</h3>
-    ${settingRow('Check automatically', 'Once a day, only while LocalSites is running. Off means LocalSites never contacts GitHub unless you click Check now.', UI.toggle(!!setVal('update_auto_check'), 'data-updset="update_auto_check"', 'Check automatically'))}
+    ${settingRow('Check automatically', 'Once a day, only while LocalSites is running. Off means LocalSites only contacts GitHub when you check for, download or install an update.', UI.toggle(!!setVal('update_auto_check'), 'data-updset="update_auto_check"', 'Check automatically'))}
     <div class="setting col"><div><div class="label">When there’s an update</div><div class="desc">Applies to automatic checks and to updates you download.</div></div>${choice}</div>
     ${settingRow('Channel', 'Beta gets new features a few days early and may have rough edges.', `<div class="seg" role="group" aria-label="Channel">${[['stable', 'Stable'], ['beta', 'Beta']].map(([id, l]) => `<button data-updchan="${id}" class="${chan === id ? 'on' : ''}">${l}</button>`).join('')}</div>`)}
     ${settingRow('Switch back', u?.kept ? `LocalSites ${esc(u.kept)} is kept from before the last update.` : 'After an update, the previous version is kept here so you can go back in one click.',
@@ -5457,7 +5458,14 @@ async function command(cmd, opts = {}) {
       const r = await act(() => bridge.call('update.download'), 'Download'); if (!r) { S.updAfter = false; return; }
       S.upd = r; renderView(); if (r.phase === 'ready' && S.updAfter) { S.updAfter = false; return installUpdate(); } pollUpdate(); return;
     }
-    case 'updinstall': return installUpdate();
+    case 'updinstall': { // a newer version may be out since this one was downloaded; with no answer, install what's here
+      const v = S.upd?.latest?.version; S.upd = { ...S.upd, phase: 'checking' }; renderView();
+      const r = await act(() => bridge.call('update.check'), 'Update check'); if (r) S.upd = r; else await act(loadUpdate);
+      if (S.upd?.phase === 'ready' && S.upd.latest?.version === v) return installUpdate();
+      renderView(); renderSide();
+      if (S.upd?.latest) toast(`LocalSites ${S.upd.latest.version} is out now, so ${v} wasn’t installed.`);
+      return;
+    }
     case 'updlater': if (S.upd?.latest && await setUpdSetting('update_later', S.upd.latest.version)) { await act(loadUpdate); renderView(); renderSide(); toast(`LocalSites ${S.upd.latest.version} installs the next time you quit.`); } return;
     case 'updnow': S.updAfter = true; if (S.upd?.latest) await setUpdSetting('update_later', ''); await act(loadUpdate); renderView(); return;
     case 'updquit': S.updAfter = false; if (S.upd?.latest) await setUpdSetting('update_later', S.upd.latest.version); await act(loadUpdate); renderView(); return;

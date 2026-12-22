@@ -60,9 +60,9 @@ func (e *Engine) CheckUpdate() UpdateStatus {
 	return e.UpdateState()
 }
 
-// DownloadUpdate starts downloading the available update.
+// DownloadUpdate starts downloading the newest update.
 func (e *Engine) DownloadUpdate() (UpdateStatus, error) {
-	_, err := e.updater().Download(e.updateDownloaded)
+	_, err := e.updater().DownloadNewest(e.updChannel(), e.updateDownloaded)
 	e.Changes.Bump()
 	return e.UpdateState(), err
 }

@@ -1485,6 +1485,51 @@ test('updates: a ready update offers restart now or when I quit, and remembers t
   await call(page, 'settings.update', { update_later: '' });
 });
 
+test('updates: Check again is on every offer, and Restart now goes to a newer version when one is out', async ({ page }) => {
+  const st = (phase, version) => ({ phase, current: '1.8.0', supported: true, signed: true, last_check: new Date().toISOString(), release_url: 'https://example.invalid/r', latest: { version, title: 'Test release', notes: ['First change'] } });
+  let status = st('available', '9.9.8'), check = st('available', '9.9.9'), checks = 0;
+  const json = (route, body) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/__call/update.status', (route) => json(route, status));
+  await page.route('**/__call/update.check', (route) => { checks++; status = check; return json(route, check); });
+  await page.addInitScript(() => {
+    window.__installs = 0;
+    window.go = { main: { App: {
+      Call: async (m, p) => { const r = await fetch('/__call/' + m, { method: 'POST', body: p }); const t = await r.text(); if (!r.ok) throw new Error(JSON.parse(t).error); return t; },
+      SetDragRegions: () => {}, LogUI: () => {}, Executable: async () => '/x', CopyText: async () => {}, SetWindowColour: () => {}, TakeNotice: async () => [], VaultState: async () => '',
+      InstallUpdate: async () => { window.__installs++; },
+    } } };
+  });
+  await page.goto('/#settings');
+  await page.reload();
+  await page.locator('[data-setsec="updates"]').click();
+  const card = page.locator('.settings .page .upd').filter({ has: page.locator('.upd-facts') });
+  await expect(card).toContainText('LocalSites 9.9.8 is available');
+  await expect(card).toContainText('Checked');
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS || 'test-results'}/update-offer-${scheme}.png` });
+  }
+  await card.locator('[data-cmd="updcheck"]').click();
+  await expect(card).toContainText('LocalSites 9.9.9 is available');
+  expect(checks).toBe(1);
+  // 9.9.9 is downloaded, then 9.9.10 comes out: Restart now offers it and installs nothing
+  status = st('ready', '9.9.9'); check = st('available', '9.9.10');
+  await page.reload();
+  await page.locator('[data-dlg="cancel"]').click();
+  await page.locator('[data-setsec="updates"]').click();
+  await expect(card.locator('[data-cmd="updcheck"]')).toBeVisible();
+  await page.screenshot({ path: `${process.env.SHOTS || 'test-results'}/update-ready.png` });
+  await card.locator('[data-cmd="updinstall"]').click();
+  await expect(card).toContainText('LocalSites 9.9.10 is available');
+  expect(await page.evaluate(() => window.__installs)).toBe(0);
+  // nothing newer, or no answer: what was downloaded is installed
+  status = check = st('ready', '9.9.10');
+  await page.reload();
+  await page.locator('[data-dlg="ok"]').click();
+  await expect.poll(() => page.evaluate(() => window.__installs)).toBe(1);
+});
+
 test('live: a change made outside the app (CLI, agent) shows at once, without polling', async ({ page }) => {
   await page.locator('#side a[data-view="projects"]').click();
   await expect(page.locator('.row[data-row="hello"]')).toBeVisible();

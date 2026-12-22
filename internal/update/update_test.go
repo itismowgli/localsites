@@ -126,6 +126,38 @@ func newFeed(t *testing.T, priv ed25519.PrivateKey, ver string, tamper bool) *fe
 	return f
 }
 
+func TestDownloadTakesTheNewest(t *testing.T) {
+	needMac(t)
+	priv := testKey(t)
+	newFeed(t, priv, "0.13.0", false)
+	u := New(t.TempDir())
+	u.Current = "0.8.0"
+	if s := u.Check("stable"); s.Latest == nil || s.Latest.Version != "0.13.0" {
+		t.Fatalf("check: %+v", s)
+	}
+	newFeed(t, priv, "0.14.0", false) // published after the check
+	if _, err := u.DownloadNewest("stable", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitPhase(t, u, Ready, Failed); s.Phase != Ready || s.Latest.Version != "0.14.0" {
+		t.Fatalf("downloaded an old offer: %+v", s)
+	}
+	newFeed(t, priv, "0.15.0", false) // published after the download
+	if s := u.Check("stable"); s.Phase != Available || s.Latest.Version != "0.15.0" {
+		t.Fatalf("a newer version doesn't replace the finished download: %+v", s)
+	}
+	FeedURL = "http://127.0.0.1:1/releases" // no network: the version already found still downloads
+	if _, err := u.DownloadNewest("stable", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitPhase(t, u, Ready, Failed); s.Phase != Ready || s.Latest.Version != "0.15.0" {
+		t.Fatalf("offline: %+v", s)
+	}
+	if s := u.Check("stable"); s.Phase != Ready { // and a failed check keeps it installable
+		t.Fatalf("a failed check lost the download: %+v", s)
+	}
+}
+
 func waitPhase(t *testing.T, u *Updater, want ...Phase) Status {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)

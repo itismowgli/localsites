@@ -1209,7 +1209,7 @@ func openURL(u string) error {
 // Client talks to a running LocalSites daemon.
 type Client struct {
 	hc    *http.Client
-	token string
+	token string // the file: a restarted service has a new token, and an AI app's connection outlives restarts
 	name  string // shown in the activity feed: app, cli, mcp, devui
 	agent string // the agent app's own name, from its MCP hello (shown on approval requests)
 }
@@ -1230,12 +1230,8 @@ func (c *Client) As(name string) *Client {
 
 // Dial connects to the daemon. Returns an error if it is not running.
 func Dial(p paths.Paths) (*Client, error) {
-	tok, err := os.ReadFile(tokenPath(p))
-	if err != nil {
-		return nil, &notResponding{errors.New("LocalSites is not running")}
-	}
 	sock := socketPath(p)
-	c := &Client{token: strings.TrimSpace(string(tok)), hc: &http.Client{
+	c := &Client{token: tokenPath(p), hc: &http.Client{
 		Timeout: 10 * time.Minute, // imports and first MySQL start can take a while
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
@@ -1251,6 +1247,10 @@ func Dial(p paths.Paths) (*Client, error) {
 
 // Call invokes method with params (any JSON-able value) and returns the raw JSON result.
 func (c *Client) Call(method string, params any) (json.RawMessage, error) {
+	tok, err := os.ReadFile(c.token)
+	if err != nil {
+		return nil, &notResponding{errors.New("LocalSites is not running")}
+	}
 	var body io.Reader = strings.NewReader("{}")
 	if params != nil {
 		b, err := json.Marshal(params)
@@ -1260,7 +1260,7 @@ func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 		body = strings.NewReader(string(b))
 	}
 	req, _ := http.NewRequest(http.MethodPost, "http://localsites/v1/"+method, body)
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
 	if c.name != "" {
 		req.Header.Set("X-LocalSites-Client", c.name)
 	}
