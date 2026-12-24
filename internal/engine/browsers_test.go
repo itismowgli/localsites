@@ -97,7 +97,7 @@ func TestRealCertutil(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, "snap", "chromium", "current"), 0o700)
 	for i := 0; i < 2; i++ { // the second CA replaces the first
-		c, err := ca.Load(t.TempDir())
+		c, err := ca.Load(t.TempDir(), "test")
 		if err != nil {
 			t.Fatal(err)
 		}
