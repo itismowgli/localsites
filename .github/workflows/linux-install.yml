@@ -33,9 +33,12 @@ jobs:
         run: |
           printf '%s\n' http://azure.archive.ubuntu.com/ubuntu/ http://archive.ubuntu.com/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt >/dev/null   # see ci.yml
           APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          sudo apt-get $APT update -q && sudo apt-get $APT install -y -q libgtk-3-dev libwebkit2gtk-4.1-dev imagemagick
+          sudo apt-get $APT update -q && sudo apt-get $APT install -y -q libgtk-3-dev libwebkit2gtk-4.1-dev imagemagick libnss3-tools
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
+      - name: Browser certificate stores, with the real certutil
+        run: |
+          go test ./internal/engine -run TestRealCertutil -v | tee /dev/stderr | grep -q -- '--- PASS: TestRealCertutil'
       - name: Package
         run: make linux-packages REPORT_DSN=
       - uses: actions/upload-artifact@v7
