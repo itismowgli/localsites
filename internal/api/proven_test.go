@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,11 @@ import (
 
 // A program that took the service's socket gets nothing of a request that carries a key.
 func TestSecretsOnlyGoToTheRealService(t *testing.T) {
-	home, err := os.MkdirTemp("/tmp", "lsp")
+	dir := "/tmp" // a socket's path must be short, and the Mac's own temp folder isn't
+	if runtime.GOOS == "windows" {
+		dir = ""
+	}
+	home, err := os.MkdirTemp(dir, "lsp")
 	if err != nil {
 		t.Fatal(err)
 	}
