@@ -304,8 +304,9 @@ func TestWorktreeNeverOwnsItsProjectsKeys(t *testing.T) {
 	if got, _ := e.protectedValues(e.Store.Get(), s); got["K_SECRET"] == "" {
 		t.Error("the worktree doesn't get its project's key")
 	}
-	on := true
-	if err := e.UpdateSite("shop-feature", SitePatch{Xdebug: &on}); err != nil {
+	set := s.Site
+	set.Xdebug = true // as UpdateSite saves it, which needs PHP installed
+	if err := e.Store.Update(func(c *config.Config) error { putSite(c, "shop-feature", &set); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.sitesWithKeys(); !slices.Equal(got, []string{"shop"}) {
