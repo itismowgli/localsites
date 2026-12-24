@@ -37,7 +37,8 @@ jobs:
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.0
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
       - name: Browser certificate stores, with the real certutil
-        run: go test ./internal/engine -run TestRealCertutil -v | tee /dev/stderr | grep -q -- '--- PASS: TestRealCertutil'
+        run: |
+          go test ./internal/engine -run TestRealCertutil -v | tee /dev/stderr | grep -q -- '--- PASS: TestRealCertutil'
       - name: Package
         run: make linux-packages REPORT_DSN=
       - uses: actions/upload-artifact@v7
