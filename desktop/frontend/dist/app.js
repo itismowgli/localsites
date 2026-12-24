@@ -1545,7 +1545,7 @@ function requestsPage(s) {
   const list = REQS[s.folder]?.list;
   if (!list) return '<p class="note">Loading…</p>';
   if (!list.length) return `<p class="note">No requests yet. ${s.enabled ? 'Open the site and they show up here.' : 'Switch the project on and open it.'}</p>`;
-  return `<div class="rq-list">${list.slice(0, 100).map(x => { const again = x.method === 'GET' && s.enabled && !x.path.includes('[secret '), shown = hideValues(x.path);
+  return `<div class="rq-list">${list.slice(0, 100).map(x => { const again = x.method === 'GET' && s.enabled && x.path[0] === '/' && !x.path.includes('[secret '), shown = hideValues(x.path);
     return `<${again ? `button data-reqopen="${esc(x.path)}"` : 'div'} class="rq" title="${esc(`${x.method} ${shown}\n${new Date(x.ts).toLocaleString()}${again ? '\nClick to open it again' : ''}`)}"><span class="rq-s ${x.status >= 500 ? 'bad' : x.status >= 400 ? 'warn' : ''}">${x.status}</span><span class="rq-m">${esc(x.method)}</span><span class="rq-p">${esc(shown)}</span><span class="rq-t">${tookText(x.ms)}</span></${again ? 'button' : 'div'}>`; }).join('')}</div>
     <p class="note">Newest first, from the web server’s own log on this ${isMac ? 'Mac' : 'computer'}. Values in addresses are hidden.</p>`;
 }

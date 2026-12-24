@@ -2,11 +2,13 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"github.com/localsites/localsites/internal/notices"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -144,6 +146,12 @@ func (e *Engine) InstallUpdate(appExe string, appPID int, then string, rollback 
 	p, err := u.Prepare(app, rollback)
 	if err != nil {
 		return err
+	}
+	if rollback && update.Less(p.FromVer, "1.11.0") { // it would drop the pointer to them on its first save
+		if names := e.sitesWithKeys(); len(names) > 0 {
+			u.Cancel(p, rollback)
+			return fmt.Errorf("version %s doesn’t know protected keys. First put them back in .env (Settings → Keys) for: %s", p.FromVer, strings.Join(names, ", "))
+		}
 	}
 	p.Wait, p.Then = []int{appPID, os.Getpid()}, then
 	// the helper gives the vault key to the new app (only when an app starts to receive it)

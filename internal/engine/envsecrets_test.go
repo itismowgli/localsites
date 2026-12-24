@@ -14,6 +14,7 @@ import (
 	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/proc"
 	"github.com/localsites/localsites/internal/runtime"
+	"github.com/localsites/localsites/internal/secrets"
 	"github.com/localsites/localsites/internal/services"
 )
 
@@ -33,7 +34,7 @@ func TestEnvLines(t *testing.T) {
 			t.Errorf("%s not found", n)
 		}
 	}
-	if got := blankKeys(text, []string{"B", "K", "A"}); got != strings.NewReplacer("A=plain", "A=", `B="two words"`, "B=", "K=k", "K=").Replace(text) {
+	if got := blankKeys(text, map[string]string{"B": "two words", "K": "k", "A": "plain", "N": "another value"}); got != strings.NewReplacer("A=plain", "A=", `B="two words"`, "B=", "K=k", "K=").Replace(text) {
 		t.Errorf("blankKeys changed more than A, B and K:\n%q", got)
 	}
 }
@@ -191,6 +192,94 @@ func TestProtectAndPutBack(t *testing.T) {
 		t.Errorf("left over: %+v", c)
 	}
 }
+
+// LocalSites deletes its copy of a key only when the key is really back in .env.
+func TestPutBackNeverLosesAKey(t *testing.T) {
+	const line = "K_SECRET=sk_FAKE_1234567890"
+	for name, c := range map[string]struct{ now, want string }{
+		"comment":   {"A=1\nK_SECRET= # in LocalSites\nB=2\n", "A=1\n# in LocalSites\n" + line + "\nB=2\n"},
+		"twice":     {"K_SECRET=\nA=1\nK_SECRET=\n", line + "\nA=1\n" + line + "\n"},
+		"used":      {"K_SECRET=\nX=\"${K_SECRET}\"\n", line + "\nX=\"${K_SECRET}\"\n"},
+		"gone":      {"A=1", "A=1\n" + line + "\n"},
+		"typed":     {"K_SECRET=mine\n", "K_SECRET=mine\n"},
+		"in a text": {"X=\"a\nK_SECRET=\nb\"\n", "X=\"a\nK_SECRET=\nb\"\n" + line + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, dir := envEngine(t)
+			file := filepath.Join(dir, ".env")
+			_ = os.WriteFile(file, []byte(line+"\n"), 0o600)
+			if _, err := e.ProtectEnv("shop", []string{"K_SECRET"}, false); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.WriteFile(file, []byte(c.now), 0o600)
+			s, _ := e.siteByFolder("shop")
+			if got, _ := e.protectedValues(e.Store.Get(), s); (got["K_SECRET"] != "") != (name != "typed") {
+				t.Errorf("PHP would get %v", got)
+			}
+			if _, err := e.UnprotectEnv("shop", nil); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(file); string(b) != c.want {
+				t.Errorf("put back: %q, want %q", b, c.want)
+			}
+		})
+	}
+	if _, err := keysBack("K_SECRET=\n", map[string]string{"K_SECRET": line}, []string{"K_SECRET"}); err == nil {
+		t.Error("an empty line passed for a key that is back")
+	}
+}
+
+func TestProtectedKeysSurvive(t *testing.T) {
+	e, dir := envEngine(t)
+	file := filepath.Join(dir, ".env")
+	_ = os.WriteFile(file, []byte("DB_PASSWORD=newpassword\n"), 0o600)
+	bak := filepath.Join(e.envBackupDir("shop"), envBackupPrefix+"20260101-000000")
+	_ = os.MkdirAll(filepath.Dir(bak), 0o700)
+	_ = os.WriteFile(bak, []byte("DB_PASSWORD=original-pw\n"), 0o600)
+	s, _ := e.siteByFolder("shop")
+	old := s.Site // a copy from before, as a settings change holds it
+	log, err := e.ProtectEnv("shop", []string{"DB_PASSWORD"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(bak); string(b) != "DB_PASSWORD=original-pw\n" || !strings.Contains(strings.Join(log, "\n"), "older value of DB_PASSWORD") {
+		t.Errorf("the backup lost its own value: %q\n%v", b, log)
+	}
+	_ = e.Store.Update(func(c *config.Config) error { putSite(c, "shop", &old); return nil })
+	if got := e.sitesWithKeys(); !slices.Equal(got, []string{"shop"}) {
+		t.Fatalf("a settings change dropped the keys: %v", got)
+	}
+	// the app quits: the store locks, and running sites keep their keys
+	real := e.Secrets
+	e.Secrets = lockedStore{}
+	s, _ = e.siteByFolder("shop")
+	if got, err := e.protectedValues(e.Store.Get(), s); err != nil || got["DB_PASSWORD"] != "newpassword" {
+		t.Errorf("locked: %v %v", got, err)
+	}
+	if got := e.redactor()("x newpassword y"); strings.Contains(got, "newpassword") {
+		t.Errorf("a log shows a key while locked: %q", got)
+	}
+	e.envCache = nil // LocalSites restarted without the app
+	if got := e.redactor()("x newpassword y"); strings.Contains(got, "newpassword") {
+		t.Errorf("a log shows a key after a restart: %q", got)
+	}
+	if _, err := e.UnprotectEnv("shop", nil); err == nil {
+		t.Error("put back without the store")
+	}
+	e.Secrets = real
+	if got := e.keysWithoutProject(nil); len(got) != 1 || !strings.Contains(got[0].Name, "shop") {
+		t.Errorf("a missing folder isn't reported: %v", got)
+	}
+	if got := e.keysWithoutProject(e.Sites()); len(got) != 0 {
+		t.Errorf("reported a project that is there: %v", got)
+	}
+}
+
+type lockedStore struct{}
+
+func (lockedStore) Get(string) (string, error) { return "", secrets.ErrWaitingForApp }
+func (lockedStore) Set(string, string) error   { return secrets.ErrWaitingForApp }
+func (lockedStore) Delete(string) error        { return secrets.ErrWaitingForApp }
 
 // envEngine has one PHP project, "shop", and keeps passwords in a file in its own folder.
 func envEngine(t *testing.T) (*Engine, string) {

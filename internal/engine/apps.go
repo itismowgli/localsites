@@ -50,7 +50,7 @@ func (e *Engine) assignPorts(sites []SiteView) {
 			used[p] = true
 			cp := s.Site
 			cp.Port = p
-			c.Sites[s.Folder] = &cp
+			putSite(c, s.Folder, &cp)
 		}
 		return nil
 	})
@@ -69,7 +69,7 @@ func (e *Engine) movePort(s SiteView) int {
 	_ = e.Store.Update(func(c *config.Config) error {
 		cp := s.Site
 		cp.Port = p
-		c.Sites[s.Folder] = &cp
+		putSite(c, s.Folder, &cp)
 		return nil
 	})
 	return p

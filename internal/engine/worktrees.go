@@ -627,6 +627,8 @@ func (e *Engine) recordDBCopy(id string, entry config.Site, db string) {
 // setWorktreeEnvDB points a worktree's .env database name at name (a PostgreSQL copy shares the login),
 // after backing the file up like connect-db does.
 func (e *Engine) setWorktreeEnvDB(id, path, name string) error {
+	e.envMu.Lock()
+	defer e.envMu.Unlock()
 	info := projectEnv(path, e.envBackupDir(id))
 	if info == nil {
 		return errors.New("no .env with database settings to update")

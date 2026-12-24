@@ -1307,7 +1307,7 @@ func Dial(p paths.Paths) (*Client, error) {
 // changes something may already have run, so the caller decides.
 func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 	if slices.Contains(carrySecrets, method) && serviceProvable() {
-		return c.proven().send(method, params)
+		c = c.proven()
 	}
 	b, err := c.send(method, params)
 	if !dropped(err) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,8 @@ type envLine struct {
 	idx          int
 	name, value  string
 	raw, problem string // raw: without the line break
+	empty        bool   // no value, whatever problem it has; note is a comment in its place
+	note         string
 }
 
 var (
@@ -62,6 +65,9 @@ func envLines(text string) []envLine {
 		v := m[2]
 		switch {
 		case v == "" || v == `""` || v == "''":
+			l.empty = true
+		case v[0] == '#':
+			l.empty, l.note, l.problem = true, v, "special characters or a comment"
 		case (v[0] == '"' || v[0] == '\'') && strings.Count(v, v[:1]) == 1:
 			l.problem = "several lines"
 			for i++; i < len(lines) && !strings.Contains(lines[i], v[:1]); i++ {
@@ -109,6 +115,24 @@ func valueProblem(v string) string {
 		return "too long"
 	}
 	return ""
+}
+
+// typedKeys are the names with a value of their own in .env, readable or not.
+func typedKeys(lines []envLine) map[string]bool {
+	m := map[string]bool{}
+	for _, l := range lines {
+		m[l.name] = m[l.name] || !l.empty
+	}
+	return m
+}
+
+// putSite saves s but keeps the pointer to its protected keys as it is now: s may be a copy from before they were
+// saved, and without the pointer they are lost.
+func putSite(c *config.Config, folder string, s *config.Site) {
+	if cur := c.Sites[folder]; cur != nil {
+		s.SecretID, s.SecretNames = cur.SecretID, cur.SecretNames
+	}
+	c.Sites[folder] = s
 }
 
 func browserKey(name string) bool {
@@ -174,14 +198,15 @@ func (e *Engine) EnvKeys(folder string) (EnvKeys, error) {
 	}
 	out.ConfigCache = exists(laravelCache(s.Path))
 	saved := e.Store.Get().Sites[folder]
-	seen := map[string]bool{}
-	for _, l := range envLines(string(b)) {
+	seen, lines := map[string]bool{}, envLines(string(b))
+	typed := typedKeys(lines)
+	for _, l := range lines {
 		prot := saved != nil && slices.Contains(saved.SecretNames, l.name)
 		if seen[l.name] || l.value == "" && l.problem == "" && !prot {
 			continue
 		}
 		seen[l.name] = true
-		k := EnvKey{Name: l.name, Protected: prot && l.value == "", Reason: l.problem}
+		k := EnvKey{Name: l.name, Protected: prot && !typed[l.name], Reason: l.problem}
 		if k.Protected {
 			k.Reason = ""
 		}
@@ -204,6 +229,12 @@ func (e *Engine) envStore(id string) (map[string]string, error) {
 	if id == "" {
 		return m, nil
 	}
+	e.envCacheMu.Lock()
+	cached, ok := e.envCache[id]
+	e.envCacheMu.Unlock()
+	if ok {
+		return maps.Clone(cached), nil
+	}
 	v, err := e.Secrets.Get(id)
 	if errors.Is(err, secrets.ErrNotFound) {
 		return m, nil
@@ -211,7 +242,25 @@ func (e *Engine) envStore(id string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m, json.Unmarshal([]byte(v), &m)
+	if err := json.Unmarshal([]byte(v), &m); err != nil {
+		return nil, err
+	}
+	e.cacheEnv(id, m)
+	return m, nil
+}
+
+// cacheEnv remembers what the store holds for id; nil forgets it.
+func (e *Engine) cacheEnv(id string, m map[string]string) {
+	e.envCacheMu.Lock()
+	defer e.envCacheMu.Unlock()
+	if e.envCache == nil {
+		e.envCache = map[string]map[string]string{}
+	}
+	if m == nil {
+		delete(e.envCache, id)
+	} else {
+		e.envCache[id] = maps.Clone(m)
+	}
 }
 
 // saveEnvStore writes the lines and reads them back: only then may anything leave .env.
@@ -220,12 +269,14 @@ func (e *Engine) saveEnvStore(id string, m map[string]string) error {
 	if err != nil {
 		return err
 	}
+	e.cacheEnv(id, nil)
 	if err := e.Secrets.Set(id, string(b)); err != nil {
 		return err
 	}
 	if got, err := e.Secrets.Get(id); err != nil || got != string(b) {
 		return errors.New("the keys could not be read back from the encrypted store; .env was not changed")
 	}
+	e.cacheEnv(id, m)
 	return nil
 }
 
@@ -240,11 +291,11 @@ func (e *Engine) saveSecretNames(folder, id string, names []string) error {
 	})
 }
 
-// blankKeys empties the lines of names in .env text and changes nothing else.
-func blankKeys(text string, names []string) string {
+// blankKeys empties the lines in .env text that hold exactly these values (by name) and changes nothing else.
+func blankKeys(text string, vals map[string]string) string {
 	lines := strings.Split(text, "\n")
 	for _, l := range envLines(text) {
-		if l.value == "" || !slices.Contains(names, l.name) {
+		if l.value == "" || vals[l.name] != l.value {
 			continue
 		}
 		end := ""
@@ -258,10 +309,10 @@ func blankKeys(text string, names []string) string {
 
 // fillKeys puts the saved lines of names back where .env text has them empty; with add, also those it no longer has.
 func fillKeys(text string, kept map[string]string, names []string, add bool) string {
-	lines, found := strings.Split(text, "\n"), map[string]bool{}
-	for _, l := range envLines(text) {
-		found[l.name] = true
-		if l.value != "" || l.problem != "" || !slices.Contains(names, l.name) {
+	lines, parsed := strings.Split(text, "\n"), envLines(text)
+	typed := typedKeys(parsed)
+	for _, l := range parsed {
+		if typed[l.name] || !slices.Contains(names, l.name) {
 			continue
 		}
 		end := ""
@@ -269,10 +320,13 @@ func fillKeys(text string, kept map[string]string, names []string, add bool) str
 			end = "\r"
 		}
 		lines[l.idx] = kept[l.name] + end
+		if l.note != "" { // the comment gets a line of its own: behind the value, readers disagree about it
+			lines[l.idx] = l.note + end + "\n" + lines[l.idx]
+		}
 	}
 	text = strings.Join(lines, "\n")
 	for _, n := range names {
-		if !add || found[n] {
+		if _, there := typed[n]; !add || there {
 			continue
 		}
 		if text != "" && !strings.HasSuffix(text, "\n") {
@@ -281,6 +335,26 @@ func fillKeys(text string, kept map[string]string, names []string, add bool) str
 		text += kept[n] + "\n"
 	}
 	return text
+}
+
+// keysBack checks .env text before LocalSites deletes its own copy: every name must have its saved line there, or
+// a value the person typed since. It returns the names with a typed one.
+func keysBack(text string, kept map[string]string, names []string) (typed []string, err error) {
+	have := map[string][]string{}
+	for _, l := range envLines(text) {
+		if !l.empty {
+			have[l.name] = append(have[l.name], l.raw)
+		}
+	}
+	for _, n := range names {
+		switch {
+		case len(have[n]) == 0:
+			return nil, fmt.Errorf("%s could not be put back in .env, so LocalSites keeps it and nothing was changed", n)
+		case !slices.Contains(have[n], kept[n]):
+			typed = append(typed, n)
+		}
+	}
+	return typed, nil
 }
 
 // ProtectEnv moves the values of names out of .env. clearCache also deletes Laravel's saved settings, which
@@ -326,19 +400,19 @@ func (e *Engine) ProtectEnv(folder string, names []string, clearCache bool) ([]s
 		return nil, err
 	}
 	all := slices.Clone(saved.SecretNames)
-	found := map[string]envLine{}
+	found, vals := map[string]envLine{}, map[string]string{}
 	for _, l := range envLines(string(b)) {
 		found[l.name] = l
 	}
 	for _, n := range names {
 		l, ok := found[n]
 		switch {
-		case !ok || l.value == "" && l.problem == "":
+		case !ok || l.empty:
 			return nil, fmt.Errorf("%s has no value in .env", n)
 		case l.problem != "":
 			return nil, fmt.Errorf("%s can’t be protected: %s", n, l.problem)
 		}
-		kept[n] = l.raw
+		kept[n], vals[n] = l.raw, l.value
 		if !slices.Contains(all, n) {
 			all = append(all, n)
 		}
@@ -352,14 +426,14 @@ func (e *Engine) ProtectEnv(folder string, names []string, clearCache bool) ([]s
 	if now, err := config.ReadProjectFile(file); err != nil || string(now) != string(b) {
 		return nil, errors.New(".env changed while this ran, so nothing was taken out of it. Try again")
 	}
-	if err := writeFileAtomic(file, []byte(blankKeys(string(b), names))); err != nil {
+	if err := writeFileAtomic(file, []byte(blankKeys(string(b), vals))); err != nil {
 		return nil, fmt.Errorf(".env was not changed: %w", err)
 	}
 	log := []string{fmt.Sprintf("%s: %s moved out of .env", s.Name, strings.Join(names, ", "))}
 	for _, f := range envBackups(s.Path, e.envBackupDir(folder)) { // LocalSites' own .env backups hold the same values
 		old, err := config.ReadProjectFile(f)
 		if err == nil {
-			text := blankKeys(string(old), names)
+			text := blankKeys(string(old), vals)
 			err = writeFileAtomic(f, []byte(text))
 			for _, n := range names {
 				if v := found[n].value; err == nil && len(v) >= minSecretLen && strings.Contains(text, v) {
@@ -369,6 +443,12 @@ func (e *Engine) ProtectEnv(folder string, names []string, clearCache bool) ([]s
 		}
 		if err != nil {
 			log = append(log, "The backup "+f+" still holds these keys: "+err.Error())
+			continue
+		}
+		for _, l := range envLines(string(old)) { // undoing a change needs it, so it stays
+			if v, ok := vals[l.name]; ok && !l.empty && l.value != v {
+				log = append(log, "The backup "+f+" keeps an older value of "+l.name)
+			}
 		}
 	}
 	if clearCache {
@@ -413,8 +493,16 @@ func (e *Engine) unprotectEnv(folder string, names []string) ([]string, error) {
 			return nil, fmt.Errorf("LocalSites has no saved value for %s", n)
 		}
 	}
-	if err := writeFileAtomic(file, []byte(fillKeys(string(b), kept, names, true))); err != nil {
+	text := fillKeys(string(b), kept, names, true)
+	typed, err := keysBack(text, kept, names)
+	if err != nil {
 		return nil, err
+	}
+	if err := writeFileAtomic(file, []byte(text)); err != nil {
+		return nil, err
+	}
+	if now, err := config.ReadProjectFile(file); err != nil || string(now) != text { // something else wrote it just now
+		return nil, errors.New(".env changed while this ran, so LocalSites still keeps the keys. Try again")
 	}
 	// Protecting emptied these too, and undoing a database connection puts one back as .env.
 	for _, f := range envBackups(s.Path, e.envBackupDir(folder)) {
@@ -435,13 +523,18 @@ func (e *Engine) unprotectEnv(folder string, names []string) ([]string, error) {
 	}
 	if len(left) == 0 {
 		_ = e.Secrets.Delete(saved.SecretID)
+		e.cacheEnv(saved.SecretID, nil)
 	} else {
 		for _, n := range names {
 			delete(kept, n)
 		}
 		_ = e.saveEnvStore(id, kept)
 	}
-	return []string{fmt.Sprintf("%s: %s back in .env", s.Name, strings.Join(names, ", "))}, nil
+	log := []string{fmt.Sprintf("%s: %s back in .env", s.Name, strings.Join(names, ", "))}
+	if len(typed) > 0 {
+		log = append(log, strings.Join(typed, ", ")+" already had a new value in .env; that one stays")
+	}
+	return log, nil
 }
 
 // ReplaceEnvKey gives a protected key a new value. It never touches .env.
@@ -495,10 +588,7 @@ func (e *Engine) protectedValues(cfg config.Config, s SiteView) (map[string]stri
 		return nil, err
 	}
 	b, _ := config.ReadProjectFile(filepath.Join(s.Path, ".env"))
-	own := map[string]bool{}
-	for _, l := range envLines(string(b)) {
-		own[l.name] = own[l.name] || l.value != "" || l.problem != ""
-	}
+	own := typedKeys(envLines(string(b)))
 	out := map[string]string{}
 	for _, n := range saved.SecretNames {
 		if l := envLines(kept[n]); len(l) == 1 && l[0].value != "" && !own[n] {
@@ -513,10 +603,31 @@ func (e *Engine) SecretsUnlocked() {
 	if e.Store == nil {
 		return
 	}
-	for _, s := range e.Store.Get().Sites {
+	if len(e.sitesWithKeys()) > 0 {
+		e.Apply()
+	}
+}
+
+// sitesWithKeys are the projects that have protected keys.
+func (e *Engine) sitesWithKeys() []string {
+	var out []string
+	for f, s := range e.Store.Get().Sites {
 		if len(s.SecretNames) > 0 {
-			e.Apply()
-			return
+			out = append(out, f)
 		}
 	}
+	slices.Sort(out)
+	return out
+}
+
+// keysWithoutProject reports protected keys whose project folder is gone, for example renamed in Finder.
+func (e *Engine) keysWithoutProject(sites []SiteView) []Check {
+	var out []Check
+	for _, f := range e.sitesWithKeys() {
+		if !slices.ContainsFunc(sites, func(s SiteView) bool { return s.Folder == f }) {
+			out = append(out, Check{Area: "Services", Name: "Protected keys of " + f, Status: "warn", Detail: "its folder isn’t there, but LocalSites still keeps its keys",
+				Fix: "Renamed it outside LocalSites? Give the folder its old name back, then use Rename in the project’s menu, so the keys move with it"})
+		}
+	}
+	return out
 }

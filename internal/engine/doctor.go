@@ -108,6 +108,7 @@ func (e *Engine) Doctor() []Check {
 			out = append(out, ok("Services", "Apache config", "valid"))
 		}
 	}
+	out = append(out, e.keysWithoutProject(sites)...)
 	needPHP := map[string]bool{}
 	for _, s := range sites {
 		if s.Enabled {

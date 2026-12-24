@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,11 @@ func TestSecretsOnlyGoToTheRealService(t *testing.T) {
 	case r := <-got:
 		t.Fatalf("the other program was sent %q", r)
 	case <-time.After(50 * time.Millisecond):
+	}
+	for _, m := range carrySecrets {
+		if slices.Contains(repeatable, m) {
+			t.Errorf("%s would be sent twice", m)
+		}
 	}
 	serviceIsSelf = func(net.Conn) bool { return true }
 	if _, err := c.Call("secrets.unlock", map[string]string{"key": "s3cret"}); err != nil {

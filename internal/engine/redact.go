@@ -103,7 +103,16 @@ func (e *Engine) redactor() func(string) string {
 	var dirs []string
 	for _, c := range e.Store.Get().Sites {
 		envs = append(envs, c.EnvVars)
-		if kept, err := e.envStore(c.SecretID); err == nil {
+		kept, err := e.envStore(c.SecretID)
+		if err != nil && len(c.SecretNames) > 0 { // what can't be read can't be cut out either
+			return func(text string) string {
+				if text == "" {
+					return ""
+				}
+				return "Hidden until you open LocalSites: this may hold a protected key, and those are locked now."
+			}
+		}
+		if err == nil {
 			vals := map[string]string{}
 			for n, line := range kept {
 				if l := envLines(line); len(l) == 1 {

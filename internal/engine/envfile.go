@@ -124,6 +124,8 @@ func envBackups(path, backupDir string) []string {
 // ConnectDatabase points a project at a database in LocalSites MySQL: backs up .env, writes the
 // database's own login into it, and switches the project's MySQL server to LocalSites.
 func (e *Engine) ConnectDatabase(folder, database string) ([]string, error) {
+	e.envMu.Lock()
+	defer e.envMu.Unlock()
 	s, err := e.site(folder)
 	if err != nil {
 		return nil, err
@@ -207,6 +209,8 @@ func (e *Engine) ConnectDatabase(folder, database string) ([]string, error) {
 // RestoreEnv undoes LocalSites' last change to .env: restores the newest backup, and the MySQL server and
 // database the project used then.
 func (e *Engine) RestoreEnv(folder string) ([]string, error) {
+	e.envMu.Lock()
+	defer e.envMu.Unlock()
 	s, err := e.site(folder)
 	if err != nil {
 		return nil, err
@@ -335,6 +339,8 @@ func setEnvValue(data []byte, key, value string) ([]byte, bool) {
 // FixAppURL sets APP_URL in a project's .env to the site's real address. The old file is backed up
 // like any other .env change, so restore-env undoes it.
 func (e *Engine) FixAppURL(folder string) ([]string, error) {
+	e.envMu.Lock()
+	defer e.envMu.Unlock()
 	s, err := e.site(folder)
 	if err != nil {
 		return nil, err

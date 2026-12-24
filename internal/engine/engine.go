@@ -48,7 +48,9 @@ type Engine struct {
 	P            paths.Paths
 	Store        *config.Store
 	Secrets      secrets.Store
-	envMu        sync.Mutex // one change to protected keys at a time
+	envMu        sync.Mutex // one change to a .env or to protected keys at a time
+	envCacheMu   sync.Mutex
+	envCache     map[string]map[string]string // the saved .env lines by SecretID: quitting the app locks the store, and running sites need them
 	maskMu       sync.Mutex
 	masks        map[string]*keyMask // by the socket the web server uses
 	CA           *ca.CA
@@ -684,7 +686,7 @@ func (e *Engine) UpdateSite(folder string, p SitePatch) error {
 	}
 	return e.Store.Update(func(c *config.Config) error {
 		cp := s
-		c.Sites[folder] = &cp
+		putSite(c, folder, &cp)
 		return nil
 	})
 }
@@ -756,7 +758,7 @@ func (e *Engine) Apply() []string {
 		for _, s := range sites {
 			if s.Enabled && !s.Saved && s.WorktreeOf == "" { // a worktree keeps following its project
 				cp := s.Site
-				c.Sites[s.Folder] = &cp
+				putSite(c, s.Folder, &cp)
 			}
 		}
 		return nil
@@ -1584,7 +1586,7 @@ func (e *Engine) TakeOver(folder string) ([]string, error) {
 			}
 		}
 	}
-	if err := e.Store.Update(func(c *config.Config) error { c.Sites[folder] = &cp; return nil }); err != nil {
+	if err := e.Store.Update(func(c *config.Config) error { putSite(c, folder, &cp); return nil }); err != nil {
 		return nil, err
 	}
 	return append([]string{"LocalSites now serves " + cp.Domain + " (Valet keeps your other sites)"}, e.Apply()...), nil
