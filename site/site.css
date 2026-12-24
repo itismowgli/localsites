@@ -530,8 +530,8 @@ h1, h2, h3 { text-wrap: balance; }
 .dm-ap-h b { color: var(--text); font-weight: 600; }
 .dm-left { display: inline-flex; align-items: center; gap: var(--space-1); font-variant-numeric: tabular-nums; }
 .dm-left svg { width: 13px; height: 13px; }
-.dm-ap-risk { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-2) 24px; }
-.dm-ap-cmd { margin: 0 0 var(--space-4) 24px; font: var(--type-mono); }
+.dm-ap-risk { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-2) var(--space-6); }
+.dm-ap-cmd { margin: 0 0 var(--space-4) var(--space-6); font: var(--type-mono); }
 .dm-ap-cmd .kv { display: flex; gap: var(--space-4); color: var(--ink-muted); }
 .dm-ap-cmd .kv code { color: var(--text); background: none; border: 0; padding: 0; }
 .dm-ap-acts { display: flex; justify-content: flex-end; gap: var(--space-2); }
