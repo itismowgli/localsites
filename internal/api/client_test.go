@@ -4,6 +4,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/localsites/localsites/internal/paths"
@@ -47,5 +50,60 @@ func TestClientSurvivesARestart(t *testing.T) {
 	defer start("two").Close()
 	if _, err := c.Call("methods", nil); err != nil {
 		t.Fatalf("after a restart: %v", err)
+	}
+}
+
+// The service dies while it holds the request: a read is sent once more, a change never runs twice.
+func TestClientDroppedRequest(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	p := paths.Paths{Data: dir, Run: dir}
+	if err := os.WriteFile(tokenPath(p), []byte("t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", socketPath(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	var mu sync.Mutex
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := strings.TrimPrefix(r.URL.Path, "/v1/")
+		mu.Lock()
+		seen[m]++
+		first := seen[m] == 1
+		mu.Unlock()
+		if first && m != "methods" {
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+	c, err := Dial(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call("status", nil); err != nil || seen["status"] != 2 {
+		t.Errorf("status: %v after %d tries, want an answer on the second", err, seen["status"])
+	}
+	_, err = c.Call("db.drop", nil)
+	if err == nil || !strings.Contains(err.Error(), "may or may not have gone through") || seen["db.drop"] != 1 {
+		t.Errorf("db.drop: %v after %d tries, want one try and a clear message", err, seen["db.drop"])
+	}
+	if Answered(err) {
+		t.Error("a dropped request counted as the service's answer")
+	}
+}
+
+func TestRepeatableOnlyReads(t *testing.T) {
+	for _, name := range repeatable {
+		i := slices.IndexFunc(Methods, func(m Method) bool { return m.Name == name })
+		if i < 0 || Methods[i].Mutates || Methods[i].Destructive || Methods[i].Approve {
+			t.Errorf("%s is unknown or changes something", name)
+		}
 	}
 }

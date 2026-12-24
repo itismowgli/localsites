@@ -46,7 +46,8 @@ its own sizing tokens (`--s-*` spacing, `--fs-*` type, `--h-*` heights) near the
 
 | Component | Helper | When |
 |---|---|---|
-| Page | `.c-page` | settings-like screens (Services): padding and max width |
+| Page | `.c-page`, `.pad` | a whole screen: the shared page edges |
+| List on a page | `.flat` around `table.t` | rows across the full width, no box |
 | Section header | `UI.section({title, note, right})` | every group on a page: a title, one plain sentence, actions on the right |
 | Card | `UI.card({ic, title, tags, sub, status, body, foot, on})` | anything you can install, switch on or connect (add-ons, integrations, tunnels) |
 | Status pill | `UI.status(state, label)` | the only way to show state: `on` Running, `off` Off/Stopped, `warn` Starting/attention, `err` problem, `busy` working |
@@ -113,6 +114,10 @@ Learned the hard way while redesigning the project pane; each rule has a test in
   The facts are one muted line of plain text joined by dots (`redesign · PHP 8.5 · shop`), no bordered pills;
   small marks (Valet, the git host icon) stay muted. On hover or keyboard focus the row's actions take that
   line's place, so nothing shifts.
+- **Pages share one left edge:** the page title, section titles and list text all start 20 px in (12 px in a narrow
+  window). Lists on a page use `.flat`: full-width dividers, 42 px rows, no box. Inside one, a status is a dot and a word
+  without a coloured pill. Cards are for things you switch on, install or connect.
+- **A fix has one button.** If a card at the top offers it, the lists below don't offer it again.
 - **Nothing moves** when a scrollbar, a hover or an editor appears. A list that can scroll keeps room for its scrollbar;
   a cell's editor lies on top of the cell, with the same text position and a full border.
 - **Sidebar rows end at one right edge.** The count sits there; on hover the chevron takes the count's place. A row

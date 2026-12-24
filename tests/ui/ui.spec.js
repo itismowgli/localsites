@@ -1687,7 +1687,7 @@ test('databases: each row has Open and a menu with export, import, backups, dupl
   const row = page.locator('tr[data-dbopen="menudb"]');
   await expect(row.locator('[data-dbopen="menudb"].btn')).toBeVisible();
   // the row never spills: everything else is in the menu
-  const fits = await page.evaluate(() => { const c = document.querySelector('table.dbt').closest('.card'); return c.scrollWidth <= c.clientWidth + 1; });
+  const fits = await page.evaluate(() => { const c = document.querySelector('table.dbt').closest('.flat'); return c.scrollWidth <= c.clientWidth + 1; });
   expect(fits).toBe(true);
   const menu = async (action) => { await page.locator('[data-dbmore="mysql|menudb"]').click(); await page.locator(`#menu [data-dbact="${action}|mysql|menudb"]`).click(); };
   await page.locator('[data-dbmore="mysql|menudb"]').click();
@@ -2761,4 +2761,26 @@ test('vault note: denied offers Try again; nothing shows when unlocked or in the
   await page.goto('/#projects');
   await expect(page.locator('#statusbar')).toContainText('Apache');
   await expect(page.getByText('saved passwords')).toHaveCount(0);
+});
+
+test('pages share one left edge, and lists have no box', async ({ page }) => {
+  await page.setViewportSize({ width: 1204, height: 761 });
+  const starts = {};
+  for (const [v, sel] of [['overview', '.ov-head h1'], ['services', '.c-section h2'], ['doctor', '.c-section h2'], ['import', '.c-section h2, .empty h2']]) {
+    await page.goto('/#' + v); await page.reload();
+    const el = page.locator('#view').locator(sel).first();
+    await expect(el).toBeVisible({ timeout: 20000 });
+    if (v !== 'import' || await page.locator('#view .c-section').count()) starts[v] = Math.round((await el.boundingBox()).x);
+    await expect(page.locator('#view .card table')).toHaveCount(0);
+  }
+  expect(Math.max(...Object.values(starts)) - Math.min(...Object.values(starts)), JSON.stringify(starts)).toBeLessThanOrEqual(1);
+});
+
+test('narrow window: the project pane keeps one left edge', async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 761 });
+  await page.goto('/#projects/hello'); await page.reload();
+  await expect(page.locator('#place-settings')).toBeVisible();
+  const xs = await page.evaluate(() => [...document.querySelectorAll('#detail .dh > :first-child svg, #detail .ihead .ring, #detail .addr, #detail .place-i svg')].map(e => Math.round(e.getBoundingClientRect().x)));
+  expect(xs.length).toBeGreaterThan(4);
+  expect(Math.max(...xs) - Math.min(...xs), xs.join()).toBeLessThanOrEqual(2);
 });

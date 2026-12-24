@@ -800,7 +800,7 @@ function setupCard() {
   return `<section class="ov-sec setup"><div class="setup-h"><span class="${need ? 'bad' : 'note'}">${icon.alertCircle}</span><div><h2>${esc(title)}</h2>
     ${su.stopped ? `<p class="note setup-stopped">Stopped. Installed: ${esc((su.done || []).join(', ') || 'nothing')}.</p>` : ''}
     <p class="note">${su.items.every(i => i.kind === 'system') ? 'One click sets this up' : 'One click installs or repairs everything below with Homebrew'}${pw ? (isMac ? '. macOS asks for your Mac password once' : '. It asks for your password once') : ''}.</p></div></div>
-    ${su.items.map(i => `<div class="ov-row su-row"><span class="chip">${{ repair: 'Repair', system: 'Set up' }[i.kind] || 'Install'}</span><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${setupCancelled(res[i.id]) ? '<span class="bad">Not set up: the password prompt was cancelled</span>' : esc(i.why)}</span></span>
+    ${su.items.map(i => `<div class="ov-row su-row"><span class="su-t"><span class="ov-title">${esc(i.title)}</span><span class="note">${setupCancelled(res[i.id]) ? '<span class="bad">Not set up: the password prompt was cancelled</span>' : esc(i.why)}</span></span>
       ${res[i.id] && res[i.id] !== 'ok' ? `${setupCancelled(res[i.id]) ? '' : `<span class="bad note" title="${esc(res[i.id])}">failed last time</span>`}<button class="btn sm" data-setupfix="${esc(i.id)}">${icon.rotateCcw}${setupCancelled(res[i.id]) ? 'Try again' : 'Retry'}</button>` : ''}</div>`).join('')}
     <details class="setup-cmds"><summary class="note">Commands it runs</summary><pre class="mini">${esc(su.items.flatMap(i => i.steps).join('\n'))}</pre></details>
     <div class="form-row">${UI.btn(need ? 'Fix everything' : 'Fix these', { ic: 'wrench', kind: 'primary', attrs: 'data-cmd="setuprun"' })}${failed.length ? UI.btn('Log', { ic: 'logs', kind: 'ghost', attrs: 'data-cmd="setuplog"' }) : ''}</div></section>`;
@@ -810,8 +810,8 @@ function launchSteps() {
   const su = S.setup, b = (label, attrs) => `<button class="btn sm" ${attrs}>${esc(label)}</button>`;
   return [
     ['Your projects', [
-      { title: 'Apache, MySQL and PHP installed', text: 'What serves your projects, from Homebrew.', done: !!(su && su.homebrew && !su.items.some(i => i.required)),
-        action: su && !su.homebrew ? b('Install Homebrew', 'data-cmd="setuphomebrew"') : b('Fix', 'data-cmd="setuprun"') },
+      { title: 'Apache, MySQL and PHP installed', text: 'What serves your projects, from Homebrew.', done: !!(su && su.homebrew && !su.items.some(i => i.required && i.kind !== 'system')),
+        action: '' }, // the card above has the button
       { title: 'Your projects folder added', text: 'Every folder inside becomes a project.', done: S.sites.length > 0, action: b('Add a folder', 'data-cmd="addfolder"') },
       { title: 'A project switched on', text: 'It gets its own https://name.test address.', done: S.sites.some(s => s.enabled), action: b('Choose one', 'data-view="projects"') }]],
     ['Optional', [
@@ -832,7 +832,7 @@ function launchList() {
   if (done === all.length && !store.get('show.launch', false)) return '';
   return `<section class="launch" aria-label="Set up LocalSites"><div class="launch-h">${ring(done, all.length)}<div><h2>Set up LocalSites</h2><p class="note">${done} of ${all.length} done</p></div>
       <span class="spacer"></span><button class="icon-btn" data-launchhide="1" title="Hide this list">${icon.x}</button></div>
-    ${groups.map(([g, list]) => `<div class="launch-g"><div class="label2">${esc(g)}${g === 'Optional' ? ' <span class="note">not needed to get going</span>' : ''}</div>${list.map(x => `<div class="launch-i ${x.done ? 'done' : ''}">
+    ${groups.map(([g, list]) => `<div class="launch-g"><div class="label2">${esc(g)}${g === 'Optional' ? ' · not needed to get going' : ''}</div>${list.map(x => `<div class="launch-i ${x.done ? 'done' : ''}">
       <span class="li-c">${x.done ? icon.check : ''}</span><span class="li-t"><span class="li-title">${esc(x.title)}</span><span class="note">${esc(x.text)}</span></span>${x.done ? '' : x.action}</div>`).join('')}</div>`).join('')}</section>`;
 }
 
@@ -1454,7 +1454,7 @@ function settingsPage(s) {
     app ? srow(s, { f: 'env_vars', label: 'Extra variables', plain: `<button class="btn sm" data-envedit="${f}">${icon.key}<span>Edit${envCount ? ` (${envCount})` : ''}</span></button>${provenance(s, 'env_vars')}` }) : '',
   ] : [];
   const danger = valet ? '<p class="note">Served by Laravel Valet: rename or remove it in Valet.</p>'
-    : `<div class="form-row">${UI.btn('Rename…', { ic: 'edit', kind: 'ghost', attrs: `data-projrename="${f}"` })}${UI.btn('Hide', { ic: 'eyeOff', kind: 'ghost', attrs: `data-projhide="${f}"`, title: 'Stop listing and serving it; the folder stays' })}
+    : `<div class="form-row">${UI.btn('Rename…', { ic: 'edit', kind: 'ghost lead', attrs: `data-projrename="${f}"` })}${UI.btn('Hide', { ic: 'eyeOff', kind: 'ghost', attrs: `data-projhide="${f}"`, title: 'Stop listing and serving it; the folder stays' })}
       ${UI.btn('Move to Trash…', { ic: 'trash', kind: 'ghost danger', attrs: `data-projtrash="${f}"` })}</div>`;
   const imported = s.imported_from ? `<p class="note">Was <b>${esc(s.imported_from.name)}</b> in ${s.imported_from.source === 'mamp-pro' ? 'MAMP PRO' : esc(s.imported_from.source)}${s.imported_from.php ? ' · PHP ' + esc(s.imported_from.php) : ''}.</p>` : '';
   const valetBox = valet ? `<div class="callout">${icon.info}<div>Served by <b>Laravel Valet</b> at ${s.valet_down ? esc(s.domain) : `<a data-openurl="${f}">${esc(s.domain)}</a>`}${s.php ? ` with PHP ${esc(s.php)}` : ''}. Valet keeps managing it.
@@ -1589,7 +1589,7 @@ function miniLogHTML(text, s) {
 function projectDB(s) {
   const name = s.database || s.env?.database || s.wp_database;
   const from = s.database ? 'its own database' : s.env?.database ? `from ${baseName(s.env.file)}` : s.wp_database ? 'from wp-config.php' : '';
-  if (!name) return `<div class="st">Database</div><p class="note pdb-none">No database named in .env or wp-config.php. ${UI.btn('New database', { ic: 'plus', kind: 'ghost', attrs: 'data-cmd="newdb"' })}</p>`;
+  if (!name) return `<div class="st">Database</div><p class="note pdb-none">No database named in .env or wp-config.php.</p>${UI.btn('New database', { ic: 'plus', kind: 'ghost lead', attrs: 'data-cmd="newdb"' })}`;
   const mamp = s.db_server === 'mamp';
   if (!mamp && S.dbs === null && !dbsInFlight) loadDBs().then(() => renderDetail());
   const d = !mamp ? (S.dbs || []).find(x => x.name === name) : null, missing = !mamp && S.dbs && !d;
@@ -2877,7 +2877,7 @@ function viewDatabases() {
       <td class="c-name"><span class="dbn">${icon.db}<b title="${esc(d.name)}">${esc(d.name)}</b></span></td><td class="num c-tables">${d.tables}</td><td class="num nowrap">${d.size_mb.toFixed(1)} MB</td>
       <td class="c-login">${kind === 'pg' ? '<span class="chip mono">postgres</span>' : d.owner ? `<span class="chip mono" title="${esc(d.owner)}">${esc(d.owner)}</span>` : '<span class="note">root only</span>'}</td>
       <td class="c-acts"><div class="acts"><button class="btn sm" data-${kind === 'pg' ? 'pgopen' : 'dbopen'}="${esc(d.name)}" title="Open in the data browser">${icon.table}<span class="lbl">Open</span></button>${UI.iconBtn(MORE, `More for ${d.name}: export, import, backups, duplicate, delete`, `data-dbmore="${kind}|${esc(d.name)}"`)}</div></td></tr>`;
-  const table = (kind, list) => `<div class="card"><table class="t dbt"><thead><tr><th>Database</th><th class="num c-tables">Tables</th><th class="num">Size</th><th class="c-login">Login</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => row(kind, d)).join('')}</tbody></table></div>`;
+  const table = (kind, list) => `<div class="flat"><table class="t dbt"><thead><tr><th>Database</th><th class="num c-tables">Tables</th><th class="num">Size</th><th class="c-login">Login</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${list.map(d => row(kind, d)).join('')}</tbody></table></div>`;
   const pg = S.pgdbs === null || S.pgdbs === undefined ? '' : `<div class="db-sect">${UI.section({ title: 'PostgreSQL', note: S.pgErr ? `<span role="alert">${esc(S.pgErr)}</span>` : 'The PostgreSQL add-on. Log in as postgres from this Mac, no password.',
       right: UI.btn('New database', { ic: 'plus', attrs: 'data-cmd="pgnew"' }) })}${S.pgdbs.length ? table('pg', S.pgdbs) : S.pgErr ? '' : '<p class="note">No databases yet.</p>'}</div>`;
   return `<div class="pad">${pg ? UI.section({ title: 'LocalSites MySQL 8.4', note: 'Each database has its own login that can only see that database. Passwords live in the system keychain.' }) : ''}${table('mysql', S.dbs)}
@@ -3442,7 +3442,7 @@ function viewData() {
   const left = `<aside class="dpane">
     <div class="form-row" style="gap:6px;flex-wrap:nowrap"><select class="input" id="dConn" style="flex:1" aria-label="Connection">${d.conns.map(c => `<option value="${esc(c.id)}" ${c.id === d.conn ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <button class="tb-btn" data-cmd="dnewconn" title="New connection">${icon.plus}</button>${conn && !conn.builtin ? `<button class="tb-btn" data-cmd="ddelconn" title="Remove connection">${icon.trash}</button>` : ''}</div>
-    <div class="form-row dp-status" style="margin:8px 0;justify-content:space-between">${d.info ? `<span class="note ellipsis"><span class="dot on"></span> ${esc(d.info.server)}</span>` : d.err ? '<span class="note"><span class="dot err"></span> Not connected</span>' : '<span class="note"><span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>'}${lock}</div>
+    <div class="form-row dp-status" style="margin:8px 0;justify-content:space-between">${d.info ? `<span class="note dotted"><span class="dot on"></span><span class="ellipsis">${esc(d.info.server)}</span></span>` : d.err ? '<span class="note dotted"><span class="dot err"></span>Not connected</span>' : '<span class="note"><span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>'}${lock}</div>
     ${d.schemas.length ? `<select class="input" id="dSchema" style="width:100%" aria-label="Database">${d.schemas.map(x => `<option ${x === d.schema ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : ''}
     ${conn && d.info ? `<div class="form-row dp-tools">${UI.btn('Export', { ic: 'download2', kind: 'ghost', attrs: 'data-cmd="dexport"', title: `Export ${d.schema || conn.name} to a .sql file` })}${UI.btn('Import', { ic: 'import', kind: 'ghost', attrs: 'data-cmd="dimport"', title: conn.read_only ? 'Read-only: allow changes first' : `Import a .sql file into ${d.schema || conn.name}` })}</div>` : ''}
     ${d.tables.length ? `<select class="input dtsel" id="dTableSel" aria-label="Table"><option value="">Choose a table…</option>${d.tables.map(t => `<option ${t.name === d.table ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
@@ -3485,9 +3485,9 @@ function viewData() {
       }
     } else if (d.tab === 'structure') {
       const st = d.structure;
-      body = st ? `<div class="pad"><div class="card"><table class="t"><thead><tr><th>Column</th><th>Type</th><th>Null</th><th>Default</th><th>Key</th><th>Extra</th></tr></thead><tbody>
+      body = st ? `<div class="pad"><div class="flat"><table class="t"><thead><tr><th>Column</th><th>Type</th><th>Null</th><th>Default</th><th>Key</th><th>Extra</th></tr></thead><tbody>
         ${st.columns.map(c => `<tr><td><b style="font-weight:500">${esc(c.name)}</b></td><td><code>${esc(c.type)}</code></td><td>${c.nullable ? 'yes' : ''}</td><td class="note">${c.default === null ? '' : esc(c.default)}</td><td>${c.key ? `<span class="chip mono">${esc(c.key)}</span>` : ''}</td><td class="note">${esc(c.extra)}</td></tr>`).join('')}
-        </tbody></table></div>${st.indexes?.length ? `<div class="card"><div class="ch"><h3>Indexes</h3></div><table class="t"><tbody>${st.indexes.map(i => `<tr><td><b style="font-weight:500">${esc(i.name)}</b></td><td>${i.unique ? '<span class="chip">unique</span>' : ''}</td><td class="note">${i.columns.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : '<div class="pad"><span class="skeleton" style="width:50%"></span></div>';
+        </tbody></table></div>${st.indexes?.length ? `${UI.section({ title: 'Indexes' })}<div class="flat"><table class="t"><tbody>${st.indexes.map(i => `<tr><td><b style="font-weight:500">${esc(i.name)}</b></td><td>${i.unique ? '<span class="chip">unique</span>' : ''}</td><td class="note">${i.columns.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : '<div class="pad"><span class="skeleton" style="width:50%"></span></div>';
     } else {
       body = `<div class="sqlbox"><div class="sqlwrap"><textarea id="dSQL" class="sql" spellcheck="false" autocomplete="off" placeholder="SELECT * FROM ${esc(d.table || 'table')} LIMIT 50   (${MOD}↵ to run, Tab to complete)">${esc(d.sql)}</textarea><div class="acbox" id="acBox" hidden></div></div>
         <div class="dbar"><button class="btn primary" data-cmd="drun" ${d.busy ? 'disabled' : ''}>${icon.play}Run</button><span class="note">${MOD}↵</span>
@@ -3755,7 +3755,7 @@ async function mysqlConnectDialog(dbName = '') {
 // Every address LocalSites uses on this Mac, so nothing about ports is guesswork
 function portsTable() {
   const st = S.status, set = S.settings;
-  if (!set) { loadSettingsSafe(); return '<div class="card"><div class="cb"><span class="skeleton" style="width:40%"></span></div></div>'; }
+  if (!set) { loadSettingsSafe(); return '<span class="skeleton" style="width:40%"></span>'; }
   const row = (what, addr, use, copy = addr) => `<tr><td class="pt-name">${esc(what)}</td><td><div class="pt-addr"><code title="${esc(addr)}">${esc(addr)}</code>${copy ? `<button class="icon-btn" data-copy="${esc(copy)}" title="Copy ${esc(addr)}">${icon.copy}</button>` : ''}</div></td><td class="note">${esc(use)}</td></tr>`;
   const valet = set.front_door_used === 'valet';
   const rows = [
@@ -3768,7 +3768,7 @@ function portsTable() {
     ...S.sites.filter(x => x.runtime === 'app' && x.port).map(x => row(`${x.name} dev server`, `127.0.0.1:${x.port}`, `${typeOf(x).label} · https://${x.domain}`)),
     ...(st?.addons || []).filter(a => a.installed).map(a => row(a.name, `127.0.0.1:${a.port}`, a.id === 'mailpit' ? `SMTP; inbox on 127.0.0.1:${a.ui_port} and ${a.ui_url}` : a.enabled ? 'Running when switched on' : 'Off')),
   ];
-  return `<div class="card"><table class="t ports"><thead><tr><th>Service</th><th>Address</th><th>Used for</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  return `<div class="flat"><table class="t ports"><thead><tr><th>Service</th><th>Address</th><th>Used for</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 }
 
 /* --- services --- */
@@ -3834,7 +3834,7 @@ function viewServices() {
     [st.mysql.running, 'MySQL 8.4 LTS', st.mysql_installed ? (since(st.mysql) || 'Starts when a project or database needs it') : 'Not installed: brew install mysql@8.4', st.mysql.pid ? 'pid ' + st.mysql.pid : ''],
     ...st.php.map(p => [p.running, 'PHP ' + p.version, `${p.full} · ${p.sites} project${p.sites === 1 ? '' : 's'}${p.warning ? ' · ' + p.warning : ''}`, '']),
   ];
-  const core = `<div class="card"><table class="t core"><tbody>` + rows.map(([on, name, detail, extra]) =>
+  const core = `<div class="flat"><table class="t core"><tbody>` + rows.map(([on, name, detail, extra]) =>
     `<tr><td style="width:120px">${UI.status(on ? 'on' : 'off', on ? 'Running' : 'Stopped')}</td><td style="width:190px"><span style="font-weight:500">${esc(name)}</span></td><td class="note">${esc(detail)}</td><td class="note num">${esc(extra)}</td></tr>`).join('') + `</tbody></table></div>`;
   const ads = st.addons || [];
   return `<div class="c-page">
@@ -4025,11 +4025,10 @@ async function loadLog() {
 /* --- doctor --- */
 function viewDoctor() {
   if (!S.doctor) return emptyState({ ic: '<span class="spinner" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>', title: 'Running checks…', text: 'Runtimes, services, domains, certificates and every running project.' });
-  return `<div class="pad"><div class="card doc-run"><div class="ch">${icon.doctor}<h3>${S.doctorBusy ? 'Checking again…' : (S.doctor || []).some(c => c.status === 'fail') ? 'Some checks failed' : 'Everything passed'}</h3><span class="spacer"></span>
-      <span class="note">${S.doctorBusy ? '' : S.doctorTook ? `took ${(S.doctorTook / 1000).toFixed(1)} s · ` : ''}${S.doctorWhen && !S.doctorBusy ? 'checked ' + ago(S.doctorWhen) : ''}</span>
-</div>
-      <div class="cb">${doctorPipeline()}</div></div>
-    <div class="card">${checksTable(S.doctor)}</div>
+  const when = S.doctorBusy ? '' : [S.doctorTook ? `took ${(S.doctorTook / 1000).toFixed(1)} s` : '', S.doctorWhen ? 'checked ' + ago(S.doctorWhen) : ''].filter(Boolean).join(' · ');
+  return `<div class="pad">${UI.section({ title: S.doctorBusy ? 'Checking again…' : S.doctor.some(c => c.status === 'fail') ? 'Some checks failed' : 'Everything passed', right: when ? `<span class="note">${when}</span>` : '' })}
+    ${doctorPipeline()}
+    <div class="flat">${checksTable(S.doctor)}</div>
     <p class="note" style="margin-top:12px">Same checks from the terminal: <code>localsites doctor</code>. AI agents can run them with the <code>doctor</code> and <code>sites_check</code> tools.</p></div>`;
 }
 
@@ -4039,7 +4038,7 @@ function viewImport() {
   const srcs = st.import_sources.filter(s => (s.found || s.mysql_running) && !s.same_mysql_as), im = S.imp;
   if (!srcs.length) return emptyState({ fig: 'loupe', ic: 'import', title: 'Nothing to import', text: 'LocalSites didn’t find MAMP, MAMP PRO or XAMPP on this computer. Projects in your folders are picked up automatically.',
     actions: `<button class="btn" data-cmd="addfolder">${icon.folderPlus}Add a projects folder</button>` });
-  const srcChips = srcs.length ? srcs.map(s => `<span class="chip"><span class="dot ${s.mysql_running ? 'on' : 'off'}"></span>${esc(s.name)} ${s.mysql_running ? '· MySQL running' : '· MySQL stopped'}</span>`).join(' ') : '<span class="note">No MAMP, MAMP PRO or XAMPP found.</span>';
+  const srcChips = srcs.length ? srcs.map(s => `<div class="dotted"><span class="dot ${s.mysql_running ? 'on' : 'off'}"></span>${esc(s.name)}<span class="note">MySQL ${s.mysql_running ? 'running' : 'stopped'}</span></div>`).join('') : '<span class="note">No MAMP, MAMP PRO or XAMPP found.</span>';
   const hosts = S.sites.filter(s => s.imported_from).length;
   // MAMP and XAMPP keep projects in htdocs: offer to add it as a projects folder
   const htdocs = st.import_sources.filter(s => s.found && s.docroot && s.docroot_projects && !S.sites.some(x => x.path.startsWith(s.docroot + '/')));
@@ -4054,7 +4053,7 @@ function viewImport() {
       <p class="note">The password is used only for this copy and is never saved.</p>${im.err ? `<p class="note warn">${esc(im.err)}</p>` : ''}`;
   if (im.dbs) {
     const existing = new Set((S.dbs || []).map(d => d.name));
-    dbPart += `<table class="t" style="margin-top:10px"><thead><tr><th></th><th>Database</th><th class="num">Tables</th><th class="num">Size</th><th>Result</th></tr></thead><tbody>` +
+    dbPart += `<div class="flat" style="margin-top:10px"><table class="t"><thead><tr><th></th><th>Database</th><th class="num">Tables</th><th class="num">Size</th><th>Result</th></tr></thead><tbody>` +
       im.dbs.map(d => {
         const rep = im.reports[d.name], already = existing.has(d.name) && !rep;
         let result = already ? '<span class="note">Already in LocalSites</span>' : '';
@@ -4063,30 +4062,30 @@ function viewImport() {
         else if (rep) result = rep.ok ? `<span class="ok">✓ ${rep.tables.length} tables identical · ${esc(rep.duration)}</span>` : '<span class="bad">✗ differences found</span>';
         return `<tr><td style="width:30px"><input type="checkbox" data-impdb="${esc(d.name)}" ${im.chosen.has(d.name) ? 'checked' : ''} ${already || rep ? 'disabled' : ''}></td>
           <td><b>${esc(d.name)}</b></td><td class="num">${d.tables}</td><td class="num">${d.size_mb.toFixed(1)} MB</td><td>${result}</td></tr>`;
-      }).join('') + `</tbody></table>
+      }).join('') + `</tbody></table></div>
       <div class="form-row" style="margin-top:12px"><button class="btn primary" data-cmd="impcopy" ${im.chosen.size && !im.running ? '' : 'disabled'}>Copy & verify ${im.chosen.size || ''} database${im.chosen.size === 1 ? '' : 's'}</button>
       <span class="note">Read-only on the source. Every table is compared row by row after copying.</span></div>`;
   }
   return `<div class="pad">
-    <div class="card"><div class="ch"><h3>Found on this computer</h3></div><div class="cb">${srcChips}
-      <p class="note" style="margin-bottom:0">${hosts} project${hosts === 1 ? '' : 's'} picked up their PHP version and web root from these tools.</p>${htdocsPart}</div></div>
-    <div class="card"><div class="ch"><h3>Copy databases to LocalSites MySQL 8.4</h3></div><div class="cb">${dbPart}</div></div>
-    <div class="card"><div class="ch">${icon.plug}<h3>Connect projects to their copied database</h3></div>${connectTable()}</div></div>`;
+    ${UI.section({ title: 'Found on this computer' })}${srcChips}
+      <p class="note" style="margin-bottom:0">${hosts} project${hosts === 1 ? '' : 's'} picked up their PHP version and web root from these tools.</p>${htdocsPart}
+    ${UI.section({ title: 'Copy databases to LocalSites MySQL 8.4' })}${dbPart}
+    ${UI.section({ title: 'Connect projects to their copied database' })}${connectTable()}</div>`;
 }
 
 function connectTable() {
   const dbs = new Set((S.dbs || []).filter(d => d.owner).map(d => d.name));
   const rows = S.sites.filter(s => s.env?.database);
-  if (!rows.length) return '<p class="note" style="padding:12px 16px;margin:0">No project has database settings in a <code>.env</code> file. Use <b>Copy .env</b> in Databases to get a login for other setups.</p>';
-  return `<table class="t ct"><thead><tr><th>Project</th><th>Database in .env</th><th>Uses</th><th></th></tr></thead><tbody>${rows.map(s => {
+  if (!rows.length) return '<p class="note" style="margin:0">No project has database settings in a <code>.env</code> file. Use <b>Copy .env</b> in Databases to get a login for other setups.</p>';
+  return `<div class="flat"><table class="t ct"><thead><tr><th>Project</th><th>Database in .env</th><th>Uses</th><th></th></tr></thead><tbody>${rows.map(s => {
     const connected = s.db_server === 'localsites' && s.database === s.env.database;
     let action;
     if (connected) action = `<span class="ok">${icon.check} Connected</span>${s.env.backups ? ` <button class="btn ghost" data-restoreenv="${esc(s.folder)}">${icon.undo}Undo</button>` : ''}`;
     else if (dbs.has(s.env.database)) action = `<button class="btn primary" data-connectdb="${esc(s.folder)}" data-db="${esc(s.env.database)}">${icon.plug}Connect</button>`;
     else action = '<span class="note">Copy this database first</span>';
     return `<tr><td><b>${esc(s.folder)}</b></td><td><code>${esc(s.env.database)}</code></td><td>${s.db_server === 'mamp' ? 'MAMP MySQL' : 'MySQL 8.4'}</td><td style="text-align:right;white-space:nowrap">${action}</td></tr>`;
-  }).join('')}</tbody></table>
-  <p class="note" style="padding:0 16px 12px;margin:8px 0 0">Connect backs up <code>.env</code>, writes the database’s own login into it and switches the project to LocalSites MySQL. Undo puts everything back. Your MAMP databases are never changed.</p>`;
+  }).join('')}</tbody></table></div>
+  <p class="note" style="margin:8px 0 0">Connect backs up <code>.env</code>, writes the database’s own login into it and switches the project to LocalSites MySQL. Undo puts everything back. Your MAMP databases are never changed.</p>`;
 }
 
 /* --- Env Editor: a project's variables (or php.ini overrides) as rows, values hidden until asked --- */

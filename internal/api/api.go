@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1252,7 +1253,38 @@ func Dial(p paths.Paths) (*Client, error) {
 }
 
 // Call invokes method with params (any JSON-able value) and returns the raw JSON result.
+//
+// A restarting service can drop the request half-way. One that only reads is sent once more; one that
+// changes something may already have run, so the caller decides.
 func (c *Client) Call(method string, params any) (json.RawMessage, error) {
+	b, err := c.send(method, params)
+	if !dropped(err) {
+		return b, err
+	}
+	c.hc.CloseIdleConnections()
+	if slices.Contains(repeatable, method) {
+		return c.send(method, params)
+	}
+	return nil, &notResponding{fmt.Errorf("LocalSites stopped or restarted during this request, so it may or may not have gone through. Check before you try again: %w", err)}
+}
+
+// dropped: the connection broke after it was made. A service that isn't there, or a slow one, is not that.
+func dropped(err error) bool {
+	var ue *url.Error
+	if !errors.As(err, &ue) || ue.Timeout() {
+		return false
+	}
+	var op *net.OpError
+	return !errors.As(err, &op) || op.Op != "dial"
+}
+
+// repeatable are the reads worth sending again. A list, not "!Mutates": answering a permission card or
+// unlocking the passwords isn't marked as a change, yet must not run twice.
+var repeatable = []string{"methods", "version", "status", "settings.get", "sites.list", "sites.context", "sites.which_php", "sites.check",
+	"doctor", "attention", "logs", "activity", "php.info", "db.list", "data.connections", "data.schemas", "data.tables", "data.structure",
+	"data.rows", "git.status", "git.log", "worktree.list", "worktree.status", "events.wait"}
+
+func (c *Client) send(method string, params any) (json.RawMessage, error) {
 	tok, err := os.ReadFile(c.token)
 	if err != nil {
 		return nil, &notResponding{errors.New("LocalSites is not running")}
@@ -1276,7 +1308,7 @@ func (c *Client) Call(method string, params any) (json.RawMessage, error) {
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.hc.Do(req)
 	if err != nil {
-		return nil, &notResponding{fmt.Errorf("LocalSites is not responding: %w", err)}
+		return nil, &notResponding{fmt.Errorf("LocalSites is not responding, try again in a moment: %w", err)}
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
