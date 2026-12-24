@@ -2641,11 +2641,9 @@ test('vault note: locked shows Unlock…, and unlocking hides it with a toast', 
   await expect(note).toContainText('Your saved passwords are locked');
   await expect(note).toContainText('LocalSites never sees what you type.');
   const dir = process.env.LS_SHOTS;
-  for (const scheme of ['light', 'dark']) {
+  if (dir) for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
-    const n = await note.boundingBox(), below = await page.locator('#view .plist, #view .pbar, #view > :not(.callout)').first().boundingBox();
-    console.log(scheme, 'note', n.x, n.x + n.width, 'next', below.x, below.x + below.width);
-    if (dir) await page.screenshot({ path: path.join(dir, `vault-locked-${scheme}.png`) });
+    await page.screenshot({ path: path.join(dir, `vault-locked-${scheme}.png`) });
   }
   await note.getByRole('button', { name: 'Unlock…' }).click();
   await expect(note.getByRole('button', { name: 'Waiting for macOS…' })).toBeDisabled();
