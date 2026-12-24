@@ -69,6 +69,17 @@ func (v *Valet) Conflict(domain string) string {
 	if _, ours := v.load().Proxies[label]; ours || v.prototypeProxies()[label] {
 		return ""
 	}
+	if dir := v.ownSite(label); dir != "" {
+		return domain + " is already a Valet site (" + dir + ")"
+	}
+	if _, err := os.Stat(v.nginxFile(domain)); err == nil {
+		return domain + " is already configured in Valet"
+	}
+	return ""
+}
+
+// ownSite is the folder Valet itself serves at label (from its parked and linked folders), "" for none.
+func (v *Valet) ownSite(label string) string {
 	var cfg struct {
 		Paths []string `json:"paths"`
 	}
@@ -77,21 +88,25 @@ func (v *Valet) Conflict(domain string) string {
 	}
 	for _, p := range cfg.Paths {
 		if _, err := os.Stat(filepath.Join(p, label)); err == nil {
-			return domain + " is already a Valet site (" + filepath.Join(p, label) + ")"
+			return filepath.Join(p, label)
 		}
-	}
-	if _, err := os.Stat(v.nginxFile(domain)); err == nil {
-		return domain + " is already configured in Valet"
 	}
 	return ""
 }
 
+// Sync runs Valet's command line, which restarts nginx (about 5 seconds, and every Valet site blinks). So a
+// project switched off keeps its address when that already leads to the page saying so, and switching it on
+// again costs nothing. Where Valet has a site of its own by that name, the address goes back to Valet.
 func (v *Valet) Sync(routes []Route) ([]string, error) {
 	var log []string
 	st := v.load()
 	want := map[string]string{}
 	for _, r := range routes {
-		want[strings.TrimSuffix(r.Domain, "."+v.TLD)] = r.Backend
+		label := strings.TrimSuffix(r.Domain, "."+v.TLD)
+		if r.Off && (want[label] != "" || st.Proxies[label] != r.Backend || v.ownSite(label) != "") {
+			continue
+		}
+		want[label] = r.Backend
 	}
 	for label := range st.Proxies {
 		if _, keep := want[label]; keep {
