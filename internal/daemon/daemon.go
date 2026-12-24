@@ -234,7 +234,7 @@ func olderService(c *api.Client) bool {
 	var v struct {
 		Version string `json:"version"`
 	}
-	raw, err := c.Call("version", nil)
+	raw, err := c.As("app").Call("version", nil) // unnamed, it would wait at the gate for 90 seconds
 	return err == nil && json.Unmarshal(raw, &v) == nil && v.Version != "" && update.Less(v.Version, version.Version)
 }
 

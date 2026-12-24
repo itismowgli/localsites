@@ -43,6 +43,10 @@ func TestEnsureCurrentReplacesAnOlderService(t *testing.T) {
 		t.Cleanup(func() { _ = l.Close() })
 		go func() {
 			_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// the real service holds any caller but the app at its gate for 90 seconds
+				if c := r.Header.Get("X-LocalSites-Client"); c != "app" && !strings.HasSuffix(r.URL.Path, "/methods") {
+					t.Errorf("%s was asked as %q, not as the app", r.URL.Path, c)
+				}
 				if strings.HasSuffix(r.URL.Path, "/quit") {
 					quits.Add(1)
 					_ = l.Close()
