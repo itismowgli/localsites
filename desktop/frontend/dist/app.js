@@ -1505,12 +1505,12 @@ function keysPage(s) {
     ? `<div class="kr"><span class="kr-c">${icon.lock}</span><span class="kr-n" title="${esc(x.name)}">${esc(x.name)}</span><span class="kr-r">${UI.iconBtn('refresh', `Replace ${x.name}`, `data-keynew="${esc(x.name)}"`)}${UI.iconBtn('undo', `Put ${x.name} back in .env`, `data-keyback="${esc(x.name)}"`)}</span></div>`
     : `<label class="kr ${x.reason ? 'off' : ''}"><span class="kr-c"><input type="checkbox" data-keypick="${esc(x.name)}" ${k.chosen.has(x.name) ? 'checked' : ''} ${x.reason ? 'disabled' : ''}></span><span class="kr-n" title="${esc(x.name)}">${esc(x.name)}</span>${x.reason ? `<span class="kr-r note" title="Stays in .env: ${esc(x.reason)}">${esc(x.reason)}</span>` : ''}</label>`;
   const done = d.keys.filter(x => x.protected), rest = d.keys.filter(x => !x.protected), n = rest.filter(x => k.chosen.has(x.name)).length;
-  return `<p class="note" style="margin-top:0">AI agents can open .env. A protected key leaves that file, and LocalSites gives it only to the running site.</p>
+  return `<p class="note" style="margin-top:0">AI agents can open .env. A protected key leaves that file, and LocalSites gives it only to the running site. If a page tries to show it, visitors see ****.</p>
     ${done.length ? `<div class="st">Protected</div><div class="igroup env-keys">${done.map(row).join('')}</div>` : ''}
     ${rest.length ? `<div class="st">In .env</div><div class="igroup env-keys">${rest.map(row).join('')}</div>
     <div class="form-row" style="margin-top:12px"><button class="btn sm primary" data-keyprotect="${esc(s.folder)}" ${n ? '' : 'disabled'}>${icon.lock}${n ? `Protect ${plural(n, 'key')}` : 'Protect'}</button></div>` : ''}
     ${d.config_cache && n ? '<p class="note">Laravel’s config cache holds the same keys. It is cleared too.</p>' : ''}
-    <p class="note">Commands such as <code>php artisan</code> don’t get protected keys. An agent that changes the project’s code could still make the site show them. Replace any key an AI chat has already seen.</p>`;
+    <p class="note">Commands such as <code>php artisan</code> don’t get protected keys. Leave out keys a page is meant to show, such as Stripe’s publishable key. Code written on purpose to leak a key still can. Replace any key an AI chat has already seen.</p>`;
 }
 function logsPage(s) {
   const app = s.runtime === 'app', k = logKey(s);

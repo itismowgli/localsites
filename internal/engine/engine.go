@@ -49,6 +49,8 @@ type Engine struct {
 	Store        *config.Store
 	Secrets      secrets.Store
 	envMu        sync.Mutex // one change to protected keys at a time
+	maskMu       sync.Mutex
+	masks        map[string]*keyMask // by the socket the web server uses
 	CA           *ca.CA
 	Sup          *proc.Supervisor
 	Front        frontdoor.Driver
@@ -767,6 +769,7 @@ func (e *Engine) Apply() []string {
 
 	// PHP-FPM: one master per PHP version, one pool per site
 	byVer := map[string][]services.FPMPool{}
+	masks := map[string]maskWant{}
 	mailAdmin := e.mailAdmin()     // Mailpit on: PHP's mail() is delivered to it
 	xdebugVer := map[string]bool{} // PHP versions where a project wants Xdebug
 	for _, s := range sites {
@@ -815,8 +818,14 @@ func (e *Engine) Apply() []string {
 		if err != nil {
 			add("%s runs without its protected keys: %v", s.Name, err)
 		}
+		sock := e.fpmSock(s.Folder)
+		if len(keys) > 0 { // PHP listens elsewhere, and the web server talks to it through the mask
+			own := e.P.Socket("fpk-" + config.Slug(s.Folder))
+			masks[sock] = maskWant{to: own, values: keys}
+			sock = own
+		}
 		byVer[s.PHP] = append(byVer[s.PHP], services.FPMPool{
-			Name: config.Slug(s.Folder), Socket: e.fpmSock(s.Folder), MySQLSocket: e.mysqlSocketFor(s),
+			Name: config.Slug(s.Folder), Socket: sock, MySQLSocket: e.mysqlSocketFor(s),
 			ErrorLog: filepath.Join(e.P.SiteLogs, fileKey(s.Folder)+"-php.log"), TmpDir: tmp, Overrides: mergeIni(cfg.Settings.PHPIni, s.PHPIni), Admin: admin, Secrets: keys,
 		})
 	}
@@ -847,6 +856,7 @@ func (e *Engine) Apply() []string {
 			}
 		}
 	}
+	e.closeMasks(masks)
 	for _, v := range runtime.PHPVersions() {
 		name := "php-" + v.Version
 		pools, need := byVer[v.Version]
@@ -914,6 +924,10 @@ func (e *Engine) Apply() []string {
 		}
 	}
 
+	if err := e.openMasks(masks); err != nil {
+		add("Protected keys: %v", err)
+	}
+
 	// Apache (TLS on 127.0.0.1 only)
 	crt, key := filepath.Join(e.P.CA, "backend.crt"), filepath.Join(e.P.CA, "backend.key")
 	if !exists(crt) {
@@ -963,7 +977,7 @@ func (e *Engine) Apply() []string {
 	var socks, domains []string
 	for _, s := range enabled {
 		if goruntime.GOOS != "windows" {
-			socks = append(socks, e.fpmSock(s.Folder))
+			socks = append(socks, e.phpSocks(s.Folder)...)
 		}
 	}
 	for _, s := range apacheSites {
@@ -1072,6 +1086,7 @@ func (e *Engine) StopAll() []string {
 		e.Shares.StopAll()
 	}
 	e.Sup.StopAll(15 * time.Second)
+	e.closeMasks(nil)
 	if b, ok := e.Front.(*frontdoor.Builtin); ok {
 		b.Stop()
 	}

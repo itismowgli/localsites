@@ -8,7 +8,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 ### New
 
-- Keep a PHP project's keys out of .env: LocalSites stores them encrypted and gives them only to the running site, so an AI agent that opens the file finds nothing (Mac and Linux, in the project's Settings under Keys)
+- Keep a PHP project's keys out of .env: LocalSites stores them encrypted and gives them only to the running site, so an AI agent that opens the file finds nothing, and a page that would show a key shows **** (Mac and Linux, in the project's Settings under Keys)
 - See the requests a PHP project answered, with time and status, from the log the web server already keeps; values in addresses are hidden
 - Click a PHP error in a project's log to open the file at that line in VS Code, Cursor, Zed, Sublime Text, PhpStorm and others
 - Save rows and query results as an SQL file

@@ -89,6 +89,17 @@ func TestFPMSecretsReachPHP(t *testing.T) {
 	}
 }
 
+func TestSuggestedKeys(t *testing.T) {
+	for name, want := range map[string]bool{"STRIPE_SECRET": true, "MAIL_PASSWORD": true, "OPENAI_API_KEY": true, "STRIPE_KEY": false, "RECAPTCHA_SITE_KEY": false, "APP_KEY": false, "DB_PASSWORD": false, "APP_NAME": false} {
+		if got := suggestKey(name) && !shownKey(name, "x"); got != want {
+			t.Errorf("%s suggested: %v", name, got)
+		}
+	}
+	if !shownKey("PAY_KEY", "pk_test_1") {
+		t.Error("a publishable key would be suggested")
+	}
+}
+
 func TestProtectAndPutBack(t *testing.T) {
 	e, dir := envEngine(t)
 	file := filepath.Join(dir, ".env")

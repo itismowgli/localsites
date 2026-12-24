@@ -120,6 +120,16 @@ func browserKey(name string) bool {
 	return false
 }
 
+// shownKey: keys made to be shown in pages (Stripe's publishable key, maps, captcha). Masking them would break the page.
+func shownKey(name, value string) bool {
+	for _, w := range []string{"PUBLIC", "PUBLISHABLE", "SITE_KEY", "SITEKEY", "MAPS", "PUSHER_APP_KEY"} {
+		if strings.Contains(name, w) {
+			return true
+		}
+	}
+	return name == "STRIPE_KEY" || strings.HasPrefix(value, "pk_")
+}
+
 // suggestKey: keys for outside services. Database passwords only work on this computer, and php artisan needs APP_KEY.
 func suggestKey(name string) bool {
 	return secretName(name) && name != "APP_KEY" && !strings.HasPrefix(name, "DB_") && !strings.HasPrefix(name, "REDIS_") && !browserKey(name)
@@ -175,7 +185,7 @@ func (e *Engine) EnvKeys(folder string) (EnvKeys, error) {
 		if k.Protected {
 			k.Reason = ""
 		}
-		k.Suggested = !k.Protected && k.Reason == "" && suggestKey(l.name)
+		k.Suggested = !k.Protected && k.Reason == "" && suggestKey(l.name) && !shownKey(l.name, l.value)
 		out.Keys = append(out.Keys, k)
 	}
 	if saved != nil {
