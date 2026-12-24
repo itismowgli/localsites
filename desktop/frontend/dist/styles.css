@@ -416,10 +416,11 @@ p, .note { text-wrap: pretty; }
 .dbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); flex: none; flex-wrap: wrap; }
 .grid-wrap { flex: 1; overflow: auto; }
 table.grid { border-collapse: separate; border-spacing: 0; font: 12px/1.4 var(--mono); min-width: 100%; }
-table.grid th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font: 500 12px var(--font); color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line-soft); white-space: nowrap; }
+table.grid th { position: sticky; top: 0; z-index: 2; background: var(--panel); text-align: left; font: 500 12px var(--font); color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line-soft); white-space: nowrap; }
 table.grid td { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); white-space: nowrap; max-width: 360px; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 table.grid tr:hover td { background: var(--hover); }
-table.grid .rn { color: var(--faint); text-align: right; width: 1%; position: sticky; left: 0; background: var(--panel); }
+table.grid .rn { color: var(--faint); text-align: right; width: 1%; position: sticky; left: 0; z-index: 1; background: var(--panel); }
+table.grid th.rn { z-index: 3; } /* the # stays above the headers that scroll under it */
 table.grid td.null { color: var(--faint); font-style: italic; }
 .sqlbox { border-bottom: 1px solid var(--line-soft); flex: none; }
 textarea.sql { display: block; width: 100%; min-height: 140px; resize: vertical; border: 0; outline: 0; background: transparent; padding: 14px 16px; font: 13px/1.5 var(--mono); color: var(--text); }

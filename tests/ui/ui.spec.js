@@ -1036,6 +1036,29 @@ test('sites.ready answers for a project', async ({ page }) => {
   expect(typeof r.ready).toBe('boolean');
 });
 
+test('data browser: the # and the row numbers stay on top when a wide table scrolls', async ({ page, browserName }) => {
+  const id = 'uiwide-' + browserName, cols = Array.from({ length: 14 }, (_, i) => 'column_' + i);
+  await call(page, 'data.connection.save', { connection: { id, name: 'Wide ' + browserName, driver: 'sqlite', file: path.join(process.env.LS_HOME, id + '.sqlite'), read_only: false } });
+  for (const sql of ['DROP TABLE IF EXISTS wide', `CREATE TABLE wide (id INTEGER PRIMARY KEY, ${cols.map(c => c + ' TEXT')})`,
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) INSERT INTO wide SELECT i, ${cols.map(() => "'a fairly long value ' || i")} FROM n`]) await call(page, 'data.query', { id, sql, allow_write: true });
+  await page.goto('/#data');
+  await page.locator('#dConn').selectOption(id);
+  await page.locator('.tlist [data-dtable="wide"]').click();
+  await page.locator('[data-cmd="dedit"]').click();
+  await page.locator('td[data-cell]').nth(1).click(); // an open cell must not cover its row number either
+  await expect(page.locator('td.editing')).toHaveCount(1);
+  // what is painted at the left edge of the header and of a row, after scrolling the grid
+  const top = (x, y) => page.locator('.grid-wrap').evaluate((w, [x, y]) => {
+    w.scrollLeft = x; w.scrollTop = y;
+    const r = w.getBoundingClientRect(), h = w.querySelector('th.rn').getBoundingClientRect(), row = w.querySelector('tbody tr').getBoundingClientRect();
+    const at = (py) => { const c = document.elementFromPoint(r.left + h.width - 6, py)?.closest('th, td'); return c && c.tagName + (c.classList.contains('rn') ? '.rn' : ' ' + c.textContent); };
+    return [w.scrollLeft, at(h.top + h.height / 2), at(y ? h.bottom - 3 : row.top + row.height / 2)];
+  }, [x, y]);
+  for (const x of [60, 90, 300]) expect(await top(x, 0)).toEqual([x, 'TH.rn', 'TD.rn']);
+  expect(await top(300, 200)).toEqual([300, 'TH.rn', 'TH.rn']);
+  if (process.env.LS_SHOTS) for (const s of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, s); await page.waitForTimeout(200); await top(90, 0); await page.locator('.grid-wrap').screenshot({ path: path.join(process.env.LS_SHOTS, `grid-${browserName}-${s}.png`) }); }
+});
+
 test('data browser: Edit mode stages changes, shows the SQL, saves in one go', async ({ page, browserName }) => {
   const id = 'uiedit-' + browserName;
   const file = path.join(process.env.LS_HOME, id + '.sqlite');
