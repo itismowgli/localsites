@@ -826,7 +826,7 @@ test('project pane: fixed header with ring, address, Open split and ⋯ menu, th
   await head.locator('[data-ring]').click();
   await expect(head.locator('.rstate')).toHaveText('Running');
   // places: only those that apply, each with a one-line summary
-  for (const id of ['settings', 'database', 'logs', 'share']) await expect(placeBtn(page, id)).toBeVisible();
+  for (const id of ['settings', 'database', 'logs', 'requests', 'share']) await expect(placeBtn(page, id)).toBeVisible();
   await expect(placeBtn(page, 'git')).toHaveCount(0); // not a git project
   await expect(placeBtn(page, 'settings').locator('.place-s')).toContainText('PHP');
   await expect(placeBtn(page, 'share').locator('.place-s')).toHaveText('Off');
@@ -2766,11 +2766,12 @@ test('vault note: denied offers Try again; nothing shows when unlocked or in the
 test('pages share one left edge, and lists have no box', async ({ page }) => {
   await page.setViewportSize({ width: 1204, height: 761 });
   const starts = {};
-  for (const [v, sel] of [['overview', '.ov-head h1'], ['services', '.c-section h2'], ['doctor', '.c-section h2'], ['import', '.c-section h2, .empty h2']]) {
+  for (const [v, sel] of [['overview', '.ov-head h1'], ['services', '.c-section h2'], ['doctor', '.c-section h2'], ['import', '.c-section h2']]) {
     await page.goto('/#' + v); await page.reload();
-    const el = page.locator('#view').locator(sel).first();
-    await expect(el).toBeVisible({ timeout: 20000 });
-    if (v !== 'import' || await page.locator('#view .c-section').count()) starts[v] = Math.round((await el.boundingBox()).x);
+    if (v === 'import') { await expect(page.locator('#view').locator('.c-section, .empty').first()).toBeVisible(); if (!await page.locator('#view .c-section').count()) continue; } // nothing to import on this computer
+    // read in one step: the page redraws while services start
+    await expect.poll(() => page.evaluate((q) => { const e = document.querySelector('#view ' + q); return e ? Math.round(e.getBoundingClientRect().x) : 0; }, sel), { timeout: 20000 }).toBeGreaterThan(0);
+    starts[v] = await page.evaluate((q) => Math.round((document.querySelector('#view ' + q) || document.querySelector('#view h1, #view h2')).getBoundingClientRect().x), sel);
     await expect(page.locator('#view .card table')).toHaveCount(0);
   }
   expect(Math.max(...Object.values(starts)) - Math.min(...Object.values(starts)), JSON.stringify(starts)).toBeLessThanOrEqual(1);
@@ -2783,4 +2784,23 @@ test('narrow window: the project pane keeps one left edge', async ({ page }) => 
   const xs = await page.evaluate(() => [...document.querySelectorAll('#detail .dh > :first-child svg, #detail .ihead .ring, #detail .addr, #detail .place-i svg')].map(e => Math.round(e.getBoundingClientRect().x)));
   expect(xs.length).toBeGreaterThan(4);
   expect(Math.max(...xs) - Math.min(...xs), xs.join()).toBeLessThanOrEqual(2);
+});
+
+test('requests: the project\'s own log as a list, with values in addresses hidden', async ({ page }) => {
+  const now = new Date(), p = (n) => String(n).padStart(2, '0');
+  const stamp = `${p(now.getUTCDate())}/${now.toLocaleString('en', { month: 'short', timeZone: 'UTC' })}/${now.getUTCFullYear()}:${p(now.getUTCHours())}:${p(now.getUTCMinutes())}:${p(now.getUTCSeconds())} +0000`;
+  const text = [`127.0.0.1 - - [${stamp}] "GET /reset?token=abc123&x=9 HTTP/1.1" 200 12 "-" "UA" 14539`,
+    `127.0.0.1 - - [${stamp}] "POST /cart HTTP/1.1" 500 12 "-" "UA" rt=1.250`, 'not a request'].join('\n');
+  await page.route('**/__call/logs', async (r) => r.request().postDataJSON().kind === 'site-access' ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ text }) }) : r.continue());
+  await page.goto('/#projects/hello'); await page.reload();
+  await expect(page.locator('#place-requests .place-s')).toHaveText('1 failure in the last hour');
+  await page.locator('#place-requests').click();
+  const rows = page.locator('#detail .rq');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('500'); await expect(rows.nth(0)).toContainText('1.3 s');
+  await expect(rows.nth(1)).toContainText('/reset?token=…&x=…'); await expect(rows.nth(1)).toContainText('15 ms');
+  await expect(rows.nth(1)).toHaveAttribute('title', /^(?!.*abc123)/s);
+  const box = await rows.nth(0).boundingBox(); expect(Math.round(box.height)).toBe(42);
+  await page.setViewportSize({ width: 1204, height: 761 });
+  if (process.env.SHOT) for (const t of ['dark', 'light']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, t); await page.screenshot({ path: `${process.env.SHOT}-${t}.png` }); }
 });

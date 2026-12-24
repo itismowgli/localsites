@@ -60,6 +60,7 @@ its own sizing tokens (`--s-*` spacing, `--fs-*` type, `--h-*` heights) near the
 | Form field | `UI.field(label, control, hint)` | dialogs; the hint says what happens, in one line |
 | Empty state | `emptyState({...})` + `startCards()` | when a list has nothing yet: what it is, the main action, and a few starting points |
 | Places list | `.places` > `.prow` > `button.place` (`.place-i`, `.place-l`, `.place-s`, `.place-c`) | the short list of places in the project pane; `data-push="<id>"` opens a place as a page inside the pane |
+| Requests list | `.rq-list` > `.rq` | the project's requests from the web server's own log; values in addresses are always hidden (`hideValues`) |
 | Sub-page header | `subHeader(s, fr)` | the top of a drilled-in page: back arrow (`data-pback`), title, close; Esc and ⌘[ do the same |
 | Back pill | `renderBackPill()` | "‹ Back to …" after a jump from the palette, a notification or a chip; returns to the exact origin |
 | Needs attention | `attention(s)` | every problem of a project in one list, each with its fix button; absent when there are none |

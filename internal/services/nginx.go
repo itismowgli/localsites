@@ -42,6 +42,7 @@ http {
     keepalive_timeout 30;
     client_max_body_size 512m;
     access_log off;
+    log_format timed '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" rt=$request_time';
     client_body_temp_path %q;
     proxy_temp_path %q;
     fastcgi_temp_path %q;
@@ -62,7 +63,7 @@ http {
         server_name %s;
         root %q;
         index index.php index.html index.htm;
-        access_log %q;
+        access_log %q timed;
         error_log %q;
         location ~ /\.(?!well-known) { deny all; }
         location / { try_files $uri $uri/ /index.php?$query_string; }

@@ -1250,13 +1250,14 @@ function hcChip(s, tag = 'button') {
 }
 /* --- the project pane: a root of places; each place is a page that slides in, and Back slides it out --- */
 const PG = { stack: [], own: '', edit: null, dir: 0, restore: null, focusField: '' };
-const PLACES = { settings: ['Settings', 'sliders'], database: ['Database', 'db'], git: ['Git', 'branch'], logs: ['Logs', 'logs'], share: ['Share', 'globe'], worktrees: ['Worktrees', 'layers'] }; // icon tile colours: styles.css .place-i.t-<id>
+const PLACES = { settings: ['Settings', 'sliders'], database: ['Database', 'db'], git: ['Git', 'branch'], logs: ['Logs', 'logs'], requests: ['Requests', 'arrowUD'], share: ['Share', 'globe'], worktrees: ['Worktrees', 'layers'] }; // icon tile colours: styles.css .place-i.t-<id>
 const pgTop = () => PG.stack[PG.stack.length - 1] || null;
 function placesOf(s) {
   const valet = s.served_by === 'valet', out = ['settings'];
   if (s.runtime === 'php' && !valet) out.push('database');
   if (s.git) out.push('git');
   if (!valet) out.push('logs');
+  if (!valet && s.runtime === 'php') out.push('requests'); // dev servers keep no request log
   if (s.runtime !== 'none' && !valet) out.push('share');
   if (mainOf(s).git && (s.worktree_of || wtsOf(s.folder).length)) out.push('worktrees');
   return out;
@@ -1380,6 +1381,7 @@ function placeSummary(s, id) {
     case 'database': { if (!name) return 'None yet'; const d = s.db_server === 'mamp' ? null : (S.dbs || []).find(x => x.name === name); return d ? `${name} · ${plural(d.tables, 'table')}` : name; }
     case 'git': return g ? ([g.files?.length ? plural(g.files.length, 'change') : '', g.ahead ? `↑${g.ahead} to push` : '', g.behind ? `↓${g.behind} to pull` : ''].filter(Boolean).join(' · ') || 'Up to date') : '';
     case 'logs': { const t = miniLogAt[logKey(s)]; if (!t) return ''; const n = errorsLastHour(t.text, s); return s.runtime === 'app' ? (n ? plural(n, 'error') + ' in the last hour' : 'No errors') : n ? plural(n, 'error') + ' in the last hour' : 'No errors'; }
+    case 'requests': { const l = REQS[s.folder]?.list; if (!l) return ''; const bad = l.filter(x => x.status >= 500 && x.ts > Date.now() - 3600e3).length; return bad ? plural(bad, 'failure') + ' in the last hour' : l.length ? 'Last ' + ago(l[0].ts) : 'None yet'; }
     case 'share': { const live = (S.status?.shares || []).find(x => x.folder === s.folder); return live ? live.url.replace(/^https?:\/\//, '') : 'Off'; }
     case 'worktrees': return plural(wtsOf(mainOf(s).folder).length, 'worktree');
   }
@@ -1475,6 +1477,35 @@ function logsPage(s) {
     ${s.runtime !== 'none' ? `<div class="st">Health check<span class="spacer"></span><button class="btn ghost sm" data-check="${esc(s.folder)}" ${s.enabled ? '' : 'disabled'}>${icon.doctor}Run</button></div>
     <div id="siteChecks">${S.checks[s.folder] ? checksTable(S.checks[s.folder], false) : '<p class="note" style="margin:0">Tests DNS, the server, the database connection and HTTPS, like a browser would.</p>'}</div>` : ''}`;
 }
+/* Requests: what the project was asked for, read from the access log its web server already keeps. Nothing new is
+   recorded: no headers, cookies or bodies. Values in addresses are hidden, they can hold tokens. */
+const REQS = {};
+function parseRequest(line) {
+  const m = line.match(/^\S+ \S+ \S+ \[(\d\d)\/(\w{3})\/(\d{4}):(\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d)\] "([A-Z]+) (.+?)(?: HTTP\/[\d.]+)?" (\d{3}) .*?(?: (\d+)| rt=([\d.]+))?$/);
+  if (!m) return null;
+  const month = String(MON[m[2]] + 1).padStart(2, '0');
+  return { ts: Date.parse(`${m[3]}-${month}-${m[1]}T${m[4]}${m[5]}:${m[6]}`), method: m[7], path: m[8], status: +m[9], ms: m[10] ? m[10] / 1000 : m[11] ? m[11] * 1000 : null };
+}
+const hideValues = (path) => path.replace(/([?&][^=&]*)=[^&]*/g, '$1=…');
+const tookText = (ms) => ms == null ? '' : ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`;
+function requestsEnsure(s) {
+  if (!placesOf(s).includes('requests') || Date.now() - (REQS[s.folder]?.at || 0) < 4000) return;
+  const q = REQS[s.folder] ||= {}; q.at = Date.now();
+  act(async () => {
+    const r = await bridge.call('logs', { kind: 'site-access', folder: s.folder, lines: 200 });
+    if (r.text === q.text) return;
+    q.text = r.text; q.list = String(r.text || '').split('\n').map(parseRequest).filter(Boolean).reverse();
+    if (cur().sel === s.folder) renderDetail();
+  });
+}
+function requestsPage(s) {
+  const list = REQS[s.folder]?.list;
+  if (!list) return '<p class="note">Loading…</p>';
+  if (!list.length) return `<p class="note">No requests yet. ${s.enabled ? 'Open the site and they show up here.' : 'Switch the project on and open it.'}</p>`;
+  return `<div class="rq-list">${list.slice(0, 100).map(x => { const again = x.method === 'GET' && s.enabled && !x.path.includes('[secret '), shown = hideValues(x.path);
+    return `<${again ? `button data-reqopen="${esc(x.path)}"` : 'div'} class="rq" title="${esc(`${x.method} ${shown}\n${new Date(x.ts).toLocaleString()}${again ? '\nClick to open it again' : ''}`)}"><span class="rq-s ${x.status >= 500 ? 'bad' : x.status >= 400 ? 'warn' : ''}">${x.status}</span><span class="rq-m">${esc(x.method)}</span><span class="rq-p">${esc(shown)}</span><span class="rq-t">${tookText(x.ms)}</span></${again ? 'button' : 'div'}>`; }).join('')}</div>
+    <p class="note">Newest first, from the web server’s own log on this ${isMac ? 'Mac' : 'computer'}. Values in addresses are hidden.</p>`;
+}
 function worktreesPage(s) {
   const p = mainOf(s), list = [p, ...wtsOf(p.folder)];
   const rows = list.map(w => { const st = w === p ? null : wtState(w);
@@ -1505,6 +1536,7 @@ function pageHTML(s, fr) {
     case 'git': return gitPane(s);
     case 'diff': diffLoad(s.folder, fr.arg); return diffPage(s, fr.arg);
     case 'logs': return logsPage(s);
+    case 'requests': return requestsPage(s);
     case 'share': return sharePane(s);
     case 'worktrees': return worktreesPage(s);
   }
@@ -1542,6 +1574,7 @@ function renderDetail() {
   if (s.git) gitEnsure(s.folder);
   autoCheck(s.folder);
   miniLogEnsure(s);
+  requestsEnsure(s);
   let fr = pgTop();
   if (fr && PLACES[fr.page] && !placesOf(s).includes(fr.page)) { PG.stack = []; fr = null; }
   const ae = document.activeElement;
@@ -4714,7 +4747,7 @@ document.addEventListener('change', (e) => {
 // The mouse's back button goes back inside the pane first, like Esc
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
-const CLICKABLE = ['vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
+const CLICKABLE = ['reqopen', 'vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'dbrenew', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
@@ -4807,6 +4840,7 @@ document.addEventListener('click', async (e) => {
   if (d.gbranch) return showBranchMenu(t, d.gfolder, d.gbranch, !!d.remote);
   if (d.gswitch) { $('#menu').classList.remove('open'); return switchBranch(d.gfolder, d.gswitch, !!S.git[d.gfolder]?.br?.find(b => b.name === d.gswitch)?.remote); }
   if (d.openweb) return openWeb(d.openweb);
+  if (d.reqopen) { const s = site(cur().sel); return s && openWeb(`https://${s.domain}${d.reqopen}`); }
   if (d.phpswitch) return updateSite(d.phpswitch, { php: d.phpto });
   if (d.takeover) return command('takeover', { folder: d.takeover });
   if (d.envedit) return command('envedit', { folder: d.envedit });
