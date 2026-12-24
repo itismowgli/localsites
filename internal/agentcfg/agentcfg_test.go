@@ -58,11 +58,11 @@ func TestConnectKeepsOtherSettings(t *testing.T) {
 	}
 
 	// VS Code uses "servers" with a type field; a missing file is created
-	os.MkdirAll(filepath.Join(home, "Library", "Application Support", "Code", "User"), 0o755)
+	os.MkdirAll(filepath.Join(settingsDir(runtime.GOOS, home), "Code", "User"), 0o755)
 	if _, err := Connect("vscode", "/x"); err != nil {
 		t.Fatal(err)
 	}
-	b, _ = os.ReadFile(filepath.Join(home, "Library", "Application Support", "Code", "User", "mcp.json"))
+	b, _ = os.ReadFile(filepath.Join(settingsDir(runtime.GOOS, home), "Code", "User", "mcp.json"))
 	if !strings.Contains(string(b), `"servers"`) || !strings.Contains(string(b), `"stdio"`) {
 		t.Fatalf("vscode config: %s", b)
 	}
@@ -94,6 +94,8 @@ func TestRefusesFilesWithComments(t *testing.T) {
 
 // The test program stands in for LocalSites' MCP server when AGENTCFG_FAKE says how it should behave.
 func TestMain(m *testing.M) {
+	os.Unsetenv("APPDATA") // tests use their own home, never the real settings folder
+	os.Unsetenv("XDG_CONFIG_HOME")
 	switch os.Getenv("AGENTCFG_FAKE") {
 	case "":
 		os.Exit(m.Run())
@@ -185,5 +187,60 @@ func TestListReadsClaudeCodeSettings(t *testing.T) {
 		if c.ID == "claude-code" && c.Connected {
 			t.Fatal("no entry, yet connected")
 		}
+	}
+}
+
+func TestSettingsDir(t *testing.T) {
+	home, other := t.TempDir(), t.TempDir()
+	for _, c := range []struct{ goos, env, want string }{
+		{"darwin", "", filepath.Join(home, "Library", "Application Support")},
+		{"linux", "", filepath.Join(home, ".config")},
+		{"linux", "XDG_CONFIG_HOME", other},
+		{"windows", "", filepath.Join(home, "AppData", "Roaming")},
+		{"windows", "APPDATA", other},
+	} {
+		t.Run(c.goos+" "+c.env, func(t *testing.T) {
+			if c.env != "" {
+				t.Setenv(c.env, other)
+			}
+			if got := settingsDir(c.goos, home); got != c.want {
+				t.Fatalf("%s, want %s", got, c.want)
+			}
+		})
+	}
+	t.Setenv("XDG_CONFIG_HOME", "relative") // the XDG rules say to ignore it
+	if got := settingsDir("linux", home); got != filepath.Join(home, ".config") {
+		t.Fatal(got)
+	}
+}
+
+// Claude Desktop is found, connected and disconnected where this system keeps its settings; the rest stays.
+func TestClaudeDesktopHere(t *testing.T) {
+	home := t.TempDir()
+	Home = func() string { return home }
+	defer func() { Home = func() string { h, _ := os.UserHomeDir(); return h } }()
+	dir := filepath.Join(settingsDir(runtime.GOOS, home), "Claude")
+	file := filepath.Join(dir, "claude_desktop_config.json")
+	if _, err := Connect("claude-desktop", "/x/LocalSites"); err == nil {
+		t.Fatal("connected an app that isn't installed")
+	}
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(file, []byte(`{"theme":"dark","mcpServers":{"other":{"command":"o"}}}`), 0o600)
+	if _, err := Connect("claude-desktop", "/x/LocalSites"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(file)
+	if s := string(b); !strings.Contains(s, "/x/LocalSites") || !strings.Contains(s, `"other"`) || !strings.Contains(s, `"dark"`) {
+		t.Fatal(s)
+	}
+	if err := Disconnect("claude-desktop"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(file)
+	if s := string(b); strings.Contains(s, "localsites") || !strings.Contains(s, `"other"`) {
+		t.Fatal(s)
+	}
+	if old, _ := filepath.Glob(file + ".localsites-backup-*"); len(old) == 0 {
+		t.Fatal("no backup")
 	}
 }
