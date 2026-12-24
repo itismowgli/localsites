@@ -1664,7 +1664,7 @@ function miniLogHTML(text, s) {
   }
   const today = new Date().toDateString();
   return rows.slice(-8).map(({ x, n }) => { const d = x.ts ? new Date(x.ts) : null;
-    const when = d ? (d.toDateString() === today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) : '';
+    const when = d ? (d.toDateString() === today ? lsClock(d).slice(0, 8) : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) : ''; // 24 hours, as in Logs
     const full = short(x.message), msg = full.replace(/^AH\d{5}: /, ''); // Apache's message codes only on hover
     const at = failingLine(x.message, s), [tag, end] = at ? [`button data-openwith="editor" data-folder="${esc(s.folder)}" data-file="${esc(at.file)}" data-line="${at.line}"`, 'button'] : ['span', 'span'];
     return `<div class="ml-row lv-${x.level}"><span class="ml-t">${esc(when)}</span><span class="ml-lv">${{ error: 'ERR', warn: 'WRN', info: 'INF', debug: 'DBG' }[x.level]}</span><${tag} class="ml-m" title="${esc(full)}${at ? `\nClick to open ${esc(at.file)} at line ${at.line}` : ''}">${esc(msg)}${n > 1 ? `<span class="ml-n">×${n}</span>` : ''}</${end}></div>`; }).join('');

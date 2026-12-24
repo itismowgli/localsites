@@ -2873,7 +2873,9 @@ test('a logged PHP error opens the editor at its line', async ({ page }) => {
   await expect(page.locator('.ml-row')).toHaveCount(2);
   const line = page.locator('button.ml-m');
   await expect(line).toHaveCount(1); // the file outside the project isn't offered
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-line.png' });
+  const fit = await page.locator('.ml-t').first().evaluate(e => e.scrollWidth <= e.clientWidth);
+  expect(fit).toBe(true); // the time must not run into the level
+  if (process.env.SHOT) for (const s of ['light', 'dark']) { await page.evaluate(x => { document.documentElement.dataset.theme = x; }, s); await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}-line-${s}.png`, clip: { x: 950, y: 90, width: 410, height: 340 } }); }
   await line.click();
   await expect.poll(() => sent).toMatchObject({ folder: 'hello', app: 'vscode', file: 'app/a.php', line: 12 });
 });
