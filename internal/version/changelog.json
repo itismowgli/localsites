@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.10.2",
+    "date": "2026-12-24",
+    "title": "LocalSites starts without a wait again",
+    "items": [
+      "Mac: in 1.10.1, opening LocalSites could take 90 seconds, with sites and MySQL off and saved passwords shown as locked; it starts at once again",
+      "When an AI app can't connect, the message always gives the real reason"
+    ],
+    "kinds": [
+      "fixed",
+      "fixed"
+    ]
+  },
+  {
     "version": "1.10.1",
     "date": "2026-12-23",
     "title": "Updates go straight to the newest version",

@@ -4,6 +4,13 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.10.2 (2026-12-24): LocalSites starts without a wait again
+
+### Fixed
+
+- Mac: in 1.10.1, opening LocalSites could take 90 seconds, with sites and MySQL off and saved passwords shown as locked; it starts at once again
+- When an AI app can't connect, the message always gives the real reason
+
 ## 1.10.1 (2026-12-23): Updates go straight to the newest version
 
 ### Improved
