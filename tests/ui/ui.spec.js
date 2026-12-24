@@ -2508,7 +2508,7 @@ test('Stop sharing asks first; Cancel does nothing', async ({ page }) => {
   await page.locator('#detail [data-sharestop]').click();
   await dlg.locator('[data-dlg="ok"]').click();
   await expect.poll(() => stops.length).toBe(1);
-  await page.unroute('**/__call/status'); await page.unroute('**/__call/share.stop');
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); // a status call may still be on its way
 });
 
 test('Disconnect for Zed shows the lines to remove, where they are, and a Copy button', async ({ page }) => {
