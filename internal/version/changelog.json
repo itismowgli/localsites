@@ -9,8 +9,13 @@
       "Click a PHP error in a project's log to open the file at that line in VS Code, Cursor, Zed, Sublime Text, PhpStorm and others",
       "Save rows and query results as an SQL file",
       "Doctor says until when each installed PHP version gets security fixes",
+      "Only LocalSites can change the list of allowed programs: a list another program wrote lets nobody in",
       "Every page starts at the same left edge, lists have no boxes around them, and Overview says each thing once",
-      "An AI app's request that was cut off by a restart is sent again when it only reads; anything else says that it may or may not have gone through"
+      "Mac with Valet: switching a project on or off no longer restarts nginx each time",
+      "An AI app's request that was cut off by a restart is sent again when it only reads; anything else says that it may or may not have gone through",
+      "Linux: LocalSites' certificate works in Chromium from the Snap store, and a failed .test setup says so",
+      "Linux and Windows: Claude Desktop, VS Code and Claude Code are found where they keep their settings",
+      "Data browser: the # column and row numbers stay in place when a wide table scrolls, only the rows scroll, and an open cell no longer moves its neighbours"
     ],
     "kinds": [
       "new",
@@ -18,7 +23,12 @@
       "new",
       "new",
       "new",
+      "security",
       "improved",
+      "improved",
+      "fixed",
+      "fixed",
+      "fixed",
       "fixed"
     ]
   },

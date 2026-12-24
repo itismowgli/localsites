@@ -62,7 +62,8 @@ does nothing until something changes. MySQL sleeps when nothing needs it.
 | **Next.js, Node, Docker, anything** | Runs your dev server (npm, pnpm, yarn or bun; `.nvmrc` respected) behind `https://name.test`, restarts it if it crashes. Or any command: `python manage.py runserver {port}`, `docker compose up`, `rails s -p {port}` |
 | **Many folders, many git accounts** | Add every projects folder you use. Group folders (one per GitHub/GitLab/Bitbucket account) are found automatically |
 | **Per-project settings** | Environment variables, `php.ini` overrides, web root, domain, or commit a `localsites.yaml` to share them with your team |
-| **Your editor, your terminal** | Open any project in the editor or terminal you choose (VS Code, Cursor, Zed, PhpStorm, Sublime, iTerm2, Ghostty, kitty and more). LocalSites asks once and never guesses |
+| **Your editor, your terminal** | Open any project in the editor or terminal you choose (VS Code, Cursor, Zed, PhpStorm, Sublime, iTerm2, Ghostty, kitty and more). LocalSites asks once and never guesses. Click a PHP error in a project's log to open the file at that line |
+| **Every request** | See what a PHP project was asked for, with time and status, from the log its web server already keeps |
 | **Its database, one click away** | Each project shows the database it uses (from LocalSites, its `.env` or WordPress' `wp-config.php`) and opens it in the data browser in one click |
 | **Rename, hide or trash** | Rename a project folder and its settings and address follow; hide it from LocalSites; or move it to the Trash. Its database is never touched |
 
@@ -202,6 +203,9 @@ resources and ready-made prompts to diagnose a project.
 - **Git tools.** Agents can use `git.diff`, `git.stash`, `git.commit`, `git.push` and more; commit, push and discard wait for you
 - Tools that reveal passwords stay off unless you start the server with `--allow-secrets`. Without it, agents
   see the names of a project's environment variables but not their values
+- **Keys out of `.env`** (PHP projects, Mac and Linux). Move API keys into LocalSites' encrypted store under the project's Settings → Keys.
+  The site still gets them, an agent that opens `.env` finds nothing, and a page that would show one shows `****`. The project's own code
+  can still use its keys, so read [the limits](SECURITY.md#protected-keys)
 
 ### Fast from the keyboard
 
