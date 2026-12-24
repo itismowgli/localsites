@@ -3,12 +3,15 @@ package frontdoor
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/localsites/localsites/internal/ca"
 	"golang.org/x/net/dns/dnsmessage"
@@ -173,4 +176,47 @@ func TestListenLocalPortInUse(t *testing.T) {
 		t.Fatal("a loopback address that works must not be widened")
 	}
 	ln.Close()
+}
+
+// Apache's old processes take connections while they stop and never answer: the proxy must not wait for one forever.
+func TestProxyGivesUpOnASilentConnection(t *testing.T) {
+	was := handshakeWait
+	handshakeWait = 200 * time.Millisecond
+	t.Cleanup(func() { handshakeWait = was })
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_, _ = w.Write(append([]byte("got "), b...))
+	}))
+	silent := &silentFirst{Listener: srv.Listener}
+	srv.Listener = silent
+	srv.StartTLS()
+	defer srv.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	u, _ := url.Parse(srv.URL)
+	p := (&Builtin{Backend: pool}).proxy(u)
+	p.Transport.(*http.Transport).TLSClientConfig.ServerName = "example.com" // the test server's certificate
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest("POST", "https://shop.test/", strings.NewReader("order")))
+	if rec.Code != 200 || rec.Body.String() != "got order" {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if silent.kept == nil {
+		t.Error("the first connection was not the silent one")
+	}
+}
+
+// silentFirst keeps the first connection open without ever answering it.
+type silentFirst struct {
+	net.Listener
+	kept net.Conn
+}
+
+func (l *silentFirst) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil && l.kept == nil {
+		l.kept = c
+		return l.Listener.Accept()
+	}
+	return c, err
 }

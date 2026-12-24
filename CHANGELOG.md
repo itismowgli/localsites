@@ -27,6 +27,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Linux and Windows: Claude Desktop, VS Code and Claude Code are found where they keep their settings
 - Data browser: the # column and row numbers stay in place when a wide table scrolls, only the rows scroll, and an open cell no longer moves its neighbours
 - What you unfold on a page, such as an older release under What’s new, stays open when the page refreshes itself
+- A page that loads very many files at once no longer loses some of them, and hardly ever hangs right after a settings change
 
 ### Security
 

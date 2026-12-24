@@ -88,6 +88,12 @@ func (b *Builtin) proxy(target *url.URL) *httputil.ReverseProxy {
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     90 * time.Second,
 	}
+	if target.Scheme == "https" { // Apache or nginx, not a dev server
+		tr.MaxConnsPerHost = 48 // Apache has 64 threads: with more at once it drops connections, so the rest wait here
+		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialTLS(ctx, addr, tr.TLSClientConfig)
+		}
+	}
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
@@ -100,6 +106,23 @@ func (b *Builtin) proxy(target *url.URL) *httputil.ReverseProxy {
 			http.Error(w, "LocalSites: the site's web server is not reachable ("+err.Error()+")", http.StatusBadGateway)
 		},
 	}
+}
+
+// handshakeWait is a variable for the test.
+var handshakeWait = 3 * time.Second
+
+// dialTLS connects to the web server, and tries again when nobody answers the handshake: Apache's old processes
+// still take connections while they stop, and never answer some of them. No request has been sent at that point.
+func dialTLS(ctx context.Context, addr string, cfg *tls.Config) (c net.Conn, err error) {
+	for range 3 {
+		try, cancel := context.WithTimeout(ctx, handshakeWait)
+		c, err = (&tls.Dialer{Config: cfg}).DialContext(try, "tcp", addr)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	return c, err
 }
 
 // ServeHTTP routes by Host (exact name or www.name).
