@@ -81,18 +81,19 @@ func TestClientDroppedRequest(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{}`))
 	})}
+	tries := func(m string) int { mu.Lock(); defer mu.Unlock(); return seen[m] }
 	go func() { _ = srv.Serve(l) }()
 	defer srv.Close()
 	c, err := Dial(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Call("status", nil); err != nil || seen["status"] != 2 {
-		t.Errorf("status: %v after %d tries, want an answer on the second", err, seen["status"])
+	if _, err := c.Call("status", nil); err != nil || tries("status") != 2 {
+		t.Errorf("status: %v after %d tries, want an answer on the second", err, tries("status"))
 	}
 	_, err = c.Call("db.drop", nil)
-	if err == nil || !strings.Contains(err.Error(), "may or may not have gone through") || seen["db.drop"] != 1 {
-		t.Errorf("db.drop: %v after %d tries, want one try and a clear message", err, seen["db.drop"])
+	if err == nil || !strings.Contains(err.Error(), "may or may not have gone through") || tries("db.drop") != 1 {
+		t.Errorf("db.drop: %v after %d tries, want one try and a clear message", err, tries("db.drop"))
 	}
 	if Answered(err) {
 		t.Error("a dropped request counted as the service's answer")
