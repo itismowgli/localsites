@@ -2,14 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/localsites/localsites/internal/api"
 	"github.com/localsites/localsites/internal/engine"
 	"github.com/localsites/localsites/internal/paths"
-	"github.com/localsites/localsites/internal/runtime"
 	"github.com/localsites/localsites/internal/terminal"
 )
 
@@ -66,40 +67,38 @@ func whichPHP(args []string) error {
 }
 
 // phpFromService asks the running service, which knows each project's effective PHP (saved, imported
-// from MAMP, localsites.yaml, composer.json). It never starts the service; bin is "" when dir is in no project.
+// from MAMP, localsites.yaml, composer.json). It never starts the service, and never holds php up: no answer
+// within serviceWait counts as none. bin is "" when dir is in no project.
 func phpFromService(dir string) (version, bin, project, sock string, err error) {
-	c, err := api.Dial(paths.Default())
-	if err != nil {
-		return "", "", "", "", err
-	}
 	if abs, e := filepath.Abs(dir); e == nil {
 		dir = abs
 	}
-	// The service answers from a recent project list (fast); an older service doesn't know the method
-	if b, err := c.Call("sites.which_php", map[string]string{"dir": dir}); err == nil {
-		var a engine.PHPAnswer
-		if json.Unmarshal(b, &a) == nil {
-			return a.Version, a.Bin, a.Project, a.MySQLSocket, nil
-		}
+	type answer struct {
+		a   engine.PHPAnswer
+		err error
 	}
-	b, err := c.Call("sites.list", nil)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	var sites []engine.SiteView
-	if err := json.Unmarshal(b, &sites); err != nil {
-		return "", "", "", "", err
-	}
-	project = projectAt(sites, dir)
-	for _, s := range sites {
-		if s.Folder == project && s.PHP != "" {
-			if php, ok := runtime.FindPHP(s.PHP); ok {
-				return s.PHP, php.CLI, project, "", nil
+	got := make(chan answer, 1)
+	go func() {
+		var r answer
+		c, err := api.Dial(paths.Default())
+		if err == nil {
+			var b json.RawMessage
+			if b, err = c.Call("sites.which_php", map[string]string{"dir": dir}); err == nil {
+				err = json.Unmarshal(b, &r.a)
 			}
 		}
+		r.err = err
+		got <- r
+	}()
+	select {
+	case r := <-got:
+		return r.a.Version, r.a.Bin, r.a.Project, r.a.MySQLSocket, r.err
+	case <-time.After(serviceWait):
+		return "", "", "", "", errors.New("LocalSites didn't answer in time")
 	}
-	return "", "", project, "", nil
 }
+
+var serviceWait = 2 * time.Second
 
 // shellSetup writes the php and composer shims and a localsites link. It never edits a shell startup file.
 func shellSetup(self string) error {

@@ -447,7 +447,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	// "methods" is the fixed list of requests, no data: every client asks it first, before it says who it is
 	// the command-line program, proven by its file, may list and answer who waits (it is how the person lets a program in)
 	terminal := terminalAnswer(client, proven, method)
-	gated = gated && !trusted && !terminal && who.ID != unsupportedCaller.ID && method != "methods"
+	// "php" in a terminal is our own helper asking which PHP a folder uses: harmless, and whatever runs php
+	// (an editor, a cron job, Valet) must not wait for an answer in the app
+	shim := proven && method == "sites.which_php"
+	gated = gated && !trusted && !terminal && !shim && who.ID != unsupportedCaller.ID && method != "methods"
 	var gateErr error
 	var rec Connector
 	if gated {

@@ -2579,6 +2579,42 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   for (const m of ['connectors.list', 'connectors.update', 'connectors.remove', 'connectors.reset', 'approvals.list', 'approvals.decide']) await page.unroute('**/__call/' + m);
 });
 
+// Request cards: one plain sentence, each fact once, no code names for a program that wants to connect.
+test('request cards: a clear sentence, one left edge, nothing said twice', async ({ page }) => {
+  const at = { created: new Date().toISOString(), expires: new Date(Date.now() + 80000).toISOString() };
+  const conn = (id, p) => ({ id, method: 'connections.allow', client: 'connector', agent: p.program, named: true, grantable: false, destructive: false, summary: JSON.stringify(p), description: 'x', ...at });
+  const cards = {
+    unknown: conn('r1', { program: 'An unknown program', signed_by: 'not verified' }),
+    known: conn('r2', { program: 'Cursor', path: '/Applications/Cursor.app', signed_by: 'T1' }),
+    risky: { id: 'r3', method: 'db.drop', client: 'mcp', agent: 'Claude Code', named: true, grantable: false, destructive: true, summary: '{"name":"shop"}', description: 'Delete a database', ...at },
+    plain: { id: 'r4', method: 'sites.update', client: 'mcp', agent: 'Claude Code', named: true, grantable: true, destructive: false, scope: 'folder:shop', summary: '{"folder":"shop","enabled":false}', description: 'Change a project', ...at } };
+  const title = { unknown: 'An unknown program wants to use LocalSites', known: 'Cursor wants to use LocalSites', risky: 'Claude Code wants to delete database shop', plain: 'Claude Code wants to switch off shop' };
+  let list = [];
+  await page.route('**/__call/approvals.list', r => r.fulfill({ json: list }));
+  for (const [k, a] of Object.entries(cards)) {
+    list = [a];
+    await page.goto('/#overview'); await page.reload();
+    const card = page.locator(`.approval[data-ap="${a.id}"]`);
+    await expect(card.locator('.ap-what')).toHaveText(title[k]);
+    const text = await card.innerText();
+    expect(text).not.toMatch(/connections_allow|signed_by|exact request|Needs your OK/);
+    if (k === 'unknown') expect(text.match(/unknown program/g)).toHaveLength(1);
+    if (k === 'known') { expect(text.match(/Cursor(?!\.app)/g)).toHaveLength(1); await expect(card.getByRole('button', { name: 'Allow' })).toBeVisible(); }
+    if (k === 'risky') { await expect(card).toContainText('Can’t be undone'); await expect(card).toContainText('db_drop'); await expect(card.locator('[data-hold]')).toBeVisible(); }
+    if (k === 'plain') await expect(card.locator('.ap-kv')).toHaveCount(2); // the exact request stays readable
+    const h = await card.locator('.ap-what').boundingBox();
+    for (const el of await card.locator('.ap-body > *').all()) expect(Math.abs((await el.boundingBox()).x - h.x), 'one left edge').toBeLessThanOrEqual(1);
+    const c = await card.boundingBox(), t = await card.locator('.ap-left').boundingBox(), b = await card.locator('.ap-acts .btn').last().boundingBox();
+    expect(Math.abs(t.x + t.width - (b.x + b.width)), 'one right edge').toBeLessThanOrEqual(1);
+    expect(b.x + b.width).toBeLessThan(c.x + c.width);
+    expect(Math.abs(t.y + t.height / 2 - h.y - 10), 'the time sits on the first line (20 px high)').toBeLessThanOrEqual(2);
+    const heights = await card.locator('.ap-acts .btn').evaluateAll(l => l.map(x => x.offsetHeight));
+    expect(new Set(heights).size, 'buttons of one height').toBe(1);
+    if (process.env.LS_SHOTS) for (const s of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, s); await page.waitForTimeout(250); await card.screenshot({ path: path.join(process.env.LS_SHOTS, `card-${k}-${s}.png`) }); }
+  }
+  await page.unroute('**/__call/approvals.list');
+});
+
 // Saved passwords the app can't read (desktop/vault.go): one note above the page, with a button that asks macOS.
 async function vaultPage(browser, state, unlock) {
   const ctx = await browser.newContext({ storageState: path.join(process.env.LS_RUN, 'lsui-auth.json') });
