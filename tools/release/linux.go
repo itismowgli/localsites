@@ -11,9 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/localsites/localsites/internal/secrets"
 	"github.com/localsites/localsites/internal/version"
 )
 
@@ -90,10 +92,30 @@ func checksPassed(head string) error {
 	if err != nil {
 		return fmt.Errorf("couldn't read GitHub's checks for this commit: %v", err)
 	}
+	// a commit that changes no Go code starts only some checks; tag() made sure head is master's newest
+	if missing := notRun(runs); len(missing) > 0 {
+		for _, w := range missing {
+			if err := run("", nil, "gh", "workflow", "run", w, "-R", repoOwner, "--ref", "master"); err != nil {
+				return fmt.Errorf("couldn't start GitHub's %s check: %v", w, err)
+			}
+		}
+		return fmt.Errorf("started the checks GitHub skipped on this commit (%s): run this again when they have passed", strings.Join(missing, ", "))
+	}
 	if bad := notPassed(runs); len(bad) > 0 {
 		return fmt.Errorf("GitHub's checks haven't all passed on this commit (%s): wait, or fix them first", strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// notRun lists each release check that never started on the commit.
+func notRun(runs []ghRun) []string {
+	var out []string
+	for _, want := range releaseChecks {
+		if !slices.ContainsFunc(runs, func(r ghRun) bool { return r.Name == want }) {
+			out = append(out, want)
+		}
+	}
+	return out
 }
 
 // notPassed lists each release check whose newest run on the commit isn't a success (gh lists newest first).
@@ -123,8 +145,11 @@ func packageKey() (file, dir string, err error) {
 		return "", "", err
 	}
 	b64, err := s.Get(packageKeyName)
-	if err != nil {
+	if errors.Is(err, secrets.ErrNotFound) {
 		return "", "", errors.New("no package signing key in the keychain; see go run ./tools/release package-key")
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("couldn't read the package signing key (was macOS's window denied or missed?): %v", err)
 	}
 	armored, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {

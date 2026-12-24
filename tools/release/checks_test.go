@@ -24,3 +24,11 @@ func TestNotPassed(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// Only a check that never started is started by the tool: a failed or running one is for a person to look at.
+func TestNotRun(t *testing.T) {
+	runs := []ghRun{{"CI", "completed", "failure"}, {"Windows", "queued", ""}, {"Website", "completed", "success"}}
+	if got := notRun(runs); !slices.Equal(got, []string{"Known security holes", "Linux package"}) {
+		t.Fatalf("%v", got)
+	}
+}
