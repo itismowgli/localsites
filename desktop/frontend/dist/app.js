@@ -4468,19 +4468,24 @@ function agentRow(c) {
     <div class="ag-a">${action}</div></div>`;
 }
 /* --- Connections: the programs that asked to use LocalSites, and what each may do --- */
-async function loadConns() { try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; } }
+async function loadConns() {
+  try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; }
+  try { S.connsChanged = (await bridge.call('connectors.changed'))?.at || ''; } catch (_) { S.connsChanged = ''; }
+}
 const cnWhat = (c) => c.allowed ? 'Allowed' : 'Denied'; // passwords: the switch beside it says so
 function connectionsPage() {
   if (!S.conns) { act(async () => { await loadConns(); if (cur().view === 'settings') renderView(); }); return '<h2>Connections</h2><span class="skeleton" style="width:40%"></span>'; }
   const used = (c) => c.last_used && new Date(c.last_used).getFullYear() > 2000 ? ago(c.last_used) : 'not used yet';
+  const changed = S.connsChanged && new Date(S.connsChanged).getFullYear() > 2000;
   const row = (c) => `<div class="cn-row" data-cn="${esc(c.id)}"><span class="cn-name ellipsis" title="${esc(c.path || c.name)}">${esc(c.name)}<span class="note"> ${c.verified ? 'verified' : 'not verified'}</span></span>
     <span class="cn-what ellipsis">${cnWhat(c)}</span><span class="cn-used note ellipsis">${esc(used(c))}</span>
     <span class="cn-acts">${c.allowed ? `<label class="cn-pw note" title="Let it read passwords without asking each time">Passwords<span class="switch"><input type="checkbox" data-cnsecrets="${esc(c.id)}" ${c.secrets ? 'checked' : ''} aria-label="Passwords for ${esc(c.name)}"><span></span></span></label>` : ''}
       ${UI.btn(c.allowed ? 'Deny' : 'Allow', { kind: 'ghost', attrs: `data-cnallow="${esc(c.id)}|${c.allowed ? 0 : 1}"` })}${UI.btn('Forget', { kind: 'ghost', attrs: `data-cnforget="${esc(c.id)}" title="Forget it: it asks again next time"` })}</span></div>`;
   return `<h2>Connections</h2><p class="lead">Programs that asked to use LocalSites. Anything not listed asks you the first time it connects.</p>
+    ${changed ? `<p class="note" data-cnchanged>LocalSites emptied this list ${esc(ago(S.connsChanged))}: it was changed outside LocalSites, or came from an older version. Each program asks again.</p>` : ''}
     ${S.conns.length ? `<div class="cn-list">${S.conns.map(row).join('')}</div>
       <div class="form-row" style="margin-top:16px">${UI.btn('Reset connections', { attrs: 'data-cnreset="1"' })}<span class="note">Every program asks again.</span></div>`
-      : '<p class="note">No program has asked to use LocalSites yet.</p>'}`;
+      : changed ? '' : '<p class="note">No program has asked to use LocalSites yet.</p>'}`;
 }
 function agentsPage() {
   const list = S.agents || [], q = agentQ.trim().toLowerCase();
