@@ -211,7 +211,7 @@ func (e *Engine) EnvKeys(folder string) (EnvKeys, error) {
 		if k.Protected {
 			k.Reason = ""
 		}
-		k.Suggested = !k.Protected && k.Reason == "" && suggestKey(l.name) && !shownKey(l.name, l.value)
+		k.Suggested = !k.Protected && k.Reason == "" && suggestKey(l.name) && !shownKey(l.name, l.value) && !ordinaryWord(l.value)
 		out.Keys = append(out.Keys, k)
 	}
 	if saved != nil {

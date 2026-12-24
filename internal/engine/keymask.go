@@ -60,13 +60,19 @@ func phpJSON(js string) string {
 // hexJSON is what JSON_HEX_TAG and its relatives add (Laravel's @json and Js::from use them).
 var hexJSON = strings.NewReplacer(`\"`, `\u0022`, "'", `\u0027`, "&", `\u0026`, "<", `\u003C`, ">", `\u003E`)
 
+// ordinaryWord: too short, or a word like "password" or "localhost". Masking it would break pages: a login form has
+// type="password" in it.
+func ordinaryWord(v string) bool {
+	return len(v) < minSecretLen || len(v) < 16 && strings.Trim(v, "abcdefghijklmnopqrstuvwxyz") == ""
+}
+
 // maskForms are the ways values are looked for.
 func maskForms(values map[string]string) [][]byte {
 	var out [][]byte
 	seen := map[string]bool{}
 	for _, v := range values {
-		if len(v) < minSecretLen {
-			continue // would also hide ordinary words
+		if ordinaryWord(v) {
+			continue
 		}
 		var j strings.Builder
 		enc := json.NewEncoder(&j)

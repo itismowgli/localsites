@@ -46,6 +46,14 @@ func TestMaskPHPSpellings(t *testing.T) {
 	}
 }
 
+func TestMaskLeavesOrdinaryWords(t *testing.T) {
+	const page = `<input type="password" name="password"> localhost`
+	forms := maskForms(map[string]string{"MAIL_PASSWORD": "password", "HOST_KEY": "localhost", "LONG": "correcthorsebattery"})
+	if got := string((&maskStream{}).next([]byte(page+" correcthorsebattery"), forms, true)); got != page+" *******************" {
+		t.Errorf("%s", got)
+	}
+}
+
 func TestMaskFCGI(t *testing.T) {
 	forms := maskForms(map[string]string{"A": "sk_live_abcdefgh"})
 	var in, out bytes.Buffer
