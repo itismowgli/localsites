@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,17 +42,35 @@ type spec struct {
 
 func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
+// settingsDir is where desktop apps keep their settings on each system: the folder Claude Desktop and VS Code
+// name in their own documentation.
+func settingsDir(goos, home string) string {
+	switch goos {
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support")
+	case "windows":
+		if d := os.Getenv("APPDATA"); d != "" {
+			return d
+		}
+		return filepath.Join(home, "AppData", "Roaming")
+	}
+	if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+		return d
+	}
+	return filepath.Join(home, ".config")
+}
+
 func stdEntry(exe string) map[string]any { return map[string]any{"command": exe, "args": []any{"mcp"}} }
 
 var specs = []spec{
 	{id: "claude-desktop", name: "Claude Desktop", key: "mcpServers", entry: stdEntry,
 		file: func(h string) string {
-			return filepath.Join(h, "Library", "Application Support", "Claude", "claude_desktop_config.json")
+			return filepath.Join(settingsDir(runtime.GOOS, h), "Claude", "claude_desktop_config.json")
 		},
-		detect: func(h string) bool { return dirExists(filepath.Join(h, "Library", "Application Support", "Claude")) }},
+		detect: func(h string) bool { return dirExists(filepath.Join(settingsDir(runtime.GOOS, h), "Claude")) }},
 	{id: "claude-code", name: "Claude Code",
 		cli: func(h string) (string, bool) {
-			for _, p := range []string{filepath.Join(h, ".local", "bin", "claude"), filepath.Join(h, ".claude", "local", "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"} {
+			for _, p := range []string{filepath.Join(h, ".local", "bin", "claude"), filepath.Join(h, ".local", "bin", "claude.exe"), filepath.Join(h, ".claude", "local", "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude"} {
 				if st, err := os.Stat(p); err == nil && !st.IsDir() {
 					return p, true
 				}
@@ -66,10 +85,10 @@ var specs = []spec{
 			return map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}}
 		},
 		file: func(h string) string {
-			return filepath.Join(h, "Library", "Application Support", "Code", "User", "mcp.json")
+			return filepath.Join(settingsDir(runtime.GOOS, h), "Code", "User", "mcp.json")
 		},
 		detect: func(h string) bool {
-			return dirExists(filepath.Join(h, "Library", "Application Support", "Code", "User"))
+			return dirExists(filepath.Join(settingsDir(runtime.GOOS, h), "Code", "User"))
 		}},
 	// Windsurf became Devin Desktop in June 2026. Its stable channel still keeps MCP servers in
 	// ~/.codeium/windsurf/mcp_config.json (checked in Devin.app 3.14); the id stays "windsurf" so saved choices keep working.
