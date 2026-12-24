@@ -262,6 +262,11 @@ func (e *Engine) TrashSite(folder, confirm string) ([]string, error) {
 	if root == "" || filepath.Clean(s.Path) == filepath.Clean(root) {
 		return nil, errors.New("only folders inside a projects folder can be moved to the Trash")
 	}
+	if saved := e.Store.Get().Sites[folder]; saved != nil && len(saved.SecretNames) > 0 { // a project in the Trash must be complete
+		if _, err := e.unprotectEnv(folder, nil); err != nil {
+			return nil, fmt.Errorf("its protected keys could not be put back in .env: %w", err)
+		}
+	}
 	e.stopSite(s)
 	if err := moveToTrash(s.Path); err != nil {
 		e.Apply()

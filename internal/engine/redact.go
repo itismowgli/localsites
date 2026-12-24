@@ -103,6 +103,15 @@ func (e *Engine) redactor() func(string) string {
 	var dirs []string
 	for _, c := range e.Store.Get().Sites {
 		envs = append(envs, c.EnvVars)
+		if kept, err := e.envStore(c.SecretID); err == nil {
+			vals := map[string]string{}
+			for n, line := range kept {
+				if l := envLines(line); len(l) == 1 {
+					vals[n] = l[0].value
+				}
+			}
+			envs = append(envs, vals)
+		}
 	}
 	for _, s := range e.Sites() {
 		dirs = append(dirs, s.Path)

@@ -1875,3 +1875,15 @@ button.rq:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px;
 .rq-s.bad { color: var(--red); }
 .rq-m, .rq-t { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rq-p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Keys page: names from .env */
+.kr { display: grid; grid-template-columns: 16px minmax(96px, 1fr) minmax(0, auto); align-items: center; column-gap: 10px; min-height: 42px; border-bottom: 1px solid var(--line-soft); }
+label.kr:not(.off) { cursor: pointer; }
+.kr-c { display: inline-flex; }
+.kr-c input { margin: 0; }
+.kr-c svg { width: 16px; height: 16px; color: var(--muted-foreground); }
+.kr-n { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kr.off .kr-n { color: var(--muted-foreground); }
+.kr-r { display: inline-flex; gap: 4px; max-width: 200px; }
+.kr-r.note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kr-r .icon-btn:last-child { margin-right: -6px; }

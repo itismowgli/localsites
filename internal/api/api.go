@@ -134,6 +134,12 @@ var Methods = []Method{
 		Params: []Param{pFolder, {Name: "name", Type: "string", Description: "LocalSites database name", Required: true}}},
 	{Name: "sites.restore_env", Approve: true, Description: "Undo sites.connect_db: restore the last .env backup and switch back to MAMP's MySQL", Mutates: true, Params: []Param{pFolder}},
 	{Name: "sites.fix_app_url", Approve: true, Description: "Set APP_URL in a project's .env to its real address https://<domain> (the old .env is backed up; sites.restore_env undoes it)", Mutates: true, Params: []Param{pFolder}},
+	{Name: "env.keys", Description: "The names in a project's .env, which ones are protected (kept out of the file by LocalSites) and which could be. Never the values", Params: []Param{pFolder}},
+	{Name: "env.protect", Approve: true, Description: "Move the values of these .env names into LocalSites' encrypted store; the site still gets them, and the file no longer holds them", Mutates: true,
+		Params: []Param{pFolder, {Name: "names", Type: "array", Description: "Names from env.keys", Required: true}, {Name: "clear_cache", Type: "boolean", Description: "Also delete Laravel's config cache, which holds the same values"}}},
+	{Name: "env.unprotect", Sensitive: true, Description: "Put protected values back in .env (all of them without names). The app only", Mutates: true, Params: []Param{pFolder, {Name: "names", Type: "array", Description: "Names to put back"}}},
+	{Name: "env.replace", Sensitive: true, Description: "Give a protected name a new value. The app only", Mutates: true,
+		Params: []Param{pFolder, {Name: "name", Type: "string", Description: "The name", Required: true}, {Name: "new_key", Type: "string", Description: "The new value", Required: true}}},
 	{Name: "data.connections", Description: "Database browser connections (MAMP PRO MySQL, LocalSites MySQL, saved MySQL/PostgreSQL/SQLite)"},
 	{Name: "data.connection.save", Description: "Add or change a saved connection: {connection, password?}", Mutates: true, Sensitive: true, Approve: true, Params: []Param{
 		{Name: "connection", Type: "object", Description: "id?, name, driver (mysql|postgres|sqlite), host, port, user, database, socket, file, read_only, ssh_host, ssh_port, ssl_mode", Required: true},
@@ -520,6 +526,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		s.recordTerminalAnswer(w.Name, d.Allow, err)
 		res = map[string]any{"ok": err == nil}
+	case !trusted && (method == "env.unprotect" || method == "env.replace"): // also for a command in a terminal: a key must not pass through one
+		err = errors.New("only the person using LocalSites can do this with protected keys, in the app")
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
 	case !trusted && withoutBackup(body):
@@ -624,6 +632,7 @@ func (s *Server) vaultCall(method string, body []byte) (any, error) {
 	if err := u.Unlock(key, d.Fresh); err != nil {
 		return nil, errors.New("the key was refused")
 	}
+	go s.E.SecretsUnlocked()
 	return map[string]any{"ok": true}, nil
 }
 
@@ -668,6 +677,9 @@ type args struct {
 	DeleteDatabase bool     `json:"delete_database"`
 	Files          []string `json:"files"`
 	SetUpstream    bool     `json:"set_upstream"`
+	Names          []string `json:"names"`
+	ClearCache     bool     `json:"clear_cache"`
+	NewKey         string   `json:"new_key"`
 	Stash          bool     `json:"stash"`
 	Service        string   `json:"service"`
 	Field          string   `json:"field"`
@@ -920,6 +932,17 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 	case "sites.connect_db":
 		log, err := e.ConnectDatabase(a.Folder, a.Name)
 		return map[string]any{"log": log, "sites": e.Sites()}, err
+	case "env.keys":
+		return e.EnvKeys(a.Folder)
+	case "env.protect":
+		log, err := e.ProtectEnv(a.Folder, a.Names, a.ClearCache)
+		return map[string]any{"log": log}, err
+	case "env.unprotect":
+		log, err := e.UnprotectEnv(a.Folder, a.Names)
+		return map[string]any{"log": log}, err
+	case "env.replace":
+		log, err := e.ReplaceEnvKey(a.Folder, a.Name, a.NewKey)
+		return map[string]any{"log": log}, err
 	case "sites.restore_env":
 		log, err := e.RestoreEnv(a.Folder)
 		return map[string]any{"log": log, "sites": e.Sites()}, err

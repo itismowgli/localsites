@@ -4,6 +4,21 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.11.0 (2026-12-25): Keys out of AI agents' reach
+
+### New
+
+- Keep a PHP project's keys out of .env: LocalSites stores them encrypted and gives them only to the running site, so an AI agent that opens the file finds nothing (Mac and Linux, in the project's Settings under Keys)
+- See the requests a PHP project answered, with time and status, from the log the web server already keeps; values in addresses are hidden
+
+### Improved
+
+- Every page starts at the same left edge, lists have no boxes around them, and Overview says each thing once
+
+### Fixed
+
+- An AI app's request that was cut off by a restart is sent again when it only reads; anything else says that it may or may not have gone through
+
 ## 1.10.3 (2026-12-24): php never waits for permission
 
 ### Improved

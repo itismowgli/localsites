@@ -33,6 +33,7 @@ type FPMPool struct {
 	TmpDir      string
 	Overrides   map[string]string
 	Admin       map[string]string // php_admin_value lines (system-level settings such as sendmail_path)
+	Secrets     map[string]string // protected keys: never written here, see FPMSecrets
 }
 
 // FPMConfig renders a php-fpm.conf for one PHP version with one pool per site.
@@ -82,7 +83,43 @@ php_admin_value[upload_tmp_dir] = %q
 			fmt.Fprintf(&b, "php_admin_value[%s] = %q\n", k, p.Admin[k])
 		}
 	}
+	if len(FPMSecrets(pools)) > 0 {
+		b.WriteString("\ninclude = /dev/fd/3\n") // the pipe LocalSites hands to this process
+	}
 	return b.String()
+}
+
+// FPMSecrets is the part of the settings that never touches the disk: PHP-FPM reads it from a pipe when it
+// starts. Not its start environment, which `ps -E` shows to every program of the same person. Values with a
+// line break or a leading $ can't be given this way; engine.valueProblem refuses them.
+func FPMSecrets(pools []FPMPool) []byte {
+	var b strings.Builder
+	for _, p := range pools {
+		if len(p.Secrets) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "[%s]\n", p.Name)
+		names := make([]string, 0, len(p.Secrets))
+		for n := range p.Secrets {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			fmt.Fprintf(&b, "env[%s] = %s\n", n, iniQuote(p.Secrets[n]))
+		}
+	}
+	return []byte(b.String())
+}
+
+// iniQuote writes v so that PHP-FPM reads it back unchanged: '…' is taken as it stands, and a ' goes in "…".
+func iniQuote(v string) string {
+	parts := strings.Split(v, "'")
+	for i, p := range parts {
+		if p != "" { // PHP 7.1 refuses an empty '' next to other parts
+			parts[i] = "'" + p + "'"
+		}
+	}
+	return strings.Join(parts, `"'"`)
 }
 
 // fpmPath is PATH for PHP code (exec, shell_exec): Homebrew and the system folders.

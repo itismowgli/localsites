@@ -25,6 +25,7 @@ var hostileCases = map[string]string{
 	// every path input gets the hostile values
 	"sites.context": "all", "sites.hide": "all", "sites.unhide": "all", "sites.rename": "all", "sites.trash": "all",
 	"sites.takeover": "all", "sites.create": "all", "sites.connect_db": "all", "sites.restore_env": "all", "sites.fix_app_url": "all",
+	"env.keys": "all", "env.protect": "all", "env.unprotect": "all", "env.replace": "all",
 	"sites.install": "all", "sites.which_php": "all", "sites.ready": "all", "sites.check": "all", "sites.update": "all",
 	"git.status": "all", "git.hosting": "all", "git.branches": "all", "git.log": "all", "git.push": "all", "git.commit": "all",
 	"git.stash": "all", "git.stash_pop": "all", "git.stash_list": "all", "git.discard": "all", "git.diff": "all", "git.fetch": "all",

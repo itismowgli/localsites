@@ -26,6 +26,8 @@ type Spec struct {
 	// StopEvent names the Windows event that asks this program to stop ("ap%d_shutdown", with its process id).
 	// Without one it gets Ctrl+Break, which makes Apache restart and ends MySQL before it has saved everything.
 	StopEvent string
+	// Pipe is given to the program as file 3 on every start: what must not be in a file, its arguments or its environment.
+	Pipe []byte
 }
 
 type child struct {
@@ -91,7 +93,13 @@ func (s *Supervisor) launch(c *child) error {
 	cmd.Dir = c.spec.Dir
 	cmd.Env = append(os.Environ(), c.spec.Env...)
 	cmd.Stdout, cmd.Stderr = logf, logf
+	done, err := WithPipe(cmd, c.spec.Pipe)
+	if err != nil {
+		logf.Close()
+		return err
+	}
 	g, err := startGroup(cmd)
+	done()
 	if err != nil {
 		logf.Close()
 		c.lastErr = err.Error()
@@ -102,6 +110,23 @@ func (s *Supervisor) launch(c *child) error {
 	go s.wait(c, logf)
 	s.changed()
 	return nil
+}
+
+// WithPipe gives cmd data as file 3. Call the returned function once cmd has started (or failed to).
+func WithPipe(cmd *exec.Cmd, data []byte) (started func(), err error) {
+	if len(data) == 0 {
+		return func() {}, nil
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.ExtraFiles = []*os.File{r}
+	go func() { // a pipe holds little: the rest goes in while the program reads
+		_, _ = w.Write(data)
+		_ = w.Close()
+	}()
+	return func() { _ = r.Close() }, nil
 }
 
 func (s *Supervisor) wait(c *child, logf *os.File) {

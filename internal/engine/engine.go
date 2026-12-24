@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,7 @@ type Engine struct {
 	P            paths.Paths
 	Store        *config.Store
 	Secrets      secrets.Store
+	envMu        sync.Mutex // one change to protected keys at a time
 	CA           *ca.CA
 	Sup          *proc.Supervisor
 	Front        frontdoor.Driver
@@ -135,6 +137,7 @@ type SiteView struct {
 	URL         string            `json:"url,omitempty"`
 	Imported    *importers.Host   `json:"imported_from,omitempty"`
 	Env         *EnvInfo          `json:"env,omitempty"`
+	EnvFile     bool              `json:"env_file,omitempty"`     // the project has a .env
 	WPDatabase  string            `json:"wp_database,omitempty"`  // WordPress: DB_NAME from wp-config.php
 	WorktreeOf  string            `json:"worktree_of,omitempty"`  // git worktree: the id of the project it belongs to
 	Branch      string            `json:"branch,omitempty"`       // git worktree: its branch
@@ -261,6 +264,7 @@ func (e *Engine) Sites() []SiteView {
 		}
 		v.Runtime = runtimeOf(v.Type)
 		v.Env = projectEnv(c.Path, e.envBackupDir(c.ID))
+		v.EnvFile = exists(filepath.Join(c.Path, ".env"))
 		if v.Env == nil && v.Type == KindWordPress {
 			v.WPDatabase = wpDatabase(c.Path)
 		}
@@ -807,9 +811,13 @@ func (e *Engine) Apply() []string {
 		if xdebugOn(s.PHP) {
 			admin = mergeIni(mailAdmin, xdebugAdmin(s))
 		}
+		keys, err := e.protectedValues(cfg, s)
+		if err != nil {
+			add("%s runs without its protected keys: %v", s.Name, err)
+		}
 		byVer[s.PHP] = append(byVer[s.PHP], services.FPMPool{
 			Name: config.Slug(s.Folder), Socket: e.fpmSock(s.Folder), MySQLSocket: e.mysqlSocketFor(s),
-			ErrorLog: filepath.Join(e.P.SiteLogs, fileKey(s.Folder)+"-php.log"), TmpDir: tmp, Overrides: mergeIni(cfg.Settings.PHPIni, s.PHPIni), Admin: admin,
+			ErrorLog: filepath.Join(e.P.SiteLogs, fileKey(s.Folder)+"-php.log"), TmpDir: tmp, Overrides: mergeIni(cfg.Settings.PHPIni, s.PHPIni), Admin: admin, Secrets: keys,
 		})
 	}
 	// Built-in web tools (Adminer)
@@ -861,11 +869,21 @@ func (e *Engine) Apply() []string {
 			continue
 		}
 		conf := filepath.Join(e.P.Generated, "php-fpm-"+v.Version+".conf")
-		if err := os.WriteFile(conf, []byte(services.FPMConfig(v.Version, filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), pools)), 0o600); err != nil {
+		text, pipe := []byte(services.FPMConfig(v.Version, filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), pools)), services.FPMSecrets(pools)
+		before, _ := os.ReadFile(conf)
+		if err := os.WriteFile(conf, text, 0o600); err != nil {
 			add("PHP %s: %v", v.Version, err)
 			continue
 		}
-		if out, err := exec.Command(v.FPM, "-t", "-y", conf).CombinedOutput(); err != nil {
+		test := exec.Command(v.FPM, "-t", "-y", conf)
+		started, err := proc.WithPipe(test, pipe)
+		if err != nil {
+			add("PHP %s: %v", v.Version, err)
+			continue
+		}
+		out, err := test.CombinedOutput()
+		started()
+		if err != nil {
 			add("PHP %s config error: %s", v.Version, lastLine(string(out)))
 			continue
 		}
@@ -877,9 +895,14 @@ func (e *Engine) Apply() []string {
 				add("PHP %s: Xdebug is not installed. Run: %s", v.Version, info.XdebugInstall)
 			}
 		}
-		spec := proc.Spec{Name: name, Cmd: v.FPM, Args: fpmArgs, Log: filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), PreStart: func() { removeStaleSockets(conf) }}
+		spec := proc.Spec{Name: name, Cmd: v.FPM, Args: fpmArgs, Log: filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), Pipe: pipe, PreStart: func() { removeStaleSockets(conf) }}
 		if cur, ok := e.Sup.Spec(name); ok && e.Sup.Status(name).Running && !sameSpec(cur, spec) {
 			e.Sup.Stop(name, 5*time.Second) // Xdebug loaded or unloaded: restart instead of reload
+		} else if ok && e.Sup.Status(name).Running && len(cur.Pipe)+len(pipe) > 0 { // the pipe is read once, at the start
+			if bytes.Equal(cur.Pipe, pipe) && bytes.Equal(before, text) {
+				continue
+			}
+			e.Sup.Stop(name, 5*time.Second)
 		}
 		if e.Sup.Status(name).Running {
 			_ = e.Sup.Signal(name, proc.SigReloadPHP)

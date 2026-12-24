@@ -447,7 +447,7 @@ function navigate(view, sel = null, opts = {}) {
 }
 function originSnapshot() {
   const t = cur(), pane = t.view === 'projects' && t.sel, fr = pgTop(), s = t.sel && site(t.sel);
-  const place = pane && fr ? (fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : PLACES[fr.page]?.[0]) : '';
+  const place = pane && fr ? (fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : fr.page === 'keys' ? 'Keys' : PLACES[fr.page]?.[0]) : '';
   return { view: t.view, sel: t.sel, own: PG.own, stack: PG.stack.map(f => ({ ...f })), scroll: (pane ? $('#detail .db') : $('#view'))?.scrollTop || 0,
     label: s ? `${s.name}${place ? ' · ' + place : ''}` : VIEWS[t.view].title };
 }
@@ -1292,7 +1292,7 @@ function backNav() {
   if (cur().view === 'projects' && PG.stack.length) return pgPop();
   return false;
 }
-const pgTitle = (s, fr) => `${mainOf(s).name} · ${fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : PLACES[fr.page]?.[0] || ''}`;
+const pgTitle = (s, fr) => `${mainOf(s).name} · ${fr.page === 'diff' ? fr.arg.split('/').pop() : fr.page === 'ini' ? 'php.ini' : fr.page === 'keys' ? 'Keys' : PLACES[fr.page]?.[0] || ''}`;
 
 /* status ring: the on/off switch, with the state in words */
 function ringState(s) {
@@ -1453,6 +1453,7 @@ function settingsPage(s) {
   ];
   const envRows = !valet && s.runtime !== 'none' ? [
     s.env?.file ? srow(s, { f: 'env', label: '.env', plain: `<button class="btn sm ghost" data-openwith="editor" data-folder="${f}" data-file=".env">${icon.key}<span>Open ${esc(baseName(s.env.file))}</span></button>` }) : '',
+    php && s.env_file ? srow(s, { f: 'keys', label: 'Keys', plain: `<button class="sv" data-push="keys" id="row-keys"><span>${s.secret_names?.length ? `${s.secret_names.length} protected` : 'In .env, readable by AI agents'}</span>${icon.chevronR}</button>` }) : '',
     app ? srow(s, { f: 'env_vars', label: 'Extra variables', plain: `<button class="btn sm" data-envedit="${f}">${icon.key}<span>Edit${envCount ? ` (${envCount})` : ''}</span></button>${provenance(s, 'env_vars')}` }) : '',
   ] : [];
   const danger = valet ? '<p class="note">Served by Laravel Valet: rename or remove it in Valet.</p>'
@@ -1468,6 +1469,48 @@ function iniPage(s) {
   const e = Object.entries(s.php_ini || {});
   return `<section class="sg"><h3>php.ini overrides for this project</h3>${e.length ? e.map(([k, v]) => `<div class="srow"><span class="sl mono">${esc(k)}</span><div class="sc"><code>${esc(v)}</code></div></div>`).join('') : '<p class="note">No overrides. Global defaults are in Settings → PHP.</p>'}
     <div class="form-row" style="margin-top:12px">${UI.btn('Edit overrides…', { ic: 'sliders', attrs: `data-iniedit="${esc(s.folder)}"` })}</div>${provenance(s, 'php_ini') ? `<div class="srow"><span class="sl">Source</span><div class="sc">${provenance(s, 'php_ini')}</div></div>` : ''}</section>`;
+}
+/* Keys: names from .env and which are protected. Values never come to this page. */
+const KEYS = {};
+async function keysLoad(folder, force) {
+  const k = KEYS[folder] ||= { chosen: new Set() };
+  if (!force && Date.now() - (k.at || 0) < 4000) return;
+  k.at = Date.now();
+  const was = JSON.stringify(k.data), first = !k.data;
+  try { k.data = await bridge.call('env.keys', { folder }); k.err = ''; } catch (e) { k.err = e.message; }
+  if (first || force) k.chosen = new Set((k.data?.keys || []).filter(x => x.suggested).map(x => x.name));
+  if ((was !== JSON.stringify(k.data) || k.err) && cur().sel === folder) renderDetail();
+}
+async function keysChange(folder, method, params) {
+  const r = await act(() => bridge.call(method, { folder, ...params }), 'Keys');
+  if (r) toast(r.log[0]);
+  await act(loadSites); await keysLoad(folder, true); renderDetail();
+}
+async function keyReplace(folder, name) {
+  const p = dialog(`<h3>New value for ${esc(name)}</h3><p class="note">Make a new key at the service it belongs to, then paste it here. It goes straight into LocalSites’ encrypted store. Delete the old key there afterwards.</p>
+    <input class="input" type="password" id="newKey" aria-label="New value" autocomplete="off" spellcheck="false" style="width:100%">
+    <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">Replace</button></div>`);
+  const input = $('#newKey'); input.focus();
+  const v = await p; input.value = ''; // nothing stays in the page
+  if (!v) return;
+  await keysChange(folder, 'env.replace', { name, new_key: v });
+}
+function keysPage(s) {
+  const k = KEYS[s.folder], d = k?.data;
+  if (k?.err) return `<p class="note">${esc(k.err)}</p>`;
+  if (!d) return '<p class="note">Loading…</p>';
+  if (d.unavailable) return `<p class="note">${esc(d.unavailable)}</p>`;
+  if (!d.keys.length) return '<p class="note">There are no values in .env.</p>';
+  const row = (x) => x.protected
+    ? `<div class="kr"><span class="kr-c">${icon.lock}</span><span class="kr-n" title="${esc(x.name)}">${esc(x.name)}</span><span class="kr-r">${UI.iconBtn('refresh', `Replace ${x.name}`, `data-keynew="${esc(x.name)}"`)}${UI.iconBtn('undo', `Put ${x.name} back in .env`, `data-keyback="${esc(x.name)}"`)}</span></div>`
+    : `<label class="kr ${x.reason ? 'off' : ''}"><span class="kr-c"><input type="checkbox" data-keypick="${esc(x.name)}" ${k.chosen.has(x.name) ? 'checked' : ''} ${x.reason ? 'disabled' : ''}></span><span class="kr-n" title="${esc(x.name)}">${esc(x.name)}</span>${x.reason ? `<span class="kr-r note" title="Stays in .env: ${esc(x.reason)}">${esc(x.reason)}</span>` : ''}</label>`;
+  const done = d.keys.filter(x => x.protected), rest = d.keys.filter(x => !x.protected), n = rest.filter(x => k.chosen.has(x.name)).length;
+  return `<p class="note" style="margin-top:0">AI agents can open .env. A protected key leaves that file, and LocalSites gives it only to the running site.</p>
+    ${done.length ? `<div class="st">Protected</div><div class="igroup env-keys">${done.map(row).join('')}</div>` : ''}
+    ${rest.length ? `<div class="st">In .env</div><div class="igroup env-keys">${rest.map(row).join('')}</div>
+    <div class="form-row" style="margin-top:12px"><button class="btn sm primary" data-keyprotect="${esc(s.folder)}" ${n ? '' : 'disabled'}>${icon.lock}${n ? `Protect ${plural(n, 'key')}` : 'Protect'}</button></div>` : ''}
+    ${d.config_cache && n ? '<p class="note">Laravel’s config cache holds the same keys. It is cleared too.</p>' : ''}
+    <p class="note">Commands such as <code>php artisan</code> don’t get protected keys. An agent that changes the project’s code could still make the site show them. Replace any key an AI chat has already seen.</p>`;
 }
 function logsPage(s) {
   const app = s.runtime === 'app', k = logKey(s);
@@ -1532,6 +1575,7 @@ function pageHTML(s, fr) {
   switch (fr.page) {
     case 'settings': return settingsPage(s);
     case 'ini': return iniPage(s);
+    case 'keys': keysLoad(s.folder); return keysPage(s);
     case 'database': return projectDB(s);
     case 'git': return gitPane(s);
     case 'diff': diffLoad(s.folder, fr.arg); return diffPage(s, fr.arg);
@@ -4747,7 +4791,7 @@ document.addEventListener('change', (e) => {
 // The mouse's back button goes back inside the pane first, like Esc
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
-const CLICKABLE = ['reqopen', 'vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
+const CLICKABLE = ['keypick', 'keyprotect', 'keyback', 'keynew', 'reqopen', 'vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'dbrenew', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
@@ -4844,6 +4888,10 @@ document.addEventListener('click', async (e) => {
   if (d.phpswitch) return updateSite(d.phpswitch, { php: d.phpto });
   if (d.takeover) return command('takeover', { folder: d.takeover });
   if (d.envedit) return command('envedit', { folder: d.envedit });
+  if (d.keypick) { const k = KEYS[cur().sel]; k.chosen.has(d.keypick) ? k.chosen.delete(d.keypick) : k.chosen.add(d.keypick); return renderDetail(); }
+  if (d.keyprotect) return keysChange(d.keyprotect, 'env.protect', { names: [...KEYS[d.keyprotect].chosen], clear_cache: KEYS[d.keyprotect].data.config_cache });
+  if (d.keyback) return keysChange(cur().sel, 'env.unprotect', { names: [d.keyback] });
+  if (d.keynew) return keyReplace(cur().sel, d.keynew);
   if (d.iniedit) return command('iniedit', { folder: d.iniedit });
   // data browser
   if (d.cell && S.data.mode === 'edit' && !t.classList.contains('editing')) return editCell(t);

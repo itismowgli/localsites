@@ -49,6 +49,10 @@ type Site struct {
 	Xdebug   bool              `json:"xdebug,omitempty"`         // step debugging for this project (port 9003)
 	Server   string            `json:"web_server,omitempty"`     // PHP projects: "" or "apache" (default), "nginx"
 
+	// Keys moved out of .env (engine/envsecrets.go): their names, and where the encrypted store keeps the lines.
+	SecretNames []string `json:"secret_names,omitempty"`
+	SecretID    string   `json:"secret_id,omitempty"`
+
 	// Git worktrees: who made this one and the database made for it. A worktree whose entry has no domain
 	// holds only these (and Database); everything else is inherited from its project.
 	WorktreeCreatedBy string `json:"worktree_created_by,omitempty"` // API client id: app, cli, cli-script, an agent's name
@@ -224,7 +228,7 @@ func (s *Store) Get() Config {
 	c.Sites = make(map[string]*Site, len(s.cfg.Sites))
 	for k, v := range s.cfg.Sites {
 		cp := *v
-		cp.EnvVars, cp.PHPIni, cp.Overrides = maps.Clone(v.EnvVars), maps.Clone(v.PHPIni), slices.Clone(v.Overrides)
+		cp.EnvVars, cp.PHPIni, cp.Overrides, cp.SecretNames = maps.Clone(v.EnvVars), maps.Clone(v.PHPIni), slices.Clone(v.Overrides), slices.Clone(v.SecretNames)
 		c.Sites[k] = &cp
 	}
 	return c

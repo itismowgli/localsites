@@ -170,6 +170,7 @@ on macOS, Windows and Linux, with optional Docker per project.
 | Settings screen: projects folder, start at login, appearance | ✅ | E UI | per-field validation shown next to the field |
 | Settings: domains & ports, default PHP, global php.ini, MySQL port | ✅ | E UI | changes apply live |
 | Settings: per-project php.ini overrides | ✅ | | in the project panel |
+| Keys kept out of a PHP project's .env | ✅ | unit, e2e, UI | Mac and Linux; not Windows, Node or WordPress |
 | Menu-bar / tray icon | ✅ | | macOS (NSStatusItem); closing the window keeps the app running |
 | Help menu (docs, debug bundle, shortcuts ⌘/, status, CLI setup, settings) | ✅ | UI | |
 | Bundled CLI in the Mac app (`LocalSites.app/Contents/Resources/bin/localsites`, a symlink to the app binary: one engine); Settings → Advanced → Terminal sets up `localsites`, `php` and `composer` | ✅ | E UI | `terminal.status`, `terminal.setup` |

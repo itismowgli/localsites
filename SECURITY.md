@@ -85,3 +85,9 @@ as you from reading your files, including the service token, so it raises the ba
 your own account.
 
 Logs that agents read through MCP, the CLI or the API have known secret values cut out and replaced with `[secret NAME]`: the environment variables saved in LocalSites, and values of secret-looking names (password, secret, token, key) in each project's `.env` and `.env.local`. Limits: values shorter than 8 characters stay, passwords in the keychain are not yet included, and an agent that reads the log file on disk directly is not stopped.
+
+## Protected keys
+
+A PHP project's keys can leave its `.env` (project → Settings → Keys, Mac and Linux). LocalSites keeps the original lines in its encrypted store and hands the values to that project's PHP through a private pipe when PHP starts. They are not in `.env`, a settings file, the process list or another project. An agent can list the names and ask to protect one (you approve it); it can't put one back, replace one or read a value through LocalSites, and neither can a command in a terminal. Code from a pull request gets no keys.
+
+Limits: the project's own code can read its keys, so an agent that changes that code can make the site show them. Programs the site starts inherit them. `php artisan` and other commands don't get them. On Linux, another program running as you can read the store. A key that was in a chat, a commit or a copy of `.env` before is not made safe by this: make a new one at the service it belongs to, then use Replace.

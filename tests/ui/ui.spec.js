@@ -2804,3 +2804,34 @@ test('requests: the project\'s own log as a list, with values in addresses hidde
   await page.setViewportSize({ width: 1204, height: 761 });
   if (process.env.SHOT) for (const t of ['dark', 'light']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, t); await page.screenshot({ path: `${process.env.SHOT}-${t}.png` }); }
 });
+
+test('keys: protect one from .env, replace it, put it back', async ({ page }) => {
+  const dir = path.join(process.env.LS_HOME, 'sites', 'hello'), env = path.join(dir, '.env'), had = fs.existsSync(env) ? fs.readFileSync(env) : null;
+  const text = 'APP_NAME=shop\nSTRIPE_SECRET_KEY=sk_FAKE_ui_123456\nMAIL_TOKEN=tok_FAKE_ui_1234\nWITH_NOTE=abc # why\n';
+  fs.writeFileSync(env, text);
+  try {
+    await page.setViewportSize({ width: 1204, height: 761 });
+    await page.goto('/#projects/hello'); await page.reload();
+    await page.locator('#place-settings').click(); await page.locator('#row-keys').click();
+    const rows = page.locator('#detail .kr');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.filter({ hasText: 'WITH_NOTE' }).locator('input')).toBeDisabled();
+    await expect(page.locator('#detail .env-keys input:checked')).toHaveCount(2); // the two that look like keys
+    await rows.filter({ hasText: 'MAIL_TOKEN' }).locator('input').click();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-before.png` });
+    await page.locator('[data-keyprotect]').click();
+    await expect(page.locator('[data-keyback="STRIPE_SECRET_KEY"]')).toBeVisible({ timeout: 20000 });
+    expect(fs.readFileSync(env, 'utf8')).toBe(text.replace('sk_FAKE_ui_123456', ''));
+    if (process.env.SHOT) for (const t of ['dark', 'light']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, t); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}-${t}.png` }); }
+    const xs = await page.evaluate(() => [...document.querySelectorAll('#detail .kr')].map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.right)].join(); }));
+    expect(new Set(xs).size).toBe(1);
+    await page.locator('[data-keynew="STRIPE_SECRET_KEY"]').click();
+    await page.locator('#newKey').fill('sk_FAKE_ui_new_9');
+    await page.locator('#keysDialog [data-dlg="ok"]').click();
+    await expect(page.locator('.toast').filter({ hasText: 'has a new value' })).toBeVisible({ timeout: 20000 });
+    expect(await page.content()).not.toContain('sk_FAKE');
+    await page.locator('[data-keyback="STRIPE_SECRET_KEY"]').click();
+    await expect(page.locator('[data-keyback]')).toHaveCount(0, { timeout: 20000 });
+    expect(fs.readFileSync(env, 'utf8')).toBe(text.replace('sk_FAKE_ui_123456', 'sk_FAKE_ui_new_9'));
+  } finally { if (had) fs.writeFileSync(env, had); else fs.rmSync(env, { force: true }); }
+});
