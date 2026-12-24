@@ -2893,5 +2893,6 @@ test('long names: each row keeps the name, ends in … and stays inside; the pan
   await page.goto('/#overview');
   const rows = page.locator('.ov-main .ov-row').filter({ hasText: /project-4|a-really/ });
   await expect.poll(() => rows.count()).toBeGreaterThan(2);
+  await page.addStyleTag({ content: '.ov-row { content-visibility: visible !important; }' }); // Chromium doesn't measure rows that are off screen
   for (const [name, over] of await rows.evaluateAll(l => l.map(r => { const n = r.querySelector('.ov-title'), end = Math.max(...[...r.children].map(c => c.getBoundingClientRect().right)); return [n.textContent === 'project-4' ? n.scrollWidth <= n.clientWidth + 1 : n.clientWidth > 150, end > r.getBoundingClientRect().right + 1]; }))) { expect(name).toBe(true); expect(over).toBe(false); }
 });
