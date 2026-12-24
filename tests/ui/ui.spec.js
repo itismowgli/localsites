@@ -1059,6 +1059,61 @@ test('data browser: the # and the row numbers stay on top when a wide table scro
   if (process.env.LS_SHOTS) for (const s of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t; }, s); await page.waitForTimeout(200); await top(90, 0); await page.locator('.grid-wrap').screenshot({ path: path.join(process.env.LS_SHOTS, `grid-${browserName}-${s}.png`) }); }
 });
 
+test('data browser: only the rows and the table list scroll, and nothing moves', async ({ page, browserName }) => {
+  const id = 'uifit-' + browserName;
+  await call(page, 'data.connection.save', { connection: { id, name: 'Fit ' + browserName, driver: 'sqlite', file: path.join(process.env.LS_HOME, id + '.sqlite'), read_only: false } });
+  const sql = (q) => call(page, 'data.query', { id, sql: q, allow_write: true });
+  for (let i = 0; i < 14; i++) await sql(`CREATE TABLE IF NOT EXISTS t_${String(i).padStart(2, '0')} (id INTEGER PRIMARY KEY, cl INTEGER, images TEXT, last TEXT)`);
+  await sql('DELETE FROM t_05');
+  await sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 58) INSERT INTO t_05 SELECT i, 5, 'a-long-file-name-' || i || '.jpg', 'Y' FROM n");
+  const right = [];
+  for (const height of [640, 761, 900]) { // the list of tables overflows in the first, and fits in the last
+    await page.setViewportSize({ width: 1204, height });
+    await page.goto('/#data');
+    await page.locator('#dConn').selectOption(id);
+    await page.locator('.tlist [data-dtable="t_05"]').click();
+    await expect(page.locator('table.grid tbody tr')).toHaveCount(58);
+    const scrolls = await page.evaluate(() => [...document.querySelectorAll('#view, #view *')].filter(e => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).map(e => e.classList[0]));
+    expect(scrolls).toContain('grid-wrap');
+    expect(scrolls.filter(c => !['grid-wrap', 'tlist'].includes(c)), 'the page itself must not scroll').toEqual([]);
+    right.push((await page.locator('.tlist .count').first().boundingBox()).x);
+  }
+  expect(new Set(right).size, 'the counts stay put when the scrollbar comes and goes: ' + right).toBe(1);
+  // the editor lies exactly on its cell, and no other cell moves; a narrow last cell still gets a usable editor
+  await page.locator('[data-cmd="dedit"]').click();
+  const boxes = () => page.locator('tbody tr').nth(5).locator('td').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }));
+  const before = await boxes();
+  for (const col of [2, 1, 3]) {
+    await page.locator(`tbody tr:nth-child(6) td[data-cell$=":${col}"]`).click();
+    await expect(page.locator('.cell-in')).toBeFocused();
+    expect(await boxes()).toEqual(before);
+    const gap = await page.locator('.cell-in').evaluate(i => { const a = i.getBoundingClientRect(), t = i.closest('td'), b = t.getBoundingClientRect(); return { left: a.left - b.left, top: a.top - b.top, bottom: b.bottom - a.bottom, width: a.width - b.width, last: t === t.parentElement.lastElementChild, text: parseFloat(getComputedStyle(i).paddingLeft) - parseFloat(getComputedStyle(t).paddingLeft) }; });
+    expect(gap.text, 'the text starts where it was').toBe(0);
+    expect(Math.abs(gap.top)).toBeLessThanOrEqual(1); expect(Math.abs(gap.bottom)).toBeLessThanOrEqual(1);
+    if (col === 2) { expect(Math.abs(gap.left)).toBeLessThanOrEqual(1); expect(Math.abs(gap.width)).toBeLessThanOrEqual(1); }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.cell-in')).toHaveCount(0);
+  }
+  const edge = (sel) => page.locator(sel).evaluateAll(l => new Set(l.map(e => Math.round(e.getBoundingClientRect().left))).size);
+  expect(await edge('tbody .rn .rowx'), 'the bins line up').toBe(1);
+});
+
+test('sidebar: counts and chevrons share one right edge', async ({ page }) => {
+  await page.goto('/#overview');
+  await page.evaluate(() => { document.querySelector('#side .sect[data-sect="running"] + .sect-body .sb-in').innerHTML = ['a', 'a-much-longer-name'].map(n => `<div class="node"><a><span class="dot on"></span><span class="lbl">${n}</span><button class="twist" title="Shortcuts"><svg class="svg-i" viewBox="0 0 16 16"></svg></button></a></div>`).join(''); });
+  const twists = await page.locator('#side .nav > .node > a > .twist').evaluateAll(l => l.map(e => Math.round(e.getBoundingClientRect().right)));
+  expect(twists.length).toBeGreaterThan(3);
+  expect(new Set(twists).size, 'chevrons: ' + twists).toBe(1);
+  const counts = await page.locator('#side .nav .count').evaluateAll(l => l.filter(e => e.textContent && e.offsetWidth).map(e => Math.round(e.closest('a').getBoundingClientRect().right - e.getBoundingClientRect().right)));
+  expect(new Set(counts).size, 'counts: ' + counts).toBe(1);
+  const row = page.locator('#side .nav > .node > a').first(), was = await row.locator('.lbl').boundingBox();
+  await row.hover();
+  await expect(row.locator('.twist')).toHaveCSS('opacity', '1');
+  await expect(row.locator('.count')).toHaveCSS('opacity', '0');
+  expect(await row.locator('.lbl').boundingBox()).toEqual(was);
+  if (process.env.LS_SHOTS) await page.locator('#side').screenshot({ path: path.join(process.env.LS_SHOTS, 'side.png') });
+});
+
 test('data browser: Edit mode stages changes, shows the SQL, saves in one go', async ({ page, browserName }) => {
   const id = 'uiedit-' + browserName;
   const file = path.join(process.env.LS_HOME, id + '.sqlite');
