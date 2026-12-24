@@ -159,6 +159,9 @@ func (e *Engine) Doctor() []Check {
 			"Overview → Set up ."+d.tld+" domains (or: localsites setup fix domains)"))
 	}
 	out = append(out, e.trustCheck())
+	if goruntime.GOOS == "linux" && e.Front.Name() == "builtin" {
+		out = append(out, browserChecks(e.P.Home, e.CA.RootPath(), e.Store.Get().Settings.TLD)...)
+	}
 
 	// Projects
 	for _, s := range sites {
@@ -242,6 +245,28 @@ func (e *Engine) trustCheck() Check {
 	}
 	return fail("Certificates", name+" trusted", "browsers will warn “Your connection is not private”",
 		"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \""+file+"\"")
+}
+
+// browserChecks: on Linux each browser keeps its own list of certificates, so say which ones were looked at.
+func browserChecks(home, caFile, tld string) (out []Check) {
+	certutil, err := exec.LookPath("certutil")
+	for _, b := range browserStores(home) {
+		if !b.exists() {
+			continue
+		}
+		name := "Certificate in " + b.browser
+		switch {
+		case err != nil:
+			out = append(out, warn("Certificates", name, "can’t be checked without the program certutil",
+				"Install libnss3-tools (Ubuntu, Debian) or nss-tools (Fedora)"))
+		case b.trusts(certutil, caFile):
+			out = append(out, ok("Certificates", name, "trusted"))
+		default:
+			out = append(out, fail("Certificates", name, b.browser+" will warn “Your connection is not private”",
+				"Overview → Set up ."+tld+" domains (or: localsites setup fix domains)"))
+		}
+	}
+	return out
 }
 
 // CheckSite tests everything one request to the project touches.

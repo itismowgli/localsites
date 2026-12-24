@@ -49,7 +49,7 @@ Later, macOS can use the same managed runtimes, which would remove the Homebrew 
 | Passwords | Keychain (`security`) | Secret Service over D-Bus (GNOME Keyring, KWallet); when neither runs, the existing file store, which only your user account can read |
 | `.test` DNS | `/etc/resolver/test` | A systemd-resolved drop-in, `/etc/systemd/resolved.conf.d/localsites.conf` with `DNS=127.0.0.1:<port>` and `Domains=~test`. Needs sudo once. |
 | Ports 80 and 443 | Valet or the built-in proxy | `setcap cap_net_bind_service=+ep` on the service binary, set by the package installer |
-| Certificate trust | System keychain | The system store (`update-ca-certificates` or `update-ca-trust`) plus the NSS databases Chrome and Firefox read (`certutil`) |
+| Certificate trust | System keychain | The system store (`update-ca-certificates` or `update-ca-trust`) plus the NSS databases that Chrome, Chromium (also as a Snap) and Firefox read (`certutil`) |
 | Start at login | launchd agent | A systemd user unit |
 | Notifications | `osascript` | `notify-send` (freedesktop notifications) |
 | Open a URL or folder | `open` | `xdg-open` |

@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -147,7 +148,7 @@ func (e *Engine) domainsState() domainsState {
 	d.resolver = resolverOK(d.goos, s.TLD, s.DNSPort)
 	d.ports = portsOK(d.goos, d.lowPort)
 	if d.goos == "linux" {
-		d.trusted = caFileTrusted(d.caFile)
+		d.trusted = caFileTrusted(d.caFile) && len(browsersMissingCA(e.P.Home, d.caFile)) == 0
 	} else {
 		d.trusted = caTrusted(caName)
 	}
@@ -201,7 +202,7 @@ const linuxDomainsScript = `set -e
 if [ "$3" = 1 ]; then
   mkdir -p /etc/systemd/resolved.conf.d
   install -m 0644 "$1" /etc/systemd/resolved.conf.d/localsites.conf
-  systemctl restart systemd-resolved 2>/dev/null || true
+  systemctl restart systemd-resolved 2>/dev/null || echo RESOLVED-FAILED
 fi
 if [ "$4" = 1 ]; then
   if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
@@ -261,8 +262,16 @@ var setupDomains = func(ctx context.Context, st domainsStep) error {
 	if err != nil {
 		return fmt.Errorf("couldn't set up domains: %v", err)
 	}
-	if st.trust && st.goos == "linux" {
-		trustInBrowsers(ctx, st.caFile) // Chrome, Chromium and Firefox keep their own lists (no password needed)
+	if st.goos == "linux" {
+		var errs []error
+		if strings.Contains(out, "RESOLVED-FAILED") {
+			errs = append(errs, fmt.Errorf(".%s addresses won't open yet: the name service systemd-resolved didn't restart. See: systemctl status systemd-resolved", st.tld))
+		}
+		if st.trust { // Chrome, Chromium and Firefox keep their own lists (no password needed)
+			home, _ := os.UserHomeDir()
+			errs = append(errs, trustInBrowsers(ctx, home, st.caFile))
+		}
+		return errors.Join(errs...)
 	}
 	if st.trust && st.goos == "darwin" && !strings.Contains(out, "TRUSTED") {
 		// Some macOS versions only allow trust changes that the person confirms in their own dialog:
@@ -276,35 +285,95 @@ var setupDomains = func(ctx context.Context, st domainsStep) error {
 	return nil
 }
 
-// nssDatabases are the person's browser certificate stores: Chrome/Chromium's shared one and each
-// Firefox profile (also the Snap and Flatpak ones).
-func nssDatabases(home string) []string {
-	dbs := []string{filepath.Join(home, ".pki", "nssdb")}
-	for _, pattern := range []string{".mozilla/firefox/*", "snap/firefox/common/.mozilla/firefox/*", ".var/app/org.mozilla.firefox/.mozilla/firefox/*"} {
-		matches, _ := filepath.Glob(filepath.Join(home, pattern))
+// browserStore is a certificate database a browser on Linux keeps for itself.
+type browserStore struct{ browser, dir string }
+
+func (b browserStore) exists() bool { return exists(filepath.Join(b.dir, "cert9.db")) }
+
+// browserStores are the person's browser certificate stores: the one Chrome and Chromium share, Chromium's own
+// when it is a Snap, and each Firefox profile (also the Snap and Flatpak ones).
+func browserStores(home string) []browserStore {
+	stores := []browserStore{{"Chrome and Chromium", chromeStore(home)}}
+	if snap := filepath.Join(home, "snap", "chromium", "current"); exists(snap) {
+		stores = append(stores, browserStore{"Chromium (Snap)", chromeStore(snap)})
+	}
+	for _, f := range []struct{ browser, pattern string }{
+		{"Firefox", ".mozilla/firefox/*"},
+		{"Firefox", ".config/mozilla/firefox/*"},
+		{"Firefox (Snap)", "snap/firefox/common/.mozilla/firefox/*"},
+		{"Firefox (Flatpak)", ".var/app/org.mozilla.firefox/.mozilla/firefox/*"},
+	} {
+		matches, _ := filepath.Glob(filepath.Join(home, f.pattern))
 		for _, m := range matches {
-			if _, err := os.Stat(filepath.Join(m, "cert9.db")); err == nil {
-				dbs = append(dbs, m)
+			if b := (browserStore{f.browser, m}); b.exists() {
+				stores = append(stores, b)
 			}
 		}
 	}
-	return dbs
+	return stores
+}
+
+// chromeStore: since version 146 Chromium keeps certificates in .local/share/pki, but still prefers .pki when
+// that exists. So never make the old one next to the new one: it would hide the person's own certificates.
+func chromeStore(home string) string {
+	old, now := filepath.Join(home, ".pki", "nssdb"), filepath.Join(home, ".local", "share", "pki", "nssdb")
+	if !exists(filepath.Join(old, "cert9.db")) && exists(filepath.Join(now, "cert9.db")) {
+		return now
+	}
+	return old // every version reads this one
+}
+
+// trusts reports whether the store holds this very CA (an older LocalSites CA has the same name).
+func (b browserStore) trusts(certutil, caFile string) bool {
+	want, err := os.ReadFile(caFile)
+	if err != nil {
+		return false
+	}
+	got, err := exec.Command(certutil, "-L", "-d", "sql:"+b.dir, "-n", caName, "-a").Output()
+	w, _ := pem.Decode(want)
+	g, _ := pem.Decode(got)
+	return err == nil && w != nil && g != nil && bytes.Equal(w.Bytes, g.Bytes)
+}
+
+// browsersMissingCA are the browsers with a store that lacks the CA; none when certutil isn't there to ask.
+func browsersMissingCA(home, caFile string) (missing []string) {
+	certutil, err := exec.LookPath("certutil")
+	if err != nil {
+		return nil
+	}
+	for _, b := range browserStores(home) {
+		if b.exists() && !b.trusts(certutil, caFile) {
+			missing = append(missing, b.browser)
+		}
+	}
+	return missing
 }
 
 // trustInBrowsers adds the CA to the browsers' own stores with certutil (from libnss3-tools / nss-tools).
-func trustInBrowsers(ctx context.Context, caFile string) {
+func trustInBrowsers(ctx context.Context, home, caFile string) error {
 	certutil, err := exec.LookPath("certutil")
 	if err != nil {
-		return
+		return errors.New("Chrome and Firefox will still warn about the certificate, because the program certutil is missing. Install libnss3-tools (Ubuntu, Debian) or nss-tools (Fedora), then set up domains again")
 	}
-	home, _ := os.UserHomeDir()
-	for _, db := range nssDatabases(home) {
-		if _, err := os.Stat(filepath.Join(db, "cert9.db")); err != nil {
-			if err := os.MkdirAll(db, 0o700); err != nil {
+	var failed []string
+	for _, b := range browserStores(home) {
+		if !b.exists() {
+			if err := os.MkdirAll(b.dir, 0o700); err != nil {
+				failed = append(failed, b.browser)
 				continue
 			}
-			_ = exec.CommandContext(ctx, certutil, "-N", "--empty-password", "-d", "sql:"+db).Run()
+			_ = exec.CommandContext(ctx, certutil, "-N", "--empty-password", "-d", "sql:"+b.dir).Run()
 		}
-		_ = exec.CommandContext(ctx, certutil, "-d", "sql:"+db, "-A", "-t", "C,,", "-n", caName, "-i", caFile).Run()
+		if b.trusts(certutil, caFile) {
+			continue
+		}
+		_ = exec.CommandContext(ctx, certutil, "-D", "-d", "sql:"+b.dir, "-n", caName).Run() // an older LocalSites CA
+		if exec.CommandContext(ctx, certutil, "-A", "-d", "sql:"+b.dir, "-t", "C,,", "-n", caName, "-i", caFile).Run() != nil {
+			failed = append(failed, b.browser)
+		}
 	}
+	if len(failed) > 0 {
+		return fmt.Errorf("the certificate couldn't be added to %s: close the browser, then set up domains again", strings.Join(failed, ", "))
+	}
+	return nil
 }
