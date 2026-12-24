@@ -317,7 +317,7 @@ func browserStores(home string) []browserStore {
 // that exists. So never make the old one next to the new one: it would hide the person's own certificates.
 func chromeStore(home string) string {
 	old, now := filepath.Join(home, ".pki", "nssdb"), filepath.Join(home, ".local", "share", "pki", "nssdb")
-	if !exists(filepath.Join(old, "cert9.db")) && exists(filepath.Join(now, "cert9.db")) {
+	if !isDir(old) && exists(filepath.Join(now, "cert9.db")) { // Chromium looks for the folder, not for a file in it
 		return now
 	}
 	return old // every version reads this one

@@ -82,6 +82,22 @@ func TestBrowserStoresOnLinux(t *testing.T) {
 	}
 }
 
+// An empty old folder still wins in Chromium, so the certificate has to go there.
+func TestChromeStoreFollowsTheFolder(t *testing.T) {
+	home := t.TempDir()
+	now := filepath.Join(home, ".local", "share", "pki", "nssdb")
+	_ = os.MkdirAll(now, 0o700)
+	_ = os.WriteFile(filepath.Join(now, "cert9.db"), nil, 0o600)
+	if got := chromeStore(home); got != now {
+		t.Errorf("new folder only: %s", got)
+	}
+	old := filepath.Join(home, ".pki", "nssdb")
+	_ = os.MkdirAll(old, 0o700)
+	if got := chromeStore(home); got != old {
+		t.Errorf("both folders: %s", got)
+	}
+}
+
 func TestNewChromeStoreForAPersonWithoutOne(t *testing.T) {
 	home := t.TempDir()
 	if got := chromeStore(home); got != filepath.Join(home, ".pki", "nssdb") {
