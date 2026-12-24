@@ -12,6 +12,9 @@ import "fmt"
 type Route struct {
 	Domain  string // "shop.test"
 	Backend string // "https://127.0.0.1:8744"
+	// Off: the project is switched off. A driver that is slow to add an address may keep one it already has
+	// (Backend then shows a "not switched on" page), and never adds one.
+	Off bool
 }
 
 // Driver is a front door implementation.

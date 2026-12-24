@@ -976,6 +976,11 @@ func (e *Engine) Apply() []string {
 	for _, s := range apps {
 		routes = append(routes, frontdoor.Route{Domain: s.Domain, Backend: fmt.Sprintf("http://127.0.0.1:%d", s.Port)})
 	}
+	for _, s := range sites { // after the ones in use: those win an address two projects share
+		if !s.Enabled && !s.TakeOver && s.ServedBy == "" && s.Domain != "" {
+			routes = append(routes, frontdoor.Route{Domain: s.Domain, Backend: backend, Off: true})
+		}
+	}
 	if b, ok := e.Front.(*frontdoor.Builtin); ok {
 		if err := b.Start(); err != nil {
 			add("Front door: %v", err)

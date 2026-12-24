@@ -67,6 +67,9 @@ func (b *Builtin) Conflict(string) string { return "" }
 func (b *Builtin) Sync(routes []Route) ([]string, error) {
 	m := map[string]*httputil.ReverseProxy{}
 	for _, r := range routes {
+		if r.Off { // adding an address back is instant here
+			continue
+		}
 		u, err := url.Parse(r.Backend)
 		if err != nil {
 			return nil, err
