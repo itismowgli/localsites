@@ -150,7 +150,7 @@ func (e *Engine) InstallUpdate(appExe string, appPID int, then string, rollback 
 	if rollback && update.Less(p.FromVer, "1.11.0") { // it would drop the pointer to them on its first save
 		if names := e.sitesWithKeys(); len(names) > 0 {
 			u.Cancel(p, rollback)
-			return fmt.Errorf("version %s doesn’t know protected keys. First put them back in .env (Settings → Keys) for: %s", p.FromVer, strings.Join(names, ", "))
+			return fmt.Errorf("version %s doesn’t know protected keys. First put them back in .env (Settings → Keys) for: %s. A hidden project has to be shown again first", p.FromVer, strings.Join(names, ", "))
 		}
 	}
 	p.Wait, p.Then = []int{appPID, os.Getpid()}, then

@@ -1350,7 +1350,7 @@ func (c *Client) proven() *Client {
 		conn, err := d.DialContext(ctx, "unix", c.sock)
 		if err == nil && !serviceIsSelf(conn) {
 			conn.Close()
-			return nil, errors.New("another program answers in place of LocalSites, so nothing was sent")
+			return nil, &net.OpError{Op: "dial", Net: "unix", Err: errors.New("another program answers in place of LocalSites, so nothing was sent")} // "dial": see dropped
 		}
 		return conn, err
 	}}}

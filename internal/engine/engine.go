@@ -50,6 +50,7 @@ type Engine struct {
 	Secrets      secrets.Store
 	envMu        sync.Mutex // one change to a .env or to protected keys at a time
 	envCacheMu   sync.Mutex
+	envCacheSeq  int                          // counts changes to envCache
 	envCache     map[string]map[string]string // the saved .env lines by SecretID: quitting the app locks the store, and running sites need them
 	maskMu       sync.Mutex
 	masks        map[string]*keyMask // by the socket the web server uses
@@ -896,6 +897,9 @@ func (e *Engine) Apply() []string {
 		out, err := test.CombinedOutput()
 		started()
 		if err != nil {
+			if len(before) > 0 { // what PHP runs with: a restart needs it, and the next Apply compares with it
+				_ = os.WriteFile(conf, before, 0o600)
+			}
 			add("PHP %s config error: %s", v.Version, lastLine(string(out)))
 			continue
 		}

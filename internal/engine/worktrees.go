@@ -125,6 +125,7 @@ func mainOf(dir string) string {
 func inheritFrom(parent SiteView, branch string) config.Site {
 	s := parent.Site
 	s.Port, s.TakeOver, s.ManagedBy = 0, false, ""
+	s.SecretID, s.SecretNames = "", nil // protectedValues reads them from the project
 	s.EnvVars, s.PHPIni = maps.Clone(s.EnvVars), maps.Clone(s.PHPIni)
 	s.Domain = config.Slug(branch) + "." + parent.Domain
 	return s
@@ -810,7 +811,7 @@ func (e *Engine) WorktreeReset(folder, field string) ([]string, error) {
 		_ = e.Store.Update(func(c *config.Config) error {
 			cp := s.Site
 			cp.PerField, cp.Overrides = true, keep
-			c.Sites[folder] = &cp
+			putSite(c, folder, &cp)
 			return nil
 		})
 		return append([]string{s.Name + " follows its project's " + strings.ReplaceAll(field, "_", " ") + " again"}, e.Apply()...), nil

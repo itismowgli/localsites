@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // A site with protected keys talks to the web server through keyMask: every protected value PHP sends out, in a
@@ -31,6 +33,33 @@ type keyMask struct {
 	conns map[net.Conn]bool
 }
 
+// phpHTML are PHP's own spellings of quotes; Go's html package writes others.
+var phpHTML = []*strings.Replacer{
+	strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;"),
+	strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#039;"),
+	strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;"),
+}
+
+// phpJSON writes other letters as \uXXXX, as json_encode does unless told not to.
+func phpJSON(js string) string {
+	var b strings.Builder
+	for _, r := range js {
+		switch {
+		case r < 0x80:
+			b.WriteRune(r)
+		case r > 0xffff:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, `\u%04x\u%04x`, hi, lo)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
+}
+
+// hexJSON is what JSON_HEX_TAG and its relatives add (Laravel's @json and Js::from use them).
+var hexJSON = strings.NewReplacer(`\"`, `\u0022`, "'", `\u0027`, "&", `\u0026`, "<", `\u003C`, ">", `\u003E`)
+
 // maskForms are the ways values are looked for.
 func maskForms(values map[string]string) [][]byte {
 	var out [][]byte
@@ -43,8 +72,16 @@ func maskForms(values map[string]string) [][]byte {
 		enc := json.NewEncoder(&j)
 		enc.SetEscapeHTML(false) // as PHP writes it
 		_ = enc.Encode(v)
-		js := strings.Trim(strings.TrimSpace(j.String()), `"`)
-		for _, f := range []string{v, js, strings.ReplaceAll(js, "/", `\/`), html.EscapeString(v), url.QueryEscape(v), url.PathEscape(v), base64.RawStdEncoding.EncodeToString([]byte(v))} {
+		js := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(j.String()), `"`), `"`)
+		query := url.QueryEscape(v)
+		all := []string{v, html.EscapeString(v), query, strings.ReplaceAll(query, "~", "%7E"), strings.ReplaceAll(query, "+", "%20"), url.PathEscape(v), base64.RawStdEncoding.EncodeToString([]byte(v))}
+		for _, h := range phpHTML {
+			all = append(all, h.Replace(v))
+		}
+		for _, s := range []string{js, phpJSON(js), hexJSON.Replace(js), hexJSON.Replace(phpJSON(js))} {
+			all = append(all, s, strings.ReplaceAll(s, "/", `\/`))
+		}
+		for _, f := range all {
 			if !seen[f] {
 				seen[f] = true
 				out = append(out, []byte(f))
@@ -166,18 +203,29 @@ func (m *keyMask) serve() {
 	}
 }
 
-func (m *keyMask) track(c net.Conn, on bool) {
+// track adds a connection; false when the mask has closed meanwhile.
+func (m *keyMask) track(c net.Conn) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if on {
-		m.conns[c] = true
-	} else {
-		delete(m.conns, c)
+	if m.conns == nil {
+		return false
 	}
+	m.conns[c] = true
+	return true
+}
+
+func (m *keyMask) untrack(c net.Conn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.conns, c)
 }
 
 func (m *keyMask) handle(c net.Conn) {
 	defer c.Close()
+	if !m.track(c) {
+		return
+	}
+	defer m.untrack(c)
 	m.mu.RLock()
 	to, forms := m.to, m.forms
 	m.mu.RUnlock()
@@ -186,8 +234,6 @@ func (m *keyMask) handle(c net.Conn) {
 		return // the web server answers 503, as when PHP is down
 	}
 	defer php.Close()
-	m.track(c, true)
-	defer m.track(c, false)
 	go func() { // the web server went away: stop PHP's side too
 		_, _ = io.Copy(php, c)
 		_ = php.Close()
@@ -202,6 +248,7 @@ func (m *keyMask) close() {
 	for c := range m.conns {
 		_ = c.Close()
 	}
+	m.conns = nil
 }
 
 // maskWant: PHP's own socket behind the one the web server uses, and the values to mask.
@@ -239,7 +286,9 @@ func (e *Engine) openMasks(want map[string]maskWant) error {
 		_ = os.Remove(sock) // PHP's own, from before the project had protected keys
 		l, err := net.Listen("unix", sock)
 		if err == nil {
-			err = os.Chmod(sock, 0o600)
+			if err = os.Chmod(sock, 0o600); err != nil {
+				_ = l.Close()
+			}
 		}
 		if err != nil {
 			errs = errors.Join(errs, err)

@@ -127,8 +127,9 @@ func typedKeys(lines []envLine) map[string]bool {
 }
 
 // putSite saves s but keeps the pointer to its protected keys as it is now: s may be a copy from before they were
-// saved, and without the pointer they are lost.
+// saved, and without the pointer they are lost. A new entry has none: a second pointer to the same keys could delete them.
 func putSite(c *config.Config, folder string, s *config.Site) {
+	s.SecretID, s.SecretNames = "", nil
 	if cur := c.Sites[folder]; cur != nil {
 		s.SecretID, s.SecretNames = cur.SecretID, cur.SecretNames
 	}
@@ -231,6 +232,7 @@ func (e *Engine) envStore(id string) (map[string]string, error) {
 	}
 	e.envCacheMu.Lock()
 	cached, ok := e.envCache[id]
+	seq := e.envCacheSeq
 	e.envCacheMu.Unlock()
 	if ok {
 		return maps.Clone(cached), nil
@@ -245,7 +247,11 @@ func (e *Engine) envStore(id string) (map[string]string, error) {
 	if err := json.Unmarshal([]byte(v), &m); err != nil {
 		return nil, err
 	}
-	e.cacheEnv(id, m)
+	e.envCacheMu.Lock()
+	defer e.envCacheMu.Unlock()
+	if seq == e.envCacheSeq { // otherwise something was saved meanwhile, and what was read may be the old value
+		e.setEnvCache(id, m)
+	}
 	return m, nil
 }
 
@@ -253,6 +259,11 @@ func (e *Engine) envStore(id string) (map[string]string, error) {
 func (e *Engine) cacheEnv(id string, m map[string]string) {
 	e.envCacheMu.Lock()
 	defer e.envCacheMu.Unlock()
+	e.setEnvCache(id, m)
+}
+
+func (e *Engine) setEnvCache(id string, m map[string]string) {
+	e.envCacheSeq++
 	if e.envCache == nil {
 		e.envCache = map[string]map[string]string{}
 	}
@@ -269,8 +280,7 @@ func (e *Engine) saveEnvStore(id string, m map[string]string) error {
 	if err != nil {
 		return err
 	}
-	e.cacheEnv(id, nil)
-	if err := e.Secrets.Set(id, string(b)); err != nil {
+	if err := e.Secrets.Set(id, string(b)); err != nil { // what is remembered stays: running sites need it
 		return err
 	}
 	if got, err := e.Secrets.Get(id); err != nil || got != string(b) {
@@ -623,8 +633,9 @@ func (e *Engine) sitesWithKeys() []string {
 // keysWithoutProject reports protected keys whose project folder is gone, for example renamed in Finder.
 func (e *Engine) keysWithoutProject(sites []SiteView) []Check {
 	var out []Check
+	hidden := e.Store.Get().Settings.Hidden
 	for _, f := range e.sitesWithKeys() {
-		if !slices.ContainsFunc(sites, func(s SiteView) bool { return s.Folder == f }) {
+		if !slices.Contains(hidden, f) && !slices.ContainsFunc(sites, func(s SiteView) bool { return s.Folder == f }) {
 			out = append(out, Check{Area: "Services", Name: "Protected keys of " + f, Status: "warn", Detail: "its folder isn’t there, but LocalSites still keeps its keys",
 				Fix: "Renamed it outside LocalSites? Give the folder its old name back, then use Rename in the project’s menu, so the keys move with it"})
 		}

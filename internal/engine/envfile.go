@@ -103,7 +103,8 @@ func (e *Engine) envBackupDir(folder string) string {
 // envBackupName names a new backup of s's .env. It carries the MySQL server and database s used at the time,
 // so undo can put those back too.
 func envBackupName(s SiteView) string {
-	return envBackupPrefix + time.Now().Format("20060102-150405") + "." + s.DBServer + "." + url.QueryEscape(s.Database)
+	now := time.Now() // with nanoseconds: undo takes the newest by name, and two can be made in one second
+	return envBackupPrefix + now.Format("20060102-150405") + fmt.Sprintf("-%09d", now.Nanosecond()) + "." + s.DBServer + "." + url.QueryEscape(s.Database)
 }
 
 // envBackups lists a project's .env backups, oldest first: LocalSites' own folder, plus regular files

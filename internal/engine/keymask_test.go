@@ -31,6 +31,21 @@ func TestMaskStream(t *testing.T) {
 	}
 }
 
+// How PHP 7.4 to 8.5 write one awkward value: copied from their output.
+func TestMaskPHPSpellings(t *testing.T) {
+	forms := maskForms(map[string]string{"K": `ab"c'd&<é😀/ ~z"`})
+	for _, s := range []string{
+		`ab\"c'd&<\u00e9\ud83d\ude00\/ ~z\"`, `ab\"c'd&<\u00e9\ud83d\ude00/ ~z\"`, `ab\"c'd&<é😀\/ ~z\"`,
+		`ab\u0022c\u0027d\u0026\u003C\u00e9\ud83d\ude00\/ ~z\u0022`,
+		`ab&quot;c'd&amp;&lt;é😀/ ~z&quot;`, `ab&quot;c&#039;d&amp;&lt;é😀/ ~z&quot;`, `ab&quot;c&apos;d&amp;&lt;é😀/ ~z&quot;`,
+		`ab%22c%27d%26%3C%C3%A9%F0%9F%98%80%2F+%7Ez%22`, `ab%22c%27d%26%3C%C3%A9%F0%9F%98%80%2F%20~z%22`,
+	} {
+		if got := string((&maskStream{}).next([]byte("<"+s+">"), forms, true)); got != "<"+strings.Repeat("*", len(s))+">" {
+			t.Errorf("%s came out as %s", s, got)
+		}
+	}
+}
+
 func TestMaskFCGI(t *testing.T) {
 	forms := maskForms(map[string]string{"A": "sk_live_abcdefgh"})
 	var in, out bytes.Buffer

@@ -256,6 +256,12 @@ func TestProtectedKeysSurvive(t *testing.T) {
 	if got, err := e.protectedValues(e.Store.Get(), s); err != nil || got["DB_PASSWORD"] != "newpassword" {
 		t.Errorf("locked: %v %v", got, err)
 	}
+	if _, err := e.ReplaceEnvKey("shop", "DB_PASSWORD", "another"); err == nil {
+		t.Error("replaced a key without the store")
+	}
+	if got, err := e.protectedValues(e.Store.Get(), s); err != nil || got["DB_PASSWORD"] != "newpassword" {
+		t.Errorf("a failed replacement took the key away: %v %v", got, err)
+	}
 	if got := e.redactor()("x newpassword y"); strings.Contains(got, "newpassword") {
 		t.Errorf("a log shows a key while locked: %q", got)
 	}
@@ -273,6 +279,87 @@ func TestProtectedKeysSurvive(t *testing.T) {
 	if got := e.keysWithoutProject(e.Sites()); len(got) != 0 {
 		t.Errorf("reported a project that is there: %v", got)
 	}
+}
+
+// A worktree uses its project's keys but never points at them itself: putting them back there would delete them.
+func TestWorktreeNeverOwnsItsProjectsKeys(t *testing.T) {
+	e, dir := envEngine(t)
+	const line = "K_SECRET=sk_FAKE_1234567890\n"
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte(line), 0o600)
+	wt := dir + "-feature"
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"}, {"worktree", "add", "-q", "-b", "feature", wt}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(wt, "index.php"), []byte("<?php"), 0o600)
+	_ = os.WriteFile(filepath.Join(wt, ".env"), []byte("K_SECRET=\n"), 0o600)
+	if _, err := e.ProtectEnv("shop", []string{"K_SECRET"}, false); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := e.siteByFolder("shop-feature")
+	if !ok || s.WorktreeOf != "shop" {
+		t.Fatalf("not listed as a worktree: %+v", s)
+	}
+	if got, _ := e.protectedValues(e.Store.Get(), s); got["K_SECRET"] == "" {
+		t.Error("the worktree doesn't get its project's key")
+	}
+	on := true
+	if err := e.UpdateSite("shop-feature", SitePatch{Xdebug: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sitesWithKeys(); !slices.Equal(got, []string{"shop"}) {
+		t.Fatalf("keys belong to %v", got)
+	}
+	if _, err := e.HideSite("shop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.keysWithoutProject(e.Sites()); len(got) != 0 {
+		t.Errorf("a hidden project's folder is reported as gone: %v", got)
+	}
+	if _, err := e.UnprotectEnv("shop-feature", nil); err == nil {
+		t.Error("the worktree put back its project's keys")
+	}
+	if _, err := e.UnhideSite("shop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.UnprotectEnv("shop", nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".env")); string(b) != line {
+		t.Errorf("put back: %q", b)
+	}
+}
+
+// A read that began before a save must not leave the old value in memory.
+func TestSlowReadKeepsNewKey(t *testing.T) {
+	e, _ := envEngine(t)
+	if err := e.saveEnvStore("env-x", map[string]string{"K": "K=old"}); err != nil {
+		t.Fatal(err)
+	}
+	e.envCache = nil
+	real := e.Secrets
+	e.Secrets = slowRead{real, func() {
+		e.Secrets = real
+		if err := e.saveEnvStore("env-x", map[string]string{"K": "K=new"}); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, _ = e.envStore("env-x")
+	if got, _ := e.envStore("env-x"); got["K"] != "K=new" {
+		t.Errorf("remembered %v", got)
+	}
+}
+
+type slowRead struct {
+	secrets.Store
+	after func()
+}
+
+func (s slowRead) Get(k string) (string, error) {
+	v, err := s.Store.Get(k)
+	s.after()
+	return v, err
 }
 
 type lockedStore struct{}

@@ -60,7 +60,7 @@ func TestSecretsOnlyGoToTheRealService(t *testing.T) {
 		if _, ok := FindMethod(m); !ok {
 			t.Errorf("%s is not a method", m)
 		}
-		if _, err := c.Call(m, map[string]string{"key": "s3cret"}); err == nil || !strings.Contains(err.Error(), "nothing was sent") {
+		if _, err := c.Call(m, map[string]string{"key": "s3cret"}); err == nil || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "may or may not") {
 			t.Errorf("%s: %v", m, err)
 		}
 	}
