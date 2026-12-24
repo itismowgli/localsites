@@ -86,6 +86,7 @@ its own sizing tokens (`--s-*` spacing, `--fs-*` type, `--h-*` heights) near the
 
 Learned the hard way while redesigning the project pane; each rule has a test in `tests/ui/ui.spec.js` where it can.
 
+- **Long names end in “…”, and the name goes last.** In a row the message or address gives way before the name; in a pane's title the name gives way before the page it is on.
 - **Say each fact once.** If the header shows it (branch, PHP version, status), rows below don't repeat it; they
   say what the header doesn't. The Git row shows "1 change · ↑3 to push" or "Up to date", never the branch again;
   "PHP 8.5 · Apache" lives in the Settings row only. Before adding a label, check what the pane already shows.

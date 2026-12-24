@@ -1887,3 +1887,12 @@ label.kr:not(.off) { cursor: pointer; }
 .kr-r .icon-btn:last-child { margin-right: -6px; }
 button.ml-m { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 button.ml-m:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
+/* Long names: the name gives way before the page it is on; a row's name keeps its room before the message or address does */
+.dh .pgt { display: flex; min-width: 0; white-space: pre; }
+.pgt > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.pgt > span:last-child { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
+.ov-row > .ov-title { flex: 0 0 auto; max-width: 45%; }
+.ov-row > a.note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-i > svg { align-self: flex-start; margin-top: 2px; }
+.row .right > .rmeta { flex: 0 1 auto; }
+.rmeta > .rm-t { flex: none; }

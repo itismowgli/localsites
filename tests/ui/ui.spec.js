@@ -2879,3 +2879,19 @@ test('a logged PHP error opens the editor at its line', async ({ page }) => {
   await line.click();
   await expect.poll(() => sent).toMatchObject({ folder: 'hello', app: 'vscode', file: 'app/a.php', line: 12 });
 });
+
+test('long names: each row keeps the name, ends in … and stays inside; the pane says which page it is', async ({ page }) => {
+  await page.setViewportSize({ width: 1204, height: 761 });
+  await page.goto('/');
+  const base = (await call(page, 'sites.list')).find(s => s.folder === 'hello'), long = 'a-really-long-client-project-name-that-someone-typed-2026-redesign-final-v2';
+  await page.route('**/__call/sites.list', r => r.fulfill({ json: [{ ...base, folder: long, name: long, domain: long + '.test', database: 'database_with_a_long_name', enabled: true }, { ...base, folder: 'p4', name: 'project-4', domain: 'p4.test', enabled: true, problems: ['PHP 7.0 is not installed, and this sentence is long enough to need more than one line in the pane and in a row'] }] }));
+  await page.goto('/#projects/' + long); await page.reload();
+  const db = await page.locator('.row .dbc span').first().evaluate(e => [e.getBoundingClientRect().right, e.closest('.right').getBoundingClientRect().right]);
+  expect(db[0]).toBeLessThanOrEqual(db[1] + 1); // cut with …, not by the row's edge
+  await page.locator('#place-settings').click();
+  expect(await page.locator('.pgt > span').last().evaluate(e => e.textContent.trim() === '· Settings' && e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.goto('/#overview');
+  const rows = page.locator('.ov-main .ov-row').filter({ hasText: /project-4|a-really/ });
+  await expect.poll(() => rows.count()).toBeGreaterThan(2);
+  for (const [name, over] of await rows.evaluateAll(l => l.map(r => { const n = r.querySelector('.ov-title'), end = Math.max(...[...r.children].map(c => c.getBoundingClientRect().right)); return [n.textContent === 'project-4' ? n.scrollWidth <= n.clientWidth + 1 : n.clientWidth > 150, end > r.getBoundingClientRect().right + 1]; }))) { expect(name).toBe(true); expect(over).toBe(false); }
+});

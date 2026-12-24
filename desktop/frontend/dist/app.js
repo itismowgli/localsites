@@ -1335,7 +1335,7 @@ function rootHeader(s) {
       </div>`;
 }
 function subHeader(s, fr) {
-  return `<div class="dh"><button class="icon-btn pback" data-pback title="Back (Esc)" aria-label="Back">${icon.back}</button><h2>${esc(pgTitle(s, fr))}</h2><span style="flex:1"></span>
+  return `<div class="dh"><button class="icon-btn pback" data-pback title="Back (Esc)" aria-label="Back">${icon.back}</button><h2 class="pgt" title="${esc(pgTitle(s, fr))}"><span>${esc(mainOf(s).name)}</span><span>${esc(pgTitle(s, fr).slice(mainOf(s).name.length))}</span></h2><span style="flex:1"></span>
       <button class="icon-btn" data-cmd="closedetail" title="Close">${icon.x}</button></div>`;
 }
 
