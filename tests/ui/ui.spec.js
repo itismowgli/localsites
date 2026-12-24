@@ -459,12 +459,16 @@ test("What's new: this version open, the next five one line each, the rest folde
   await expect(top.first().locator('li')).toHaveCount(v.changelog[0].items.length);
   await expect(page.locator('details.older > summary')).toContainText(`${v.changelog.length - 6}`);
   // one line per release, 42 px, one left and one right edge
-  const rows = await page.locator('.settings .page > details.release > summary').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.height]; }));
+  const rows = await page.locator('.settings .page > details.release > summary').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.height].map(n => Math.round(n * 100) / 100); })); // WebKit says 42.0001
   for (const [l, r, h] of rows) { expect(l).toBe(rows[0][0]); expect(r).toBe(rows[0][1]); expect(h).toBe(42); }
   await page.locator('.settings .page > details.release').nth(1).locator('summary').click();
   await expect(page.locator('.settings .page > details.release').nth(1).locator('li').first()).toBeVisible();
   await page.locator('details.older > summary').click();
   await expect(page.locator('details.older > details.release').first()).toBeVisible();
+  await page.evaluate(() => { const v = document.querySelector('#view'); v._html = ''; window.dispatchEvent(new Event('hashchange')); }); // drawn again
+  await page.waitForFunction(() => document.querySelector('#view')._html);
+  await expect(page.locator('details.older > details.release').first()).toBeVisible();
+  await expect(top.nth(1).locator('li').first()).toBeVisible();
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({ path: `${process.env.SHOTS || 'test-results'}/whatsnew-${scheme}.png` });
@@ -1110,7 +1114,7 @@ test('sidebar: counts and chevrons share one right edge', async ({ page }) => {
   await row.hover();
   await expect(row.locator('.twist')).toHaveCSS('opacity', '1');
   await expect(row.locator('.count')).toHaveCSS('opacity', '0');
-  expect(await row.locator('.lbl').boundingBox()).toEqual(was);
+  await expect.poll(() => row.locator('.lbl').boundingBox()).toEqual(was); // none while the sidebar redraws
   if (process.env.LS_SHOTS) await page.locator('#side').screenshot({ path: path.join(process.env.LS_SHOTS, 'side.png') });
 });
 
@@ -2653,9 +2657,13 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   // the request card: after Allow, a toast links to this page
   const ap = { id: 'a1', method: 'connections.allow', client: 'connector', agent: 'Cursor', named: true, grantable: false, destructive: false, summary: JSON.stringify({ program: 'Cursor', path: '/Applications/Cursor.app', signed_by: 'T1' }), created: new Date().toISOString(), expires: new Date(Date.now() + 90000).toISOString() };
   await page.route('**/__call/approvals.list', r => r.fulfill({ json: [ap] }));
-  await page.route('**/__call/approvals.decide', r => r.fulfill({ json: { ok: true } }));
+  let decided = 0;
+  await page.route('**/__call/approvals.decide', r => { decided++; return r.fulfill({ json: { ok: true } }); });
   await page.goto('/#overview'); await page.reload();
-  await page.locator('[data-approve="a1|1"]').first().click();
+  await expect(async () => { // a new card is drawn twice at once: a click in between is lost
+    if (!decided) await page.locator('[data-approve="a1|1"]').first().click({ timeout: 1000 });
+    await expect.poll(() => decided, { timeout: 500 }).toBe(1);
+  }).toPass({ timeout: 10000 });
   await page.unroute('**/__call/approvals.list'); await page.route('**/__call/approvals.list', r => r.fulfill({ json: [] }));
   const toast = page.locator('.toast', { hasText: 'Allowed' });
   await expect(toast.locator('[data-cnsettings]')).toContainText('Change in Settings');

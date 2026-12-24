@@ -689,7 +689,9 @@ function renderView() {
   const fn = { overview: viewOverview, projects: viewProjects, databases: viewDatabases, data: viewData, agent: viewAgent, services: viewServices,
     logs: viewLogs, doctor: viewDoctor, import: viewImport, settings: viewSettings }[cur().view];
   const el = $('#view'), scroll = el.scrollTop, focusId = document.activeElement?.id, rbKeep = rbFocusKey();
+  const sum = d => d.querySelector('summary')?.textContent, open = new Map([...el.querySelectorAll('details')].map(d => [sum(d), d.open]));
   if (!setHTML(el, vaultNote() + fn())) return;
+  el.querySelectorAll('details').forEach(d => { if (open.has(sum(d))) d.open = open.get(sum(d)); }); // what the person unfolded stays so
   el.scrollTop = scroll;
   rbRefocus(rbKeep, true); // rows reloading must not take the focus, or anything typed, from a rule
   if (focusId === 'agentInput') { const a = $('#agentInput'); if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); } }

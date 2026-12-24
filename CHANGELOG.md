@@ -26,6 +26,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - Linux: LocalSites' certificate works in Chromium from the Snap store, and a failed .test setup says so
 - Linux and Windows: Claude Desktop, VS Code and Claude Code are found where they keep their settings
 - Data browser: the # column and row numbers stay in place when a wide table scrolls, only the rows scroll, and an open cell no longer moves its neighbours
+- What you unfold on a page, such as an older release under What’s new, stays open when the page refreshes itself
 
 ### Security
 
