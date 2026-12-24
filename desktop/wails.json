@@ -12,7 +12,7 @@
   "info": {
     "companyName": "LocalSites",
     "productName": "LocalSites",
-    "productVersion": "1.10.2",
+    "productVersion": "1.10.3",
     "copyright": "MIT License",
     "comments": "Local PHP and MySQL sites with real HTTPS domains"
   }

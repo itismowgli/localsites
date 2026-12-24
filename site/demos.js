@@ -48,12 +48,10 @@ function terminal(el) {
 function approve(el) {
   let left = 90, timer;
   const draw = () => {
-    el.innerHTML = `<div class="dm-ap"><div class="dm-ap-h">${I.shield}<span><b>Claude Code</b> wants to</span><span class="dm-sp"></span><span class="dm-left">${I.timer}<span>${left}s</span></span></div>
-      <div class="dm-ap-what">Delete database shop_staging</div>
-      <div class="dm-ap-risk"><span class="st warn">Backed up first</span><span class="tg">Asks every time</span></div>
-      <div class="dm-ap-cmd"><div class="dm-ap-cmd-h"><code>db_drop</code><span>the exact request</span></div><div class="kv"><span>name</span><code>shop_staging</code></div></div>
-      <div class="dm-ap-acts"><button class="dbtn" data-act="deny">Deny</button><button class="dbtn primary hold"><span class="hold-fill"></span><span class="hold-t">Hold to approve</span></button></div>
-      <div class="dm-ap-bar"><i style="transform:scaleX(${left / 90})"></i></div></div>`;
+    el.innerHTML = `<div class="dm-ap"><div class="dm-ap-h">${I.shield}<b>Claude Code wants to delete database shop_staging</b><span class="dm-sp"></span><span class="dm-left">${I.timer}<span>${left}s</span></span></div>
+      <div class="dm-ap-risk"><span class="st warn">Backed up first</span><code>db_drop</code></div>
+      <div class="dm-ap-cmd"><div class="kv"><span>name</span><code>shop_staging</code></div></div>
+      <div class="dm-ap-acts"><button class="dbtn" data-act="deny">Deny</button><button class="dbtn primary hold"><span class="hold-fill"></span><span class="hold-t">Hold to approve</span></button></div></div>`;
     const hold = el.querySelector('.hold');
     let t;
     const start = (e) => { e.preventDefault(); hold.classList.add('holding'); t = setTimeout(() => done('Approved. A backup was made, then the database was deleted.'), 900); };
@@ -64,7 +62,7 @@ function approve(el) {
     el.querySelector('[data-act="deny"]').onclick = () => done('Denied. Nothing was done, and the agent was told not to retry.');
   };
   const done = (msg) => { clearInterval(timer); el.innerHTML = `<div class="dm-ap dm-done">${I.ok}<span>${msg}</span><button class="dbtn" data-act="again">Show again</button></div>`; el.querySelector('[data-act="again"]').onclick = () => { left = 90; draw(); tick(); }; };
-  const tick = () => { clearInterval(timer); timer = setInterval(() => { left = left <= 1 ? 90 : left - 1; const s = el.querySelector('.dm-left span'), b = el.querySelector('.dm-ap-bar i'); if (s) s.textContent = left + 's'; if (b) b.style.transform = `scaleX(${left / 90})`; }, 1000); };
+  const tick = () => { clearInterval(timer); timer = setInterval(() => { left = left <= 1 ? 90 : left - 1; const s = el.querySelector('.dm-left span'); if (s) s.textContent = left + 's'; }, 1000); };
   draw(); tick();
 }
 
