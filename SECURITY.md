@@ -78,7 +78,9 @@ in. Limits: putting back an older copy of the list together with its signature i
 Windows there is no such key, so a program running as you can edit the list there.
 
 Limits: a program you have allowed can be misused by whatever runs inside it, and an unsigned program can be
-replaced on disk by another under the same path. The gate doesn't stop a program running
+replaced on disk by another under the same path. On Linux and Windows LocalSites' own programs are known by their
+file, so a program running as you can start one of them, run its own code inside it (as a debugger does) and be taken
+for LocalSites. The signed Mac app doesn't allow that. The gate doesn't stop a program running
 as you from reading your files, including the service token, so it raises the bar rather than isolating you from
 your own account.
 
