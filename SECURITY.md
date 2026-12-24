@@ -71,6 +71,12 @@ signature-proven and stronger. Allowing a terminal app (Terminal, iTerm and the 
 including one another program makes the terminal run. On the Mac, macOS asks you first whenever a program wants to control
 a terminal app ("… wants to control Terminal"): say no unless you started that program for this.
 
+In the signed Mac app the list of allowed programs is signed with a key only LocalSites can read. If another program
+edits, replaces or deletes the list, LocalSites empties it, every program asks again, and Settings → Connections and
+the activity log say so. Until the app has opened once after a restart the list can't be checked, so no program gets
+in. Limits: putting back an older copy of the list together with its signature is not noticed, and on Linux and
+Windows there is no such key, so a program running as you can edit the list there.
+
 Limits: a program you have allowed can be misused by whatever runs inside it, and an unsigned program can be
 replaced on disk by another under the same path. The gate doesn't stop a program running
 as you from reading your files, including the service token, so it raises the bar rather than isolating you from

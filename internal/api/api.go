@@ -325,6 +325,7 @@ var Methods = []Method{
 	{Name: "connectors.list", Description: "Programs that have asked to use LocalSites, and whether each is allowed (the app only)"},
 	{Name: "connectors.update", Description: "Allow or deny a program, or let it read secrets without asking each time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allowed", Type: "boolean"}, {Name: "secrets", Type: "boolean"}}},
 	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
+	{Name: "connectors.changed", Description: "When LocalSites last found this list changed by something else and emptied it (the app only)"},
 	{Name: "connectors.reset", Description: "Forget every program, so each asks again next time (the app only)", Mutates: true},
 	{Name: "connections.allow", Description: "Let this program use LocalSites. It can then read your projects and ask for changes; risky changes still ask you each time"},
 	{Name: "connections.waiting", Description: "Programs that were turned away and wait to be let in, for `localsites connections allow` (Windows, Linux)"},
@@ -465,7 +466,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		err = gateErr
 	case method == "connections.allow":
 		err = errors.New("this isn't a request: LocalSites asks it by itself when a new program connects")
-	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove" || method == "connectors.reset":
+	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove" || method == "connectors.reset" || method == "connectors.changed":
 		if !trusted {
 			err = errors.New("only the person using LocalSites can change which programs may use it, in the app")
 			break
@@ -479,6 +480,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		switch method {
 		case "connectors.list":
 			res = s.conn().list()
+		case "connectors.changed":
+			res = map[string]any{"at": s.conn().changedAt()}
 		case "connectors.update":
 			err = s.conn().update(d.ID, d.Allowed, d.Secrets)
 			res = map[string]any{"ok": err == nil}

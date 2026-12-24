@@ -109,3 +109,10 @@ func (s *Server) recordTerminalAnswer(program string, allow bool, err error) {
 	}
 	s.activity.add(a, filepath.Join(s.E.P.Logs, "activity.jsonl"))
 }
+
+// recordListChanged writes down that the list of allowed programs wasn't ours, so nobody on it was let in.
+func (s *Server) recordListChanged() {
+	s.activity.add(Activity{Time: time.Now(), Client: "app", Method: "connectors.changed",
+		Error: "the list of allowed programs was changed outside LocalSites, or came from an older version: it was emptied, and every program asks again"},
+		filepath.Join(s.E.P.Logs, "activity.jsonl"))
+}

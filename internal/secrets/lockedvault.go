@@ -1,6 +1,8 @@
 package secrets
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -63,6 +65,26 @@ func (l *lockedVault) Lock() {
 	defer l.mu.Unlock()
 	clear(l.key)
 	l.key, l.v, l.lost = nil, nil, false
+}
+
+// Signer is implemented by the store whose key other programs can't read: its signature shows that LocalSites
+// itself wrote something kept in the open.
+type Signer interface {
+	Sign(purpose string, data []byte) ([]byte, error)
+}
+
+// Sign fails at once with ErrWaitingForApp while locked. Each purpose has its own key, made from the vault's.
+func (l *lockedVault) Sign(purpose string, data []byte) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.key) == 0 {
+		return nil, ErrWaitingForApp
+	}
+	k := hmac.New(sha256.New, l.key)
+	k.Write([]byte("LocalSites signature: " + purpose))
+	m := hmac.New(sha256.New, k.Sum(nil))
+	m.Write(data)
+	return m.Sum(nil), nil
 }
 
 // ready waits for the key; after MoveBack it returns v == nil with no error: use the old store.

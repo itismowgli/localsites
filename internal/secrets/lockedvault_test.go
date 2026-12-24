@@ -190,3 +190,33 @@ func TestProveVaultKey(t *testing.T) {
 		t.Fatal("wrong key accepted")
 	}
 }
+
+func TestSign(t *testing.T) {
+	l := newLockedVault(filepath.Join(t.TempDir(), "passwords.enc"), nil)
+	if _, err := l.Sign("a", nil); !errors.Is(err, ErrWaitingForApp) {
+		t.Fatalf("locked: %v", err)
+	}
+	sig := func(key byte, purpose, data string) string {
+		if err := l.Unlock(bytes.Repeat([]byte{key}, 32), true); err != nil {
+			t.Fatal(err)
+		}
+		b, err := l.Sign(purpose, []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	base := sig(1, "a", "x")
+	if base != sig(1, "a", "x") {
+		t.Fatal("not repeatable")
+	}
+	for _, other := range []string{sig(2, "a", "x"), sig(1, "b", "x"), sig(1, "a", "y")} {
+		if other == base {
+			t.Fatal("key, purpose and data must each change the signature")
+		}
+	}
+	l.Lock()
+	if _, err := l.Sign("a", nil); err == nil {
+		t.Fatal("signed after Lock")
+	}
+}

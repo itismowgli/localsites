@@ -32,7 +32,9 @@ other end of the socket (the peer's process id), walks up past LocalSites itself
 names it: on macOS by its code signature (`mac:<team>:<identifier>`, the outermost `.app` for helper processes), otherwise
 by its file path. A program seen for the first time waits for Allow or Deny in the app (`connections.allow`, one card however
 many calls arrive, 90 seconds, never "for a while"); the answer is kept in `connectors.json` in the data folder
-(`connectors.list`, `connectors.update`, `connectors.remove`, the app only). Passwords and other secrets (methods marked
+(`connectors.list`, `connectors.update`, `connectors.remove`, the app only). In cert-signed Mac builds `connectors.sig` holds
+its HMAC, made with a key derived from the vault key (`secrets.Signer`): a list that doesn't match is emptied, recorded, and
+reported by `connectors.changed`; while the vault is locked the gate waits 10 seconds, then refuses. Passwords and other secrets (methods marked
 `Sensitive`) go only to a program the person gave the Secrets permission; otherwise each call asks.
 
 Where `terminalAnswers` is set (Windows, Linux) a new program can be answered in a terminal. On Windows there is no app to

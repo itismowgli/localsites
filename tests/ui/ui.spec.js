@@ -2565,6 +2565,13 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   await page.locator('#keysDialog [data-dlg="ok"]').click();
   await expect(pg).toContainText('No program has asked to use LocalSites yet.');
   expect(calls.at(-1)[0]).toBe('reset');
+  // a list something else changed: said once, in place of the empty text
+  await page.route('**/__call/connectors.changed', r => r.fulfill({ json: { at: new Date().toISOString() } }));
+  await page.reload(); await page.locator('[data-setsec="connections"]').click();
+  await expect(pg.locator('[data-cnchanged]')).toContainText('it was changed outside LocalSites, or came from an older version');
+  await expect(pg).not.toContainText('No program has asked');
+  await snap(page, 'settings-connections-changed', pg);
+  await page.unroute('**/__call/connectors.changed');
   // the request card: after Allow, a toast links to this page
   const ap = { id: 'a1', method: 'connections.allow', client: 'connector', agent: 'Cursor', named: true, grantable: false, destructive: false, summary: JSON.stringify({ program: 'Cursor', path: '/Applications/Cursor.app', signed_by: 'T1' }), created: new Date().toISOString(), expires: new Date(Date.now() + 90000).toISOString() };
   await page.route('**/__call/approvals.list', r => r.fulfill({ json: [ap] }));

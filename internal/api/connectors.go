@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/hmac"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/localsites/localsites/internal/secrets"
 )
 
 // Connector is a program that has asked to use LocalSites and what the person decided.
@@ -33,6 +37,12 @@ type connectors struct {
 	items   map[string]*Connector
 	asking  map[string]*askResult // one waiting question per program
 	waiting []waiter              // programs turned away where the question is asked in a terminal (memory only)
+
+	// sign makes the signature kept beside the file (connectors.sig), with a key other programs can't read.
+	// nil where there is no such key (Linux, Windows, development builds): the file is then trusted as it is.
+	sign    func([]byte) ([]byte, error)
+	changed time.Time // when load found a list LocalSites didn't sign, and dropped it
+	note    func()    // called once when that happens
 }
 
 // waiter is a program turned away until the person answers in a terminal.
@@ -101,21 +111,82 @@ type askResult struct {
 	err  error
 }
 
-func (c *connectors) load() {
+func (c *connectors) sigFile() string { return strings.TrimSuffix(c.file, ".json") + ".sig" }
+
+// load reads the list once; the caller holds mu. It fails only while the signature can't be checked yet
+// (the app hasn't handed over the key): nobody is known then, and the next call tries again.
+func (c *connectors) load() error {
 	if c.loaded {
-		return
+		return nil
+	}
+	if c.items == nil {
+		c.items = map[string]*Connector{}
+	}
+	if c.file == "" {
+		c.loaded = true
+		return nil
+	}
+	b, _ := os.ReadFile(c.file)
+	if c.sign != nil {
+		want, err := c.sign(b)
+		if err != nil {
+			return err
+		}
+		sig, serr := os.ReadFile(c.sigFile())
+		got, _ := hex.DecodeString(string(sig))
+		if !hmac.Equal(got, want) {
+			c.loaded = true
+			if len(b) == 0 && serr != nil { // nothing saved yet
+				return nil
+			}
+			c.changed = time.Now()
+			_ = c.save() // an empty list, signed: said once, not at every start
+			if c.note != nil {
+				c.note()
+			}
+			return nil
+		}
 	}
 	c.loaded = true
-	c.items = map[string]*Connector{}
-	if c.file == "" {
-		return
-	}
 	var list []Connector
-	if b, err := os.ReadFile(c.file); err == nil && json.Unmarshal(b, &list) == nil {
+	if json.Unmarshal(b, &list) == nil {
 		for i := range list {
 			c.items[list[i].ID] = &list[i]
 		}
 	}
+	return nil
+}
+
+// listWait is how long a program waits for the app to hand over the key the list is checked with.
+var listWait = 10 * time.Second
+
+var errListLocked = errors.New("LocalSites can't check yet which programs are allowed: open the LocalSites app, then try again")
+
+// ready waits until the list can be trusted, without holding mu.
+func (c *connectors) ready(done <-chan struct{}) error {
+	for deadline := time.Now().Add(listWait); ; {
+		c.mu.Lock()
+		err := c.load()
+		c.mu.Unlock()
+		if err == nil {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errListLocked
+		}
+		select {
+		case <-done:
+			return errors.New("request cancelled")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (c *connectors) changedAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.load()
+	return c.changed
 }
 
 // save writes the file; the caller holds mu.
@@ -129,7 +200,20 @@ func (c *connectors) save() error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Added.Before(list[j].Added) })
 	b, _ := json.MarshalIndent(list, "", "  ")
-	f, err := os.CreateTemp(filepath.Dir(c.file), ".connectors.*.tmp") // created 0600
+	if c.sign != nil { // two files: a stop in between only means every program asks again
+		sig, err := c.sign(b)
+		if err != nil {
+			return err
+		}
+		if err := writePrivate(c.sigFile(), []byte(hex.EncodeToString(sig))); err != nil {
+			return err
+		}
+	}
+	return writePrivate(c.file, b)
+}
+
+func writePrivate(file string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(file), ".connectors.*.tmp") // created 0600
 	if err != nil {
 		return err
 	}
@@ -138,7 +222,7 @@ func (c *connectors) save() error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), c.file)
+		err = os.Rename(f.Name(), file)
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
@@ -149,7 +233,7 @@ func (c *connectors) save() error {
 func (c *connectors) get(id string) (Connector, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	_ = c.load()
 	if it, ok := c.items[id]; ok {
 		return *it, true
 	}
@@ -159,7 +243,7 @@ func (c *connectors) get(id string) (Connector, bool) {
 func (c *connectors) list() []Connector {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	_ = c.load()
 	out := make([]Connector, 0, len(c.items))
 	for _, it := range c.items {
 		out = append(out, *it)
@@ -172,7 +256,9 @@ func (c *connectors) list() []Connector {
 func (c *connectors) decide(who Caller, allowed bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(); err != nil {
+		return err
+	}
 	now := time.Now()
 	c.items[who.ID] = &Connector{ID: who.ID, Name: who.Name, Path: who.Path, Team: who.Team, Verified: who.Verified, Allowed: allowed, Added: now}
 	return c.save()
@@ -181,7 +267,9 @@ func (c *connectors) decide(who Caller, allowed bool) error {
 func (c *connectors) update(id string, allowed, secrets *bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(); err != nil {
+		return err
+	}
 	it, ok := c.items[id]
 	if !ok {
 		return errors.New("no such program")
@@ -198,7 +286,9 @@ func (c *connectors) update(id string, allowed, secrets *bool) error {
 func (c *connectors) remove(id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(); err != nil {
+		return err
+	}
 	if _, ok := c.items[id]; !ok {
 		return errors.New("no such program")
 	}
@@ -210,7 +300,9 @@ func (c *connectors) remove(id string) error {
 func (c *connectors) reset() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(); err != nil {
+		return err
+	}
 	c.items = map[string]*Connector{}
 	return c.save()
 }
@@ -219,7 +311,7 @@ func (c *connectors) reset() error {
 func (c *connectors) touch(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	_ = c.load()
 	if it, ok := c.items[id]; ok && time.Since(it.LastUsed) >= time.Minute {
 		it.LastUsed = time.Now()
 		_ = c.save()
@@ -231,6 +323,10 @@ func (s *Server) conn() *connectors {
 		s.conns = &connectors{asking: map[string]*askResult{}}
 		if s.E.P.Data != "" {
 			s.conns.file = filepath.Join(s.E.P.Data, "connectors.json")
+		}
+		if sg, ok := s.E.Secrets.(secrets.Signer); ok {
+			s.conns.sign = func(b []byte) ([]byte, error) { return sg.Sign("connectors", b) }
+			s.conns.note = s.recordListChanged
 		}
 	})
 	return s.conns
@@ -260,6 +356,9 @@ func (s *Server) gate(who Caller, done <-chan struct{}) (label string, rec Conne
 		label += " (not verified)"
 	}
 	cs := s.conn()
+	if err := cs.ready(done); err != nil {
+		return label, rec, err
+	}
 	if !askInApp { // no app to ask in: the person answers in a terminal
 		if strings.HasPrefix(who.ID, "unknown:") {
 			return label, rec, errUnknownProgram
