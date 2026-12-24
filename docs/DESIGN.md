@@ -113,6 +113,9 @@ Learned the hard way while redesigning the project pane; each rule has a test in
   The facts are one muted line of plain text joined by dots (`redesign · PHP 8.5 · shop`), no bordered pills;
   small marks (Valet, the git host icon) stay muted. On hover or keyboard focus the row's actions take that
   line's place, so nothing shifts.
+- **Request cards ask one plain question.** "Claude Code wants to delete database shop", then only what the sentence
+  doesn't say: whether it can be undone, the exact request as plain lines, one short note. No box inside the card, no
+  code names for a program that wants to connect, and never the past tense for something not done yet (`wantsTo`).
 - **Text fields in the app:** add `writingsuggestions="false"` to fields where predictions get in the way (commit
   messages, code, keys). macOS may still show its own Writing Tools button on focused text; that's the system.
 

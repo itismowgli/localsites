@@ -948,12 +948,22 @@ table.checks td.note { word-break: break-word; overflow-wrap: anywhere; }
 
 /* Agent approval requests: float above everything until answered */
 .approvals { position: fixed; top: calc(var(--tb-h, 44px) + 8px); right: 16px; z-index: 70; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 32px)); }
-.approval { background: var(--raised); border-radius: var(--r-lg); box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--brand) 50%, transparent); padding: 12px 14px; animation: in .18s var(--ease); }
-.approval .ap-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.approval .ap-h svg { width: 15px; height: 15px; color: var(--brand); }
-.approval .ap-h .spacer { flex: 1; }
-.approval .ap-what { font-weight: 600; margin-bottom: 8px; }
-.approval .mini { max-height: 120px; margin-bottom: 10px; }
+.approval { background: var(--raised); border-radius: var(--r-lg); box-shadow: var(--shadow), 0 0 0 1px var(--line); padding: 14px 16px; animation: in .18s var(--ease); }
+.approval.risky { box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent); }
+.ap-h { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; line-height: 20px; }
+.ap-h > svg { width: 16px; height: 16px; margin-top: 2px; color: var(--muted-foreground); }
+.approval.risky .ap-h > svg { color: var(--red); }
+.ap-what { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ap-left { display: inline-flex; align-items: center; align-self: start; gap: 4px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ap-left svg { width: 13px; height: 13px; }
+.ap-body { padding-left: 26px; }
+.ap-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; }
+.ap-facts code { font: 12px var(--mono); background: none; padding: 0; border: 0; overflow-wrap: anywhere; }
+.ap-kv { display: grid; grid-template-columns: minmax(64px, max-content) minmax(0, 1fr); gap: 12px; margin-top: 4px; font: 12px/1.5 var(--mono); }
+.ap-kv > span { color: var(--muted-foreground); }
+.ap-kv code { font: inherit; color: var(--text); background: none; padding: 0; border: 0; overflow-wrap: anywhere; }
+.ap-desc { margin: 8px 0 0; }
+.ap-acts { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
 .ext-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .c-tag.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
@@ -1082,26 +1092,7 @@ table.dbt .acts .icon-btn svg { width: 16px; height: 16px; }
 .toast-x:hover { background: var(--hover); color: var(--text); }
 
 /* Go / No-go: the exact request, how much is at stake, and a countdown */
-.approval { position: relative; overflow: hidden; padding: 12px 14px 14px; }
-.approval.risky { box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent); }
-.approval.risky .ap-h > svg { color: var(--red); }
-.approval .ap-who { font-weight: 500; color: var(--text-2); }
-.ap-left { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
-.approval .ap-h .ap-left svg { width: 13px; height: 13px; color: inherit; }
-.approval .ap-what { font-size: 14px; margin: 2px 0 8px; }
-.ap-risk { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-.ap-cmd { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font: 12px/1.5 var(--mono); margin-bottom: 8px; overflow: hidden; }
-.ap-cmd-h { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--line-soft); color: var(--faint); font: 11.5px var(--font); }
-.ap-cmd-h code { color: var(--text); font: 600 12px var(--mono); }
-.ap-kv { display: grid; grid-template-columns: minmax(64px, max-content) minmax(0, 1fr); gap: 12px; padding: 3px 10px; }
-.ap-kv:last-child { padding-bottom: 6px; }
-.ap-kv > span { color: var(--muted-foreground); }
-.ap-kv code { color: var(--text); overflow-wrap: anywhere; }
-.ap-desc { margin: 0 0 10px; }
-.ap-acts { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.ap-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--line-soft); }
-.ap-bar i, .pass-bar i { display: block; height: 100%; background: var(--brand); transform-origin: left center; transition: transform 1s linear; }
-.approval.risky .ap-bar i { background: var(--red); }
+.pass-bar i { display: block; height: 100%; background: var(--brand); transform-origin: left center; transition: transform 1s linear; }
 .btn.hold { position: relative; overflow: hidden; }
 .hold .hold-fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--primary-foreground) 24%, transparent); transform: scaleX(0); transform-origin: left center; transition: transform .15s ease; }
 .hold.holding .hold-fill { transform: scaleX(1); transition: transform .9s linear; }
@@ -1311,7 +1302,7 @@ table.dbt .acts .icon-btn svg { width: 16px; height: 16px; }
 .offline .note { font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
-  .toasts .toast, .ap-bar i, .pass-bar i, .hold .hold-fill, .run-h > svg { transition: none; }
+  .toasts .toast, .pass-bar i, .hold .hold-fill, .run-h > svg { transition: none; }
 }
 
 /* AI agents list (Settings) */

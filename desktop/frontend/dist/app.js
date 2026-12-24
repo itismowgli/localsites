@@ -750,6 +750,14 @@ function describe(a) {
   }
   return a.method;
 }
+// The same words for something still to be decided: "Deleted database shop" → "delete database shop"
+const TO_DO = { Switched: 'switch', Changed: 'change', Set: 'set', Created: 'create', Installed: 'install', Connected: 'connect', Disconnected: 'disconnect', Fixed: 'fix', Restored: 'restore', Backed: 'back', Copied: 'copy',
+  Restarted: 'restart', Stopped: 'stop', Ran: 'run', Took: 'take', Deleted: 'delete', Emptied: 'empty', Imported: 'import', Exported: 'export', Saved: 'save', Shared: 'share', Pulled: 'pull', Added: 'add', Cleaned: 'clean', Sent: 'send', Check: 'check', Use: 'use' };
+function wantsTo(a) {
+  const t = describe({ method: a.method, summary: a.summary }), w = t.split(' ')[0];
+  return TO_DO[w] ? TO_DO[w] + t.slice(w.length) : `use ${toolName(a.method)}`;
+}
+const askTitle = (a) => { const t = wantsTo(a); return t[0].toUpperCase() + t.slice(1); };
 // Back-to-back identical entries (a double click, a retry) show once, with a count.
 function collapseActivity(items) {
   const out = [];
@@ -888,7 +896,7 @@ function ovSection(title, count, body, link) {
 // they make up the number on the Dock icon (the service counts the same things for the badge).
 function needsYou() {
   const out = [], pr = probNew(), u = S.upd;
-  for (const a of S.approvals || []) out.push({ ic: a.destructive ? 'shieldAlert' : 'agent', title: describe({ method: a.method, summary: a.summary }), text: `${whoAsks(a)} is waiting · ${toolName(a.method)}`, action: `<span class="ov-acts">${approvalActions(a, true)}</span>` });
+  for (const a of S.approvals || []) out.push({ ic: a.destructive ? 'shieldAlert' : 'agent', title: askTitle(a), text: `${whoAsks(a)} is waiting${a.method === 'connections.allow' ? '' : ` · ${toolName(a.method)}`}`, action: `<span class="ov-acts">${approvalActions(a, true)}</span>` });
   if (pr) { const last = (S.prob?.problems || []).find(p => !p.sent && p.kind !== 'ui');
     out.push({ ic: 'alertCircle', title: pr === 1 ? 'A problem to look at' : `${pr} problems to look at`, text: last?.title || 'Something went wrong, such as a crash or a failed install.', action: `<button class="btn sm" data-cmd="openproblems">Review</button>` }); }
   if (u?.latest && !u.skipped && ['available', 'ready'].includes(u.phase))
@@ -2218,12 +2226,10 @@ function agentCard(c) {
 const whoAsks = (a) => a.named && a.agent ? a.agent : a.client === 'mcp' ? (a.agent || 'An AI agent') : { cli: 'A command in the terminal', 'unproven-app': 'A program calling itself LocalSites' }[a.client] || 'A script or command (no terminal)';
 const toolName = (m) => m.replace(/\./g, '_'); // the name agents know it by (MCP tool names)
 const scopeLabel = (sc = '') => { const i = sc.indexOf(':'); return i < 0 ? sc : sc.slice(i + 1); };
-// How much is at stake, from the method list (not guessed from the name)
-function riskChips(a) {
-  const backed = /backed up first|backup is made first|exported first/i.test(a.description || '');
-  const out = [a.destructive ? (backed ? UI.status('warn', 'Backed up first') : UI.status('err', 'Can’t be undone')) : UI.status('busy', 'Needs your OK')];
-  if (!a.grantable) out.push(UI.tag('Asks every time'));
-  return out.join('');
+// How much is at stake, from the method list (not guessed from the name); nothing for an ordinary request
+function riskWord(a) {
+  if (!a.destructive) return '';
+  return /backed up first|backup is made first|exported first/i.test(a.description || '') ? UI.status('warn', 'Backed up first') : UI.status('err', 'Can’t be undone');
 }
 // The request's parameters as readable lines (the service already masked secrets)
 function paramLines(summary) {
@@ -2233,21 +2239,22 @@ function paramLines(summary) {
 // A request that can't be undone needs the button held for a moment, so a stray click or Enter can't approve it.
 const needsHold = (a) => a.destructive && !a.grantable;
 function approvalActions(a, compact = false) {
-  const grant = a.grantable && !compact ? UI.btn('Approve for 10 min', { attrs: `data-approve="${a.id}|1|w"`, title: `Also allow ${a.method.replace('.', ' ')} by ${whoAsks(a)} on this ${a.scope?.startsWith('folder:') ? 'project' : 'item'} for 10 minutes without asking` }) : '';
+  const grant = a.grantable && !compact ? UI.btn('Approve for 10 min', { sm: false, attrs: `data-approve="${a.id}|1|w"`, title: `Also allow ${a.method.replace('.', ' ')} by ${whoAsks(a)} on this ${a.scope?.startsWith('folder:') ? 'project' : 'item'} for 10 minutes without asking` }) : '';
   const ok = needsHold(a) ? `<button class="btn primary ${compact ? 'sm' : ''} hold" data-hold="${a.id}" title="Hold to approve"><span class="hold-fill" aria-hidden="true"></span><span class="hold-t">Hold to approve</span></button>`
-    : UI.btn('Approve', { kind: 'primary', sm: compact, attrs: `data-approve="${a.id}|1"` });
+    : UI.btn(a.method === 'connections.allow' ? 'Allow' : 'Approve', { kind: 'primary', sm: compact, attrs: `data-approve="${a.id}|1"` });
   return `${UI.btn('Deny', { sm: compact, attrs: `data-approve="${a.id}|0"` })}${grant}${ok}`;
 }
 function approvalCard(a) {
-  const what = describe({ method: a.method, summary: a.summary });
-  return `<div class="approval ${a.destructive ? 'risky' : ''}" role="alertdialog" aria-label="Approve ${esc(a.method)}" data-ap="${a.id}">
-    <div class="ap-h">${a.destructive ? icon.shieldAlert : icon.agent}<span class="ap-who">${esc(whoAsks(a))} wants to</span><span class="spacer"></span><span class="ap-left" title="Time left to answer">${icon.timer}<span data-remain="${esc(a.expires)}">${fmtLeft(new Date(a.expires) - Date.now())}</span></span></div>
-    <div class="ap-what">${esc(what === a.method ? a.method.replace('.', ' ') : what)}</div>
-    <div class="ap-risk">${riskChips(a)}</div>
-    <div class="ap-cmd"><div class="ap-cmd-h"><code>${esc(toolName(a.method))}</code><span class="spacer"></span><span>the exact request</span></div>${paramLines(a.summary) || '<div class="ap-kv"><span>No parameters</span></div>'}</div>
-    ${a.description ? `<p class="note ap-desc">${esc(a.description)}.</p>` : ''}
-    <div class="ap-acts">${approvalActions(a)}</div>
-    <div class="ap-bar" aria-hidden="true"><i data-bar-from="${esc(a.created)}" data-bar-to="${esc(a.expires)}"></i></div></div>`;
+  const conn = a.method === 'connections.allow';
+  let p = {}; if (conn) try { p = JSON.parse(a.summary || '{}'); } catch (_) { /* summary may be empty */ }
+  const facts = conn ? (p.path ? `<span>${p.signed_by && p.signed_by !== 'not verified' ? 'Verified' : 'Not verified'} · <code>${esc(p.path)}</code></span>` : '') : `${riskWord(a)}<code>${esc(toolName(a.method))}</code>`;
+  const text = !conn ? (a.description ? a.description + '.' : '')
+    : p.path ? 'It can read your projects and ask for changes. Risky changes still ask you each time.'
+      : 'LocalSites can’t tell which program this is, so it asks every time. Deny it unless you just started something that uses LocalSites.';
+  return `<div class="approval ${a.destructive ? 'risky' : ''}" role="alertdialog" aria-label="${esc(askTitle(a))}" data-ap="${a.id}">
+    <div class="ap-h">${a.destructive ? icon.shieldAlert : conn ? icon.plugZap : icon.agent}<b class="ap-what">${esc(whoAsks(a))} wants to ${esc(wantsTo(a))}</b><span class="ap-left" title="Time left to answer">${icon.timer}<span data-remain="${esc(a.expires)}">${fmtLeft(new Date(a.expires) - Date.now())}</span></span></div>
+    <div class="ap-body">${facts ? `<div class="ap-facts">${facts}</div>` : ''}${conn ? '' : paramLines(a.summary)}${text ? `<p class="note ap-desc">${esc(text)}</p>` : ''}</div>
+    <div class="ap-acts">${approvalActions(a)}</div></div>`;
 }
 let approvalsShown = '';
 function renderApprovals(list) {
@@ -3643,7 +3650,7 @@ function runList() {
     const steps = r.calls.slice(-3).map((c, i, all) => { const lastStep = i === all.length - 1;
       return `<li class="${lastStep ? 'last' : ''} ${c.error ? 'err' : ''}"><span class="rl-sd"></span><span>${esc(describe(c) === c.method ? toolName(c.method) : describe(c))}${c.error ? ` <span class="warnc">failed</span>` : ''}</span>${lastStep && el ? '<span class="rl-dots"><i></i><i></i><i></i></span>' : ''}</li>`; }).join('');
     const acts = [
-      ...r.waiting.map(a => `<span class="rl-ap"><span class="note">${esc(describe({ method: a.method, summary: a.summary }))}</span>${approvalActions(a, true)}</span>`),
+      ...r.waiting.map(a => `<span class="rl-ap"><span class="note">${esc(askTitle(a))}</span>${approvalActions(a, true)}</span>`),
       UI.btn(rlReceipt === r.key ? 'Hide calls' : 'Every call', { ic: 'receipt', kind: 'ghost', attrs: `data-rlreceipt="${esc(r.key)}"` }),
     ].join('');
     return `<li class="rl-item ${open ? 'open' : ''}"><button class="rl-row" data-rlopen="${esc(r.key)}" aria-expanded="${open}">
@@ -5235,7 +5242,7 @@ function noticeMenuHTML() {
   const tabs = `<div class="ntabs" role="tablist">${NOTICE_TABS.map(([k, l]) => { const n = count(k);
     return `<button data-ntab="${k}" class="${noticeTab === k ? 'on' : ''}" role="tab" aria-selected="${noticeTab === k}">${l}${n ? `<span class="n">${n}</span>` : ''}</button>`; }).join('')}</div>`;
   const waiting = (!kinds || kinds.includes('agent')) && aps.length ? `<div class="label2">Waiting for you</div>${aps.map(a => `<div class="n-ap ${a.destructive ? 'risky' : ''}">
-      ${a.destructive ? icon.shieldAlert : icon.agent}<span class="nt"><b>${esc(describe({ method: a.method, summary: a.summary }))}</b><span class="note">${esc(whoAsks(a))} · <code>${esc(toolName(a.method))}</code> · <span data-remain="${esc(a.expires)}">${fmtLeft(new Date(a.expires) - Date.now())}</span> left</span>
+      ${a.destructive ? icon.shieldAlert : icon.agent}<span class="nt"><b>${esc(askTitle(a))}</b><span class="note">${esc(whoAsks(a))}${a.method === 'connections.allow' ? '' : ` · <code>${esc(toolName(a.method))}</code>`} · <span data-remain="${esc(a.expires)}">${fmtLeft(new Date(a.expires) - Date.now())}</span> left</span>
       <span class="n-acts">${approvalActions(a, true)}</span></span></div>`).join('')}` : '';
   let day = '', rows = '';
   for (const n of list.slice(0, 60)) {

@@ -243,3 +243,29 @@ func TestMethodsNeverWaitsAtTheGate(t *testing.T) {
 		}
 	}
 }
+
+// "php" in a terminal runs our own helper, which asks which PHP the folder uses. Whatever runs php (an editor,
+// a cron job, Valet) must not wait for an answer in the app; the same program asking anything else still does.
+func TestPHPHelperNeverWaitsAtTheGate(t *testing.T) {
+	s := gateServer(t)
+	call := func(method string, own bool) (int, string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		r := httptest.NewRequest("POST", "/call/"+method, strings.NewReader(`{"dir":"relative"}`)) // refused by the method itself
+		r = r.WithContext(context.WithValue(context.WithValue(ctx, peerKey{}, own), callerKey{}, orphanCaller))
+		r.SetPathValue("method", method)
+		r.Header.Set("Authorization", "Bearer tok")
+		w := httptest.NewRecorder()
+		s.handle(w, r)
+		return w.Code, w.Body.String()
+	}
+	if _, out := call("sites.which_php", true); !strings.Contains(out, "absolute path") {
+		t.Errorf("our helper waited at the gate: %s", out)
+	}
+	if _, out := call("sites.which_php", false); strings.Contains(out, "absolute path") {
+		t.Error("another program got past the gate")
+	}
+	if _, out := call("sites.list", true); !strings.Contains(out, "error") {
+		t.Errorf("our helper's program got more than the PHP question: %s", out)
+	}
+}
