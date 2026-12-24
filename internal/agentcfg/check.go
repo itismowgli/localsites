@@ -83,6 +83,8 @@ func handshake(exe string, args []string) error {
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	if !sc.Scan() {
+		in.Close()
+		_ = c.Wait() // stderr is complete only after this
 		if ctx.Err() != nil {
 			return errors.New("no answer in time")
 		}
