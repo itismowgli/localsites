@@ -113,6 +113,12 @@ Learned the hard way while redesigning the project pane; each rule has a test in
   The facts are one muted line of plain text joined by dots (`redesign · PHP 8.5 · shop`), no bordered pills;
   small marks (Valet, the git host icon) stay muted. On hover or keyboard focus the row's actions take that
   line's place, so nothing shifts.
+- **Nothing moves** when a scrollbar, a hover or an editor appears. A list that can scroll keeps room for its scrollbar;
+  a cell's editor lies on top of the cell, with the same text position and a full border.
+- **Sidebar rows end at one right edge.** The count sits there; on hover the chevron takes the count's place. A row
+  without a count has its chevron at the same spot.
+- **Check in WebKit at a real window size** (about 1200 × 760). WebKit ignores `height: 100%` in some flex children, so
+  a page can scroll as a whole while Chromium scrolls only the list: test which element scrolls.
 - **Request cards ask one plain question.** "Claude Code wants to delete database shop", then only what the sentence
   doesn't say: whether it can be undone, the exact request as plain lines, one short note. No box inside the card, no
   code names for a program that wants to connect, and never the past tense for something not done yet (`wantsTo`).

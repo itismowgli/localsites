@@ -68,7 +68,7 @@ svg { flex: none; }
 .switcher .spacer { flex: 1; }
 .compose { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-soft); }
 .nav { display: flex; flex-direction: column; gap: 1px; }
-.nav a { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px 0 10px; border-radius: var(--radius); transition: background-color .1s ease, color .1s ease; color: var(--text-2); cursor: pointer; user-select: none; text-decoration: none; white-space: nowrap; }
+.nav a { position: relative; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px 0 10px; border-radius: var(--radius); transition: background-color .1s ease, color .1s ease; color: var(--text-2); cursor: pointer; user-select: none; text-decoration: none; white-space: nowrap; }
 .nav a:hover { background: var(--hover); color: var(--text); }
 .nav a.on { background: var(--active); color: var(--text); }
 .nav a svg { width: 16px; height: 16px; color: var(--muted-foreground); }
@@ -90,12 +90,14 @@ svg { flex: none; }
 .kids-in::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 6px; width: 1px; background: var(--line); }
 .kids-in a { height: 28px; padding-left: 8px; font-size: 13px; }
 .kids-in a.leaf svg { width: 14px; height: 14px; }
-.twist { margin-left: 2px; width: 18px; height: 18px; display: grid; place-items: center; border: 0; background: transparent; color: var(--faint); border-radius: 4px; cursor: pointer; opacity: 0; flex: none; }
-.nav a:hover .twist, .node.open > a .twist { opacity: 1; }
+/* one right edge: the count ends there, and on hover the chevron takes its place, so nothing moves */
+.twist { margin: 0 -3px 0 auto; width: 18px; height: 18px; display: grid; place-items: center; border: 0; background: transparent; color: var(--faint); border-radius: 4px; cursor: pointer; opacity: 0; flex: none; }
+.nav a:hover .twist, .twist:focus-visible, .node.open > a > .lbl + .twist { opacity: 1; }
+.nav a .count + .twist { position: absolute; right: 8px; }
+.nav a:hover .count:has(+ .twist), .nav a .count:has(+ .twist:focus-visible) { opacity: 0; }
 .twist:hover { background: var(--active); color: var(--text); }
 .twist svg { width: 12px !important; height: 12px !important; transition: transform .16s var(--ease); }
 .node.open > a .twist svg { transform: rotate(90deg); }
-.nav a .count + .twist { margin-left: 2px; }
 .nav a svg.svg-i:last-child:not(.twist svg) { width: 12px; height: 12px; }
 .nav .child { padding-left: 34px; }
 .tree { position: relative; margin-left: 20px; padding-left: 14px; }
@@ -396,9 +398,12 @@ p, .note { text-wrap: pretty; }
 .release.older > .release:last-child { border-bottom: 0; }
 
 /* ---------- data browser ---------- */
-.dataview { display: grid; grid-template-columns: 280px 1fr; height: 100%; min-height: 0; }
+.view:has(> .dataview) { display: flex; flex-direction: column; } /* WebKit has no height for a 100% here: the page scrolled, not the rows */
+.dataview { display: grid; grid-template-columns: 280px 1fr; flex: 1; min-height: 0; }
 .dpane { border-right: 1px solid var(--line-soft); padding: 12px; display: flex; flex-direction: column; min-height: 0; }
-.tlist { flex: 1; overflow: auto; margin: 8px -12px 0; padding: 0 6px; }
+.tlist { flex: 1; overflow: hidden scroll; margin: 8px -12px 0; padding-left: 6px; } /* its scrollbar always has room, so the counts never move */
+.tlist::-webkit-scrollbar { width: 6px; }
+.tlist::-webkit-scrollbar-thumb { border-width: 1px; }
 .tlist a { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius); color: var(--text-2); cursor: pointer; }
 .tlist a:hover { background: var(--hover); color: var(--text); }
 .tlist a.on { background: var(--active); color: var(--text); }
@@ -416,10 +421,11 @@ p, .note { text-wrap: pretty; }
 .dbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); flex: none; flex-wrap: wrap; }
 .grid-wrap { flex: 1; overflow: auto; }
 table.grid { border-collapse: separate; border-spacing: 0; font: 12px/1.4 var(--mono); min-width: 100%; }
-table.grid th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font: 500 12px var(--font); color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line-soft); white-space: nowrap; }
+table.grid th { position: sticky; top: 0; z-index: 2; background: var(--panel); text-align: left; font: 500 12px var(--font); color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line-soft); white-space: nowrap; }
 table.grid td { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); white-space: nowrap; max-width: 360px; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 table.grid tr:hover td { background: var(--hover); }
-table.grid .rn { color: var(--faint); text-align: right; width: 1%; position: sticky; left: 0; background: var(--panel); }
+table.grid .rn { color: var(--faint); text-align: right; width: 1%; position: sticky; left: 0; z-index: 1; background: var(--panel); }
+table.grid th.rn { z-index: 3; } /* the # stays above the headers that scroll under it */
 table.grid td.null { color: var(--faint); font-style: italic; }
 .sqlbox { border-bottom: 1px solid var(--line-soft); flex: none; }
 textarea.sql { display: block; width: 100%; min-height: 140px; resize: vertical; border: 0; outline: 0; background: transparent; padding: 14px 16px; font: 13px/1.5 var(--mono); color: var(--text); }
@@ -650,11 +656,15 @@ table.grid td.changed { background: color-mix(in srgb, var(--yellow) 14%, transp
 table.grid td.lockc { color: var(--muted-foreground); }
 table.grid tr.del td:not(.rn) { text-decoration: line-through; color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
 table.grid tr.ins td:not(.rn) { background: color-mix(in srgb, var(--green) 9%, transparent); }
-table.grid td.editing { padding: 0; position: relative; overflow: visible; box-shadow: inset 0 0 0 2px var(--brand); }
-.cell-in { width: 100%; min-width: 140px; height: 28px; border: 0; outline: 0; background: var(--field); padding: 0 46px 0 10px; font: inherit; }
-.nullbtn { position: absolute; right: 4px; top: 4px; height: 20px; padding: 0 5px; font: 10px var(--mono); border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--muted-foreground); cursor: pointer; }
+table.grid td.editing { position: relative; overflow: visible; }
+.cell-was { visibility: hidden; } /* keeps the cell's size: the editor lies on top, so nothing moves */
+.cell-ed { position: absolute; inset: 0 auto 0 0; width: 100%; min-width: 140px; }
+td.editing:last-child .cell-ed { inset: 0 0 0 auto; }
+.cell-in { display: block; width: 100%; height: 100%; border: 0; border-radius: 0; outline: 0; background: var(--field); box-shadow: inset 0 0 0 2px var(--brand); padding: 0 46px 0 12px; font: inherit; }
+.nullbtn { position: absolute; right: 6px; top: calc(50% - 10px); height: 20px; padding: 0 5px; font: 10px var(--mono); border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--muted-foreground); cursor: pointer; }
 .nul { color: var(--faint); font-style: italic; }
 .rowx { width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--faint); cursor: pointer; display: inline-grid; place-items: center; vertical-align: middle; margin-right: 4px; }
+table.grid.editing .rn span { display: inline-block; min-width: 3ch; vertical-align: middle; } /* the bins line up, whatever the number */
 .rowx:hover { background: var(--active); color: var(--red); }
 .rowx svg { width: 12px; height: 12px; }
 table.grid th svg { width: 11px; height: 11px; color: var(--yellow); margin-right: 4px; vertical-align: -1px; }

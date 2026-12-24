@@ -3027,7 +3027,7 @@ function editCell(td) {
   const d = D(), [kind, a, j] = td.dataset.cell.split(':'), i = +a, col = d.result.columns[+j];
   const cur0 = kind === 'i' ? d.ed.ins[i][col] : (col in (d.ed.upd[i] || {}) ? d.ed.upd[i][col] : d.result.rows[i][+j]);
   td.classList.add('editing');
-  td.innerHTML = `<input class="cell-in" spellcheck="false" value="${esc(cur0 ?? '')}" placeholder="${cur0 === null || cur0 === undefined ? 'NULL' : ''}" aria-label="${esc(col)}"><button class="nullbtn" title="Set to NULL" tabindex="-1">NULL</button>`;
+  td.innerHTML = `<span class="cell-was">${td.innerHTML}</span><div class="cell-ed"><input class="cell-in" spellcheck="false" value="${esc(cur0 ?? '')}" placeholder="${cur0 === null || cur0 === undefined ? 'NULL' : ''}" aria-label="${esc(col)}"><button class="nullbtn" title="Set to NULL" tabindex="-1">NULL</button></div>`;
   const inp = td.querySelector('input'); inp.focus(); inp.select();
   let done = false;
   const commit = (val, move) => {
