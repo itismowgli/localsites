@@ -1644,6 +1644,12 @@ function renderDetail() {
 }
 // Recent log lines in a project's panel: newest last, one per row with time and level, repeats folded,
 // paths shortened to the project (./) or your home folder (~)
+// The first place in the project that a message names ("… in /sites/shop/a.php:12", "… on line 12").
+function failingLine(msg, s) {
+  const i = msg.indexOf(s.path + '/');
+  const m = i < 0 ? null : msg.slice(i + s.path.length + 1).match(/^([^:\n()'"]+?\.\w+)(?: on line |:|\()(\d+)/);
+  return m && { file: m[1], line: +m[2] };
+}
 function miniLogHTML(text, s) {
   if (text === undefined) return '<p class="note ml-empty">Loading…</p>';
   const raw = String(text).split('\n').filter(l => l.trim());
@@ -1660,7 +1666,8 @@ function miniLogHTML(text, s) {
   return rows.slice(-8).map(({ x, n }) => { const d = x.ts ? new Date(x.ts) : null;
     const when = d ? (d.toDateString() === today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' })) : '';
     const full = short(x.message), msg = full.replace(/^AH\d{5}: /, ''); // Apache's message codes only on hover
-    return `<div class="ml-row lv-${x.level}"><span class="ml-t">${esc(when)}</span><span class="ml-lv">${{ error: 'ERR', warn: 'WRN', info: 'INF', debug: 'DBG' }[x.level]}</span><span class="ml-m" title="${esc(full)}">${esc(msg)}${n > 1 ? `<span class="ml-n">×${n}</span>` : ''}</span></div>`; }).join('');
+    const at = failingLine(x.message, s), [tag, end] = at ? [`button data-openwith="editor" data-folder="${esc(s.folder)}" data-file="${esc(at.file)}" data-line="${at.line}"`, 'button'] : ['span', 'span'];
+    return `<div class="ml-row lv-${x.level}"><span class="ml-t">${esc(when)}</span><span class="ml-lv">${{ error: 'ERR', warn: 'WRN', info: 'INF', debug: 'DBG' }[x.level]}</span><${tag} class="ml-m" title="${esc(full)}${at ? `\nClick to open ${esc(at.file)} at line ${at.line}` : ''}">${esc(msg)}${n > 1 ? `<span class="ml-n">×${n}</span>` : ''}</${end}></div>`; }).join('');
 }
 // The database a project uses: its own, the one named in .env, or WordPress' wp-config.php
 function projectDB(s) {
@@ -2235,8 +2242,8 @@ async function setDefaultApp(kind, id, quiet) {
   render();
 }
 // Open a project in the chosen editor or terminal; ask first when nothing is chosen.
-async function openWith(kind, folder, file) {
-  const a = prefApp(kind), extra = file ? { file } : {};
+async function openWith(kind, folder, file, line) {
+  const a = prefApp(kind), extra = file ? { file, line: +line || 0 } : {};
   if (a) return act(() => bridge.call('open', { folder, app: a.id, ...extra }), 'Open');
   const list = appsOf(kind);
   if (!list.length) return toast(`No ${KIND_NAME[kind]} found on this ${OS_NAME}. Install one, then try again.`, 'warn');
@@ -3581,19 +3588,35 @@ function toCSV(res) {
   const q = (v) => v === null ? '' : /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   return [res.columns.map(q).join(','), ...res.rows.map(r => r.map(q).join(','))].join('\n');
 }
+// INSERT statements, or a reason why not: a value this window shows cut off or as 0x… would be written wrong.
+function toSQL(res, table, mysql) {
+  if (res.rows.some(r => r.some(v => v !== null && (/^0x[0-9a-f]*(… \(\d+ bytes\))?$/.test(v) || v.length >= MAXCELL)))) return { why: 'Some values are binary or too long to show in full. Use Databases → Export instead.' };
+  const id = (n) => mysql ? '`' + n.replace(/`/g, '``') + '`' : '"' + n.replace(/"/g, '""') + '"';
+  const val = (v) => v === null ? 'NULL' : "'" + (mysql ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'";
+  const head = `INSERT INTO ${id(table)} (${res.columns.map(id).join(', ')}) VALUES\n`, out = [];
+  for (let i = 0; i < res.rows.length; i += 200) out.push(head + res.rows.slice(i, i + 200).map(r => `(${r.map(val).join(', ')})`).join(',\n') + ';\n');
+  return { sql: out.join('') };
+}
 function showExportMenu(anchor, res, name) {
   if (!res?.columns) return;
   menuAt(anchor, `<button data-export="copy">${icon.copy}<span>Copy as CSV</span><span class="kb">${plural(res.rows.length, 'row')}</span></button>
-    <button data-export="file" data-ename="${esc(name)}">${icon.download2}<span>Save as CSV file…</span></button>`);
+    <button data-export="file" data-ename="${esc(name)}">${icon.download2}<span>Save as CSV file…</span></button>
+    <button data-export="sql" data-ename="${esc(name)}">${icon.download2}<span>Save as SQL file…</span></button>`);
   exportRes = res;
 }
 let exportRes = null;
 async function exportCSV(kind, name) {
   if (!exportRes) return;
-  const csv = toCSV(exportRes);
+  const sql = kind === 'sql', ext = sql ? '.sql' : '.csv';
+  let csv;
+  if (sql) {
+    const r = toSQL(exportRes, name, rbDialect() === 'mysql');
+    if (r.why) return toast(r.why, 'warn');
+    csv = r.sql;
+  } else csv = toCSV(exportRes);
   if (kind === 'copy') { await bridge.copy(csv); return toast(`Copied ${plural(exportRes.rows.length, 'row')} as CSV`); }
-  if (window.go?.main?.App?.SaveText) { const p = await act(() => window.go.main.App.SaveText(name + '.csv', csv)); if (p) toast('Saved ' + p); return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = name + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  if (window.go?.main?.App?.SaveText) { const p = await act(() => window.go.main.App.SaveText(name + ext, csv)); if (p) toast('Saved ' + p); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: sql ? 'application/sql' : 'text/csv' })); a.download = name + ext; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function connectionDialog() {
   return dialog(`<h3>New connection</h3>
@@ -5088,7 +5111,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.mkdefault) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); const [k, id] = d.mkdefault.split(':'); return act(() => setDefaultApp(k, id), 'Save'); }
-  if (d.openwith) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return openWith(d.openwith, d.folder, d.file); }
+  if (d.openwith) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return openWith(d.openwith, d.folder, d.file, d.line); }
   if (d.app) { e.preventDefault(); e.stopPropagation(); $('#menu').classList.remove('open'); return act(() => bridge.call('open', { folder: d.folder, app: d.app }), 'Open'); }
   if (d.row) return navigate('projects', cur().sel === d.row ? null : d.row);
   if (d.dbbackup) { await longOp(`Backing up ${d.dbbackup}`, async () => ({ text: 'Backup saved:\n' + (await bridge.call('db.backup', { name: d.dbbackup })).file })); return; }

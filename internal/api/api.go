@@ -297,7 +297,7 @@ var Methods = []Method{
 	{Name: "open", Description: "Open a project in an app on this computer. Without app it opens the person's chosen code editor; if none is chosen the error lists the installed ones (ask the person which, then pass app and remember)", Params: []Param{pFolder,
 		{Name: "app", Type: "string", Description: "\"editor\" or \"terminal\" for the person's chosen one (the default is editor), an app id from apps.list, or \"browser\" for the default browser"},
 		{Name: "remember", Type: "boolean", Description: "Also make this app the default code editor or terminal"},
-		{Name: "file", Type: "string", Description: "Open this file of the project in the editor instead of the folder. Only \".env\" is allowed", Enum: []string{".env"}}}},
+		{Name: "file", Type: "string", Description: "Open this file of the project in the editor instead of the folder: a path inside the project"}, {Name: "line", Type: "integer", Description: "With file: the line to go to"}}},
 	{Name: "tools.adminer", Description: "Switch Adminer (web database tool, like phpMyAdmin) on or off at https://adminer.test. The first time, a pinned release is downloaded and checked. Switching it on needs the user's approval: LocalSites asks them in the app and waits up to 90 seconds", Mutates: true, Params: []Param{{Name: "enabled", Type: "boolean", Required: true}}},
 	{Name: "mysql.root_password", Description: "Change the LocalSites MySQL root password (random and strong if none is given); kept in the keychain", Mutates: true, Destructive: true, Sensitive: true,
 		Params: []Param{{Name: "password", Type: "string", Description: "New password (optional, at least 12 characters)"}}},
@@ -680,6 +680,7 @@ type args struct {
 	Names          []string `json:"names"`
 	ClearCache     bool     `json:"clear_cache"`
 	NewKey         string   `json:"new_key"`
+	Line           int      `json:"line"`
 	Stash          bool     `json:"stash"`
 	Service        string   `json:"service"`
 	Field          string   `json:"field"`
@@ -1140,12 +1141,32 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 	case "db.open_in":
 		return map[string]any{"log": []string{"Opened " + a.Name}}, openDatabaseIn(e, a.Name, a.App)
 	case "open":
-		return nil, openProject(e, a.Folder, a.App, a.Remember, a.File)
+		return nil, openProject(e, a.Folder, a.App, a.Remember, a.File, a.Line)
 	}
 	return nil, fmt.Errorf("unknown method %q (see methods)", method)
 }
 
-func openProject(e *engine.Engine, folder, app string, remember bool, file string) error {
+// fileInside is a regular file of the project. Log lines name these files, so a path or a link that leads outside is refused.
+func fileInside(dir, file string) (string, error) {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	p, err := filepath.EvalSymlinks(filepath.Join(root, file))
+	if err != nil {
+		return "", errors.New("this project has no file " + file)
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("that file is outside the project")
+	}
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		return "", errors.New("that is not a file")
+	}
+	return p, nil
+}
+
+func openProject(e *engine.Engine, folder, app string, remember bool, file string, line int) error {
 	var site *engine.SiteView
 	for _, s := range e.Sites() {
 		if s.Folder == folder {
@@ -1186,15 +1207,19 @@ func openProject(e *engine.Engine, folder, app string, remember bool, file strin
 	}
 	target := site.Path
 	if file != "" {
-		if file != ".env" || a.Kind != "editor" {
-			return errors.New("only .env can be opened, in a code editor")
+		if a.Kind != "editor" {
+			return errors.New("a file can only be opened in a code editor")
 		}
-		target = filepath.Join(site.Path, ".env")
-		if _, err := os.Stat(target); err != nil {
-			return errors.New("this project has no .env file")
+		if file == ".env" { // may be a link to a file kept elsewhere
+			target = filepath.Join(site.Path, ".env")
+			if _, err := os.Stat(target); err != nil {
+				return errors.New("this project has no .env file")
+			}
+		} else if target, err = fileInside(site.Path, file); err != nil {
+			return err
 		}
 	}
-	if err := apps.Open(a, target); err != nil {
+	if err := apps.OpenAt(a, target, line); err != nil {
 		return err
 	}
 	if remember {

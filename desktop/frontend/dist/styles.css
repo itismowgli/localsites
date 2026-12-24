@@ -1887,3 +1887,5 @@ label.kr:not(.off) { cursor: pointer; }
 .kr-r { display: inline-flex; gap: 4px; max-width: 200px; }
 .kr-r.note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kr-r .icon-btn:last-child { margin-right: -6px; }
+button.ml-m { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+button.ml-m:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }

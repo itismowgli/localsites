@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -230,6 +231,53 @@ func Command(a App, target string) (name string, args []string, dir string, err 
 		return line[0], line[1:], dir, nil
 	}
 	return "", nil, "", errors.New("opening apps isn't supported on this system yet")
+}
+
+// lineArgs: how an editor's own command opens a file at a line ({} = file, {line} = line).
+var lineArgs = map[string][]string{
+	"vscode": {"-g", "{}:{line}"}, "vscodium": {"-g", "{}:{line}"}, "cursor": {"-g", "{}:{line}"}, "windsurf": {"-g", "{}:{line}"},
+	"zed": {"{}:{line}"}, "sublime": {"{}:{line}"},
+	"phpstorm": {"--line", "{line}", "{}"}, "webstorm": {"--line", "{line}", "{}"}, "idea": {"--line", "{line}", "{}"},
+}
+
+// macCommand: where that command is inside the Mac app. JetBrains' apps take it through open --args.
+var macCommand = map[string]string{"vscode": "Contents/Resources/app/bin/code", "vscodium": "Contents/Resources/app/bin/codium", "cursor": "Contents/Resources/app/bin/cursor",
+	"windsurf": "Contents/Resources/app/bin/devin-desktop", "zed": "Contents/MacOS/cli", "sublime": "Contents/SharedSupport/bin/subl"}
+
+// lineCommand opens file at line, when it is known how for this app.
+func lineCommand(a App, file string, line int) (name string, args []string, ok bool) {
+	args = lineArgs[a.ID]
+	if args == nil || line < 1 {
+		return "", nil, false
+	}
+	args = fill(args, file)
+	for i := range args {
+		args[i] = strings.ReplaceAll(args[i], "{line}", strconv.Itoa(line))
+	}
+	switch {
+	case OS == "darwin" && macCommand[a.ID] != "":
+		name = filepath.Join(a.Path, macCommand[a.ID])
+		return name, args, isExec(name)
+	case OS == "darwin":
+		return "/usr/bin/open", append([]string{"-na", a.Path, "--args"}, args...), a.Path != ""
+	case OS == "linux" && len(a.exec) == 2: // a program, not a .desktop entry with its own arguments
+		return a.exec[0], args, true
+	}
+	return "", nil, false
+}
+
+// OpenAt opens file at line in a code editor, or just the file when the editor has no known way to do that.
+func OpenAt(a App, file string, line int) error {
+	name, args, ok := lineCommand(a, file, line)
+	if !ok {
+		return Open(a, file)
+	}
+	cmd := exec.Command(name, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // Open opens target with the app and doesn't wait for the app to quit.

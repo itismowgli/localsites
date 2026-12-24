@@ -75,7 +75,11 @@ func (e *Engine) Doctor() []Check {
 		if v.Warning != "" {
 			out = append(out, warn("Runtime", "PHP "+v.Version, v.Full+": "+v.Warning, phpFix(v.Warning, "brew reinstall php@"+v.Version)))
 		} else {
-			out = append(out, ok("Runtime", "PHP "+v.Version, v.Full))
+			detail := v.Full
+			if s := runtime.PHPSupport(v.Version, time.Now()); s != "" { // for information: running an old version is the person's choice
+				detail += " · " + s
+			}
+			out = append(out, ok("Runtime", "PHP "+v.Version, detail))
 		}
 	}
 	for _, b := range runtime.BrokenPHPVersions() {

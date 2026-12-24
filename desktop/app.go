@@ -160,10 +160,10 @@ func (a *App) ChooseFolder() (string, error) {
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a projects folder", CanCreateDirectories: true})
 }
 
-// SaveText asks where to save a file (CSV export) and writes it. Returns "" when cancelled.
+// SaveText asks where to save a file (CSV or SQL export) and writes it. Returns "" when cancelled.
 func (a *App) SaveText(name, content string) (string, error) {
 	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Export", DefaultFilename: filepath.Base(name), CanCreateDirectories: true,
-		Filters: []runtime.FileFilter{{DisplayName: "CSV (*.csv)", Pattern: "*.csv"}}})
+		Filters: []runtime.FileFilter{{DisplayName: strings.ToUpper(strings.TrimPrefix(filepath.Ext(name), ".")), Pattern: "*" + filepath.Ext(name)}}})
 	if err != nil || p == "" {
 		return "", err
 	}

@@ -2835,3 +2835,45 @@ test('keys: protect one from .env, replace it, put it back', async ({ page }) =>
     expect(fs.readFileSync(env, 'utf8')).toBe(text.replace('sk_FAKE_ui_123456', 'sk_FAKE_ui_new_9'));
   } finally { if (had) fs.writeFileSync(env, had); else fs.rmSync(env, { force: true }); }
 });
+
+test('data browser: a table saved as SQL can be read back exactly', async ({ page, browserName }) => {
+  const id = 'uisql-' + browserName, q = (sql) => call(page, 'data.query', { id, sql, allow_write: true });
+  await call(page, 'data.connection.save', { connection: { id, name: 'SQL ' + browserName, driver: 'sqlite', file: path.join(process.env.LS_HOME, id + '.sqlite'), read_only: false } });
+  const make = 'CREATE TABLE notes (id INTEGER PRIMARY KEY, "odd ""name" TEXT)';
+  for (const sql of ['DROP TABLE IF EXISTS notes', make, String.raw`INSERT INTO notes VALUES (1, 'O''Brien \ x'), (2, NULL), (3, 'two
+lines; -- not a comment')`]) await q(sql);
+  const all = 'SELECT * FROM notes ORDER BY id', was = (await q(all)).rows;
+  await page.goto('/#data');
+  await page.locator('#dConn').selectOption(id);
+  await page.locator('.tlist [data-dtable="notes"]').click();
+  await expect(page.locator('.grid tbody tr')).toHaveCount(3);
+  await page.locator('[data-cmd="dexport"]').first().click();
+  const file = page.waitForEvent('download');
+  await page.locator('[data-export="sql"]').click();
+  const d = await file; expect(d.suggestedFilename()).toBe('notes.sql');
+  const sql = fs.readFileSync(await d.path(), 'utf8');
+  await q('DELETE FROM notes'); await q(sql);
+  expect((await q(all)).rows).toEqual(was);
+});
+
+test('SQL export: MySQL quoting, and no file when a value is not shown in full', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../desktop/frontend/dist/app.js'), 'utf8').match(/function toSQL\([\s\S]*?\n}\n/)[0];
+  const toSQL = new Function('MAXCELL', src + 'return toSQL')(4000), res = (v) => ({ columns: ['no`te'], rows: [[v]] });
+  expect(toSQL(res(String.raw`O'Brien \ x`), 'my`t', true).sql).toBe("INSERT INTO `my``t` (`no``te`) VALUES\n('O''Brien \\\\ x');\n");
+  for (const v of ['0xdeadbeef', '0xab… (900 bytes)', 'x'.repeat(4000) + '…']) expect(toSQL(res(v), 't', true).why).toContain('binary or too long');
+});
+
+test('a logged PHP error opens the editor at its line', async ({ page }) => {
+  const dir = (await call(page, 'sites.list')).find(s => s.folder === 'hello').path;
+  await page.route('**/__call/logs', (r) => r.fulfill({ json: { text: `[25-Dec-2026 00:01:02 UTC] PHP Fatal error:  Uncaught Exception: boom in ${dir}/app/a.php:12\n[25-Dec-2026 00:01:03 UTC] Warning in /etc/x.php:3` } }));
+  await page.route('**/__call/apps.list', async (r) => r.fulfill({ json: { apps: [{ id: 'vscode', name: 'VS Code', kind: 'editor' }], defaults: { editor: 'vscode' } } }));
+  let sent; await page.route('**/__call/open', (r) => { sent = JSON.parse(r.request().postData()); return r.fulfill({ json: {} }); });
+  await page.goto('/#projects/hello'); await page.reload();
+  await page.locator('#place-logs').click();
+  await expect(page.locator('.ml-row')).toHaveCount(2);
+  const line = page.locator('button.ml-m');
+  await expect(line).toHaveCount(1); // the file outside the project isn't offered
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-line.png' });
+  await line.click();
+  await expect.poll(() => sent).toMatchObject({ folder: 'hello', app: 'vscode', file: 'app/a.php', line: 12 });
+});

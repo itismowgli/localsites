@@ -38,7 +38,7 @@ var hostileCases = map[string]string{
 	"pg.create": "names", "pg.export": "names", "pg.import": "names", "pg.backup": "names", "pg.backups": "names",
 	"pg.restore": "names", "pg.duplicate": "names", "pg.empty": "names", "pg.drop": "names", "import.database": "names",
 	// not called
-	"open":                 "opens an app on this computer; it takes no file but .env",
+	"open":                 "opens an app on this computer; its file has its own test, TestFileInside",
 	"db.open_in":           "opens an app on this computer",
 	"projects.new":         "adds the folder the person chose; names are checked in the engine's tests",
 	"data.export":          "writes the file the person chose; agents need approval",
