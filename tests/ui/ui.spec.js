@@ -2596,6 +2596,7 @@ test('request cards: a clear sentence, one left edge, nothing said twice', async
     await page.goto('/#overview'); await page.reload();
     const card = page.locator(`.approval[data-ap="${a.id}"]`);
     await expect(card.locator('.ap-what')).toHaveText(title[k]);
+    await card.evaluate(el => Promise.all(el.getAnimations().map(x => x.finished))); // it slides in: measure it at rest
     const text = await card.innerText();
     expect(text).not.toMatch(/connections_allow|signed_by|exact request|Needs your OK/);
     if (k === 'unknown') expect(text.match(/unknown program/g)).toHaveLength(1);
