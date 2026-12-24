@@ -4,6 +4,16 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.10.3 (2026-12-24): php never waits for permission
+
+### Improved
+
+- Permission cards ask one plain question, say each thing once and tell you when to deny
+
+### Fixed
+
+- Running php in the terminal, an editor or Valet no longer brings up a permission card or waits up to 90 seconds for an answer
+
 ## 1.10.2 (2026-12-24): LocalSites starts without a wait again
 
 ### Fixed

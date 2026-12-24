@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.10.3",
+    "date": "2026-12-24",
+    "title": "php never waits for permission",
+    "items": [
+      "Running php in the terminal, an editor or Valet no longer brings up a permission card or waits up to 90 seconds for an answer",
+      "Permission cards ask one plain question, say each thing once and tell you when to deny"
+    ],
+    "kinds": [
+      "fixed",
+      "improved"
+    ]
+  },
+  {
     "version": "1.10.2",
     "date": "2026-12-24",
     "title": "LocalSites starts without a wait again",
