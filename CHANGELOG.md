@@ -21,6 +21,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 
 ### Fixed
 
+- Undoing a change to a project's .env no longer moves the project to MAMP's MySQL when it wasn't using it
 - An AI app's request that was cut off by a restart is sent again when it only reads; anything else says that it may or may not have gone through
 - Linux: LocalSites' certificate works in Chromium from the Snap store, and a failed .test setup says so
 - Linux and Windows: Claude Desktop, VS Code and Claude Code are found where they keep their settings
@@ -29,6 +30,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 ### Security
 
 - Only LocalSites can change the list of allowed programs: a list another program wrote lets nobody in
+- Mac: the app sends saved passwords and keys only to a service signed as LocalSites, so a program that takes the service's place gets nothing
 
 ## 1.10.3 (2026-12-24): php never waits for permission
 

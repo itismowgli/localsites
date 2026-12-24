@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/gitops"
@@ -644,7 +643,8 @@ func (e *Engine) setWorktreeEnvDB(id, path, name string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, envBackupPrefix+time.Now().Format("20060102-150405")), orig, 0o600); err != nil {
+	s, _ := e.site(id) // not listed yet: the name then says nothing, and undo leaves the server alone
+	if err := os.WriteFile(filepath.Join(dir, envBackupName(s)), orig, 0o600); err != nil {
 		return err
 	}
 	return writeFileAtomic(info.File, out)

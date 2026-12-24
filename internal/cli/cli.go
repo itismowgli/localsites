@@ -977,7 +977,7 @@ func usage() {
   localsites folders [add <path> [label] [auto|flat|groups] | remove <label>]   projects folders
   localsites install <project>           install dependencies (composer / npm / pnpm / yarn / bun)
   localsites connect-db <folder> <db>    use a LocalSites database in a project (backs up .env first)
-  localsites restore-env <folder>        undo connect-db
+  localsites restore-env <folder>        undo the last change to .env
   localsites version                     version and what's new
   localsites doctor                      health check of everything, with fixes
   localsites setup [fix [id…]]           what's missing or broken in Homebrew (Apache, MySQL, PHP); fix installs and repairs it

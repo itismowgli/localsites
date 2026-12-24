@@ -132,7 +132,7 @@ var Methods = []Method{
 	}},
 	{Name: "sites.connect_db", Approve: true, Description: "Point a project at a LocalSites database: backs up .env, writes the database's own login, switches MySQL to LocalSites", Mutates: true,
 		Params: []Param{pFolder, {Name: "name", Type: "string", Description: "LocalSites database name", Required: true}}},
-	{Name: "sites.restore_env", Approve: true, Description: "Undo sites.connect_db: restore the last .env backup and switch back to MAMP's MySQL", Mutates: true, Params: []Param{pFolder}},
+	{Name: "sites.restore_env", Approve: true, Description: "Undo LocalSites' last change to a project's .env: put back the last backup, and the MySQL server and database it used then", Mutates: true, Params: []Param{pFolder}},
 	{Name: "sites.fix_app_url", Approve: true, Description: "Set APP_URL in a project's .env to its real address https://<domain> (the old .env is backed up; sites.restore_env undoes it)", Mutates: true, Params: []Param{pFolder}},
 	{Name: "env.keys", Description: "The names in a project's .env, which ones are protected (kept out of the file by LocalSites) and which could be. Never the values", Params: []Param{pFolder}},
 	{Name: "env.protect", Approve: true, Description: "Move the values of these .env names into LocalSites' encrypted store; the site still gets them, and the file no longer holds them", Mutates: true,
@@ -1266,6 +1266,7 @@ type Client struct {
 	hc    *http.Client
 	token string // the file: a restarted service has a new token, and an AI app's connection outlives restarts
 	name  string // shown in the activity feed: app, cli, mcp, devui
+	sock  string
 	agent string // the agent app's own name, from its MCP hello (shown on approval requests)
 }
 
@@ -1286,7 +1287,7 @@ func (c *Client) As(name string) *Client {
 // Dial connects to the daemon. Returns an error if it is not running.
 func Dial(p paths.Paths) (*Client, error) {
 	sock := socketPath(p)
-	c := &Client{token: tokenPath(p), hc: &http.Client{
+	c := &Client{token: tokenPath(p), sock: sock, hc: &http.Client{
 		Timeout: 10 * time.Minute, // imports and first MySQL start can take a while
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
@@ -1305,6 +1306,9 @@ func Dial(p paths.Paths) (*Client, error) {
 // A restarting service can drop the request half-way. One that only reads is sent once more; one that
 // changes something may already have run, so the caller decides.
 func (c *Client) Call(method string, params any) (json.RawMessage, error) {
+	if slices.Contains(carrySecrets, method) && serviceProvable() {
+		return c.proven().send(method, params)
+	}
 	b, err := c.send(method, params)
 	if !dropped(err) {
 		return b, err
@@ -1324,6 +1328,33 @@ func dropped(err error) bool {
 	}
 	var op *net.OpError
 	return !errors.As(err, &op) || op.Op != "dial"
+}
+
+// carrySecrets are the requests that hand the service a password or a key.
+var carrySecrets = []string{"secrets.unlock", "env.replace", "data.connection.save", "data.password", "data.test",
+	"mysql.root_password", "import.databases", "import.database", "share.start"}
+
+// The signed Mac app checks who is listening before it sends one of those: any program running as the same
+// person could have put its own socket in the service's place. Variables so a test can stand in.
+var (
+	serviceProvable = func() bool { return runtime.GOOS == "darwin" && canProveApp() }
+	serviceIsSelf   = peerIsSelf
+)
+
+// proven returns a copy of the client for one request, over a new connection that is closed before anything
+// is sent when the program at the other end isn't signed like this one.
+func (c *Client) proven() *Client {
+	cp := *c
+	cp.hc = &http.Client{Timeout: c.hc.Timeout, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, "unix", c.sock)
+		if err == nil && !serviceIsSelf(conn) {
+			conn.Close()
+			return nil, errors.New("another program answers in place of LocalSites, so nothing was sent")
+		}
+		return conn, err
+	}}}
+	return &cp
 }
 
 // repeatable are the reads worth sending again. A list, not "!Mutates": answering a permission card or

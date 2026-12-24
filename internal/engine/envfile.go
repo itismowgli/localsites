@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -99,6 +100,12 @@ func (e *Engine) envBackupDir(folder string) string {
 	return filepath.Join(e.P.Backups, "env", fileKey(folder))
 }
 
+// envBackupName names a new backup of s's .env. It carries the MySQL server and database s used at the time,
+// so undo can put those back too.
+func envBackupName(s SiteView) string {
+	return envBackupPrefix + time.Now().Format("20060102-150405") + "." + s.DBServer + "." + url.QueryEscape(s.Database)
+}
+
 // envBackups lists a project's .env backups, oldest first: LocalSites' own folder, plus regular files
 // left in the project by versions before 1.2 (never links, which could point anywhere).
 func envBackups(path, backupDir string) []string {
@@ -148,7 +155,7 @@ func (e *Engine) ConnectDatabase(folder, database string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	backup := filepath.Join(dir, envBackupPrefix+time.Now().Format("20060102-150405"))
+	backup := filepath.Join(dir, envBackupName(s))
 	orig, err := os.ReadFile(info.File)
 	if err != nil {
 		return nil, err
@@ -197,8 +204,8 @@ func (e *Engine) ConnectDatabase(folder, database string) ([]string, error) {
 	return append(log, e.Apply()...), nil
 }
 
-// RestoreEnv undoes the last ConnectDatabase: restores the newest .env backup and switches the
-// project back to MAMP's MySQL.
+// RestoreEnv undoes LocalSites' last change to .env: restores the newest backup, and the MySQL server and
+// database the project used then.
 func (e *Engine) RestoreEnv(folder string) ([]string, error) {
 	s, err := e.site(folder)
 	if err != nil {
@@ -219,11 +226,25 @@ func (e *Engine) RestoreEnv(folder string) ([]string, error) {
 	if err := os.Remove(last); err != nil {
 		return nil, err
 	}
-	srv := config.DBMAMP
-	if err := e.UpdateSite(folder, SitePatch{DBServer: &srv}); err != nil {
-		return nil, err
+	srv, db := config.DBMAMP, s.Database                               // backups by versions before 1.11 don't say; connecting usually came from MAMP
+	if p := strings.SplitN(filepath.Base(last), ".", 5); len(p) == 5 { // "", env, localsites-backup-<time>, server, database
+		if srv = p[3]; srv == "" {
+			srv = s.DBServer
+		}
+		if db, err = url.QueryUnescape(p[4]); err != nil {
+			db = s.Database
+		}
 	}
-	return append([]string{folder + ": restored .env from " + filepath.Base(last) + " and switched back to MAMP's MySQL"}, e.Apply()...), nil
+	log := folder + ": restored .env"
+	if srv != s.DBServer || db != s.Database {
+		if err := e.UpdateSite(folder, SitePatch{DBServer: &srv, Database: &db}); err != nil {
+			return nil, err
+		}
+		if srv != s.DBServer && srv == config.DBMAMP {
+			log += " and switched back to MAMP's MySQL"
+		}
+	}
+	return append([]string{log}, e.Apply()...), nil
 }
 
 func (e *Engine) site(folder string) (SiteView, error) {
@@ -332,7 +353,7 @@ func (e *Engine) FixAppURL(folder string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	backup := filepath.Join(dir, envBackupPrefix+time.Now().Format("20060102-150405"))
+	backup := filepath.Join(dir, envBackupName(s))
 	bf, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err

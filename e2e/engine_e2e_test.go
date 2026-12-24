@@ -612,6 +612,10 @@ func TestSettingsAndEnvConnect(t *testing.T) {
 $e = parse_ini_file(__DIR__ . "/.env");
 $pdo = new PDO("mysql:host=" . $e["DB_HOST"] . ";dbname=" . $e["DB_NAME"], $e["DB_USER"], $e["DB_PASS"]);
 echo "db=" . $pdo->query("SELECT DATABASE()")->fetchColumn();`)
+		mamp := config.DBMAMP
+		if err := ev.e.UpdateSite("hello", engine.SitePatch{DBServer: &mamp}); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := ev.e.ConnectDatabase("hello", "shopdb"); err != nil {
 			t.Fatal(err)
 		}
@@ -632,8 +636,8 @@ echo "db=" . $pdo->query("SELECT DATABASE()")->fetchColumn();`)
 		if string(b) != original {
 			t.Fatalf("undo did not restore .env exactly:\n%s", b)
 		}
-		if s, _ := siteByFolder(ev.e, "hello"); s.DBServer != config.DBMAMP {
-			t.Fatalf("undo did not switch MySQL back: %s", s.DBServer)
+		if s, _ := siteByFolder(ev.e, "hello"); s.DBServer != config.DBMAMP || s.Database != "" {
+			t.Fatalf("undo did not switch MySQL back: %s %q", s.DBServer, s.Database)
 		}
 		if _, err := ev.e.ConnectDatabase("pubapp", "shopdb"); err == nil {
 			t.Fatal("connect without a .env must fail")

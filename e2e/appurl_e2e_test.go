@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"github.com/localsites/localsites/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,5 +64,8 @@ func TestAppURLFix(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(env); !strings.Contains(string(b), "http://localhost") {
 		t.Errorf("restore-env did not undo the fix:\n%s", b)
+	}
+	if s, _ := siteByFolder(ev.e, "localapp"); s.DBServer != config.DBLocalSites {
+		t.Errorf("undoing an APP_URL fix moved the project to another MySQL: %s", s.DBServer)
 	}
 }
