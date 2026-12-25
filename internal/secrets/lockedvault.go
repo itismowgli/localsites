@@ -60,6 +60,13 @@ func (l *lockedVault) Unlock(key []byte, fresh bool) error {
 	return nil
 }
 
+// Locked: reading a password now would wait for the app.
+func (l *lockedVault) Locked() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.v == nil && !l.movedBack
+}
+
 func (l *lockedVault) Lock() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

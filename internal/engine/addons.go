@@ -57,7 +57,10 @@ func (e *Engine) addonOptions(d addons.Def) (config.Addon, addons.Options) {
 	if d.ID == "memcached" && o.MemoryMB == 0 {
 		o.MemoryMB = 64
 	}
-	o.Password = e.addonSecret(d)
+	// An add-on that is off has no use for its password yet: waiting for the app to unlock it would hold up every project
+	if l, ok := e.Secrets.(interface{ Locked() bool }); a.Enabled || !ok || !l.Locked() {
+		o.Password = e.addonSecret(d)
+	}
 	return a, o
 }
 
@@ -302,10 +305,10 @@ func (e *Engine) applyAddons(add func(string, ...any)) []frontdoor.Route {
 
 // mailAdmin is the php_admin_value set that sends PHP's mail() to Mailpit while it is on.
 func (e *Engine) mailAdmin() map[string]string {
-	for _, v := range e.Addons() {
-		if v.ID == "mailpit" && v.Enabled && v.Installed {
-			return map[string]string{"sendmail_path": addons.SendmailPath(v.Binary, v.Port)}
-		}
+	d, _ := addons.Find("mailpit") // not Addons(): that asks for the other add-ons' passwords
+	a, o := e.addonOptions(d)
+	if bin, ok := d.Binary(); a.Enabled && ok {
+		return map[string]string{"sendmail_path": addons.SendmailPath(bin, o.Port)}
 	}
 	return nil
 }

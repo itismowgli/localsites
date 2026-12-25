@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/localsites/localsites/internal/addons"
+	"github.com/localsites/localsites/internal/config"
 	"github.com/localsites/localsites/internal/paths"
 	"github.com/localsites/localsites/internal/secrets"
 )
@@ -43,5 +44,42 @@ func TestUnreadablePasswordsAreNeverReplaced(t *testing.T) {
 	}
 	if r.sets != 0 {
 		t.Fatalf("%d writes after a refused read", r.sets)
+	}
+}
+
+type lockedSecrets struct{ asked []string }
+
+func (l *lockedSecrets) Locked() bool { return true }
+func (l *lockedSecrets) Get(k string) (string, error) {
+	l.asked = append(l.asked, k)
+	return "", secrets.ErrWaitingForApp
+}
+func (l *lockedSecrets) Set(string, string) error { return secrets.ErrWaitingForApp }
+func (l *lockedSecrets) Delete(string) error      { return secrets.ErrWaitingForApp }
+
+// Each read of a locked password waits 10 seconds, and projects start only after this.
+func TestLockedPasswordsDontHoldUpProjects(t *testing.T) {
+	t.Setenv("LOCALSITES_HOME", t.TempDir())
+	t.Setenv("LOCALSITES_SECRETS", "file")
+	e, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &lockedSecrets{}
+	e.Secrets = l
+	e.Addons()
+	if len(l.asked) != 0 {
+		t.Fatalf("add-ons that are off asked for %q", l.asked)
+	}
+	_ = e.Store.Update(func(c *config.Config) error {
+		c.Settings.Addons = map[string]*config.Addon{"postgres": {Enabled: true}, "mailpit": {Enabled: true}}
+		return nil
+	})
+	e.mailAdmin()
+	if len(l.asked) != 0 {
+		t.Fatalf("PHP's mail setting asked for %q", l.asked)
+	}
+	if e.Addons(); len(l.asked) != 1 {
+		t.Fatalf("PostgreSQL is on and needs its password; asked %q", l.asked)
 	}
 }
