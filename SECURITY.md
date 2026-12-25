@@ -84,6 +84,10 @@ for LocalSites. The signed Mac app doesn't allow that. The gate doesn't stop a p
 as you from reading your files, including the service token, so it raises the bar rather than isolating you from
 your own account.
 
+On Linux the running service's memory, which holds passwords and keys in use, can't be read by your other programs
+or end up in a crash dump. On the Mac the service trusts the system's certificates only, whatever certificate list
+the program that started it names, and never keeps passwords in a plain file outside a test sandbox.
+
 Logs that agents read through MCP, the CLI or the API have known secret values cut out and replaced with `[secret NAME]`: the environment variables saved in LocalSites, and values of secret-looking names (password, secret, token, key) in each project's `.env` and `.env.local`. Limits: values shorter than 8 characters stay, passwords in the keychain are not yet included, and an agent that reads the log file on disk directly is not stopped.
 
 ## Protected keys

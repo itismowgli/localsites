@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -27,8 +28,19 @@ import (
 	"github.com/localsites/localsites/internal/version"
 )
 
+// useSystemCertificates drops the variables with which whoever started the service could choose the certificates
+// it trusts (Go follows them on the Mac and Windows too since 1.27). Linux keeps them: some systems need them.
+func useSystemCertificates() {
+	if runtime.GOOS != "linux" {
+		os.Unsetenv("SSL_CERT_FILE")
+		os.Unsetenv("SSL_CERT_DIR")
+	}
+}
+
 // Run starts every service and serves the API until SIGINT/SIGTERM, then stops everything.
 func Run() error {
+	useSystemCertificates()
+	hideMemory()
 	if err := paths.Default().Ensure(); err != nil { // before anything is written there
 		return err
 	}

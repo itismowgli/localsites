@@ -49,8 +49,9 @@ func Keychain() (Store, error) {
 
 // New returns the best store for this platform. fallbackDir is used when no keychain exists.
 func New(fallbackDir string) Store {
-	// LOCALSITES_SECRETS=file forces the file store (tests, headless machines)
-	if runtime.GOOS == "darwin" && os.Getenv("LOCALSITES_SECRETS") != "file" {
+	// LOCALSITES_SECRETS=file forces the file store (tests, headless machines). On the Mac only for a sandbox:
+	// a program that starts the app with it must not get the person's passwords written to a plain file.
+	if runtime.GOOS == "darwin" && (os.Getenv("LOCALSITES_SECRETS") != "file" || os.Getenv("LOCALSITES_HOME") == "") {
 		if _, err := exec.LookPath("/usr/bin/security"); err == nil {
 			return macStore(fallbackDir)
 		}
