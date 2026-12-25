@@ -259,6 +259,7 @@ func (m *keyMask) close() {
 
 // maskWant: PHP's own socket behind the one the web server uses, and the values to mask.
 type maskWant struct {
+	keep   bool // leave this socket as it is: PHP didn't take its new settings
 	to     string
 	values map[string]string
 }
@@ -268,7 +269,7 @@ func (e *Engine) closeMasks(want map[string]maskWant) {
 	e.maskMu.Lock()
 	defer e.maskMu.Unlock()
 	for sock, m := range e.masks {
-		if _, ok := want[sock]; !ok || !exists(sock) {
+		if w, ok := want[sock]; !w.keep && (!ok || !exists(sock)) {
 			m.close()
 			delete(e.masks, sock)
 		}
@@ -282,6 +283,9 @@ func (e *Engine) openMasks(want map[string]maskWant) error {
 	defer e.maskMu.Unlock()
 	var errs error
 	for sock, w := range want {
+		if w.keep {
+			continue
+		}
 		forms := maskForms(w.values)
 		if m := e.masks[sock]; m != nil {
 			m.mu.Lock()

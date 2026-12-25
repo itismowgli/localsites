@@ -141,3 +141,56 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") echo md5(file_get_contents("php://inp
 		t.Fatalf("PHP still has it: %q", body)
 	}
 }
+
+// PHP refuses its new settings: it runs on as it was, so the site must keep the connection it has.
+func TestSiteAnswersWhenPHPRefusesSettings(t *testing.T) {
+	ev := setup(t)
+	const key = "FAKE_e2e_9876543210"
+	write(t, filepath.Join(ev.sites, "hello", "index.php"), `<?php $k = (string) getenv("STRIPE_SECRET"); echo strlen($k), "[", $k, "]";`)
+	write(t, filepath.Join(ev.sites, "hello", ".env"), "STRIPE_SECRET="+key+"\n")
+	ev.set("hello", engine.SitePatch{Enabled: on()})
+	confs, err := filepath.Glob(filepath.Join(ev.home, "generated", "php-fpm-*.conf"))
+	if err != nil || len(confs) == 0 {
+		t.Fatal(confs, err)
+	}
+	refuse := func(yes bool) {
+		mode := os.FileMode(0o600)
+		if yes {
+			mode = 0o400
+		}
+		for _, c := range confs {
+			if err := os.Chmod(c, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	answers := func(when, want string) {
+		t.Helper()
+		if code, body := ev.get("https://hello.test/"); code != 200 || body != want {
+			t.Fatalf("%s: %d %q, want %q", when, code, body, want)
+		}
+	}
+	none, masked := "0[]", fmt.Sprintf("%d[%s]", len(key), strings.Repeat("*", len(key)))
+	refuse(true)
+	_, err = ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false)
+	t.Log("protect:", err)
+	answers("first key protected", none)
+	refuse(false)
+	ev.e.Apply()
+	if err != nil { // it said no, so nothing was protected
+		if _, err := ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answers("PHP takes settings again", masked)
+	refuse(true)
+	_, err = ev.e.UnprotectEnv("hello", nil)
+	t.Log("put back:", err)
+	answers("last key put back", masked)
+	refuse(false)
+	if _, err := ev.e.UnprotectEnv("hello", nil); err != nil {
+		t.Log("put back again:", err)
+	}
+	ev.e.Apply()
+	answers("at the end", none)
+}

@@ -773,8 +773,9 @@ func (e *Engine) Apply() []string {
 	// PHP-FPM: one master per PHP version, one pool per site
 	byVer := map[string][]services.FPMPool{}
 	masks := map[string]maskWant{}
-	mailAdmin := e.mailAdmin()     // Mailpit on: PHP's mail() is delivered to it
-	xdebugVer := map[string]bool{} // PHP versions where a project wants Xdebug
+	webSocks := map[string][]string{} // per PHP version, the sockets the web server uses
+	mailAdmin := e.mailAdmin()        // Mailpit on: PHP's mail() is delivered to it
+	xdebugVer := map[string]bool{}    // PHP versions where a project wants Xdebug
 	for _, s := range sites {
 		if s.Enabled && s.ServedBy == "" && s.Runtime == "php" && !s.PHPMissing && s.Xdebug {
 			xdebugVer[s.PHP] = true
@@ -827,6 +828,7 @@ func (e *Engine) Apply() []string {
 			masks[sock] = maskWant{to: own, values: keys}
 			sock = own
 		}
+		webSocks[s.PHP] = append(webSocks[s.PHP], e.fpmSock(s.Folder))
 		byVer[s.PHP] = append(byVer[s.PHP], services.FPMPool{
 			Name: config.Slug(s.Folder), Socket: sock, MySQLSocket: e.mysqlSocketFor(s),
 			ErrorLog: filepath.Join(e.P.SiteLogs, fileKey(s.Folder)+"-php.log"), TmpDir: tmp, Overrides: mergeIni(cfg.Settings.PHPIni, s.PHPIni), Admin: admin, Secrets: keys,
@@ -859,16 +861,23 @@ func (e *Engine) Apply() []string {
 			}
 		}
 	}
-	e.closeMasks(masks)
+	// Every PHP version's settings are tested before any connection changes: where the test fails, PHP runs on
+	// as it was, so its projects keep the connection they have.
+	type fpmConf struct {
+		conf               string
+		text, pipe, before []byte
+	}
+	tested := map[string]fpmConf{}
 	for _, v := range runtime.PHPVersions() {
-		name := "php-" + v.Version
 		pools, need := byVer[v.Version]
 		if !need {
-			if e.Sup.Status(name).Running {
-				e.Sup.Stop(name, 5*time.Second)
-				add("Stopped PHP %s", v.Version)
-			}
 			continue
+		}
+		refused := func(format string, a ...any) {
+			add(format, a...)
+			for _, sock := range webSocks[v.Version] {
+				masks[sock] = maskWant{keep: true}
+			}
 		}
 		if goruntime.GOOS == "windows" { // no PHP-FPM: Apache starts php-cgi for each request, with the site's own php.ini
 			for _, p := range pools {
@@ -885,13 +894,13 @@ func (e *Engine) Apply() []string {
 		text, pipe := []byte(services.FPMConfig(v.Version, filepath.Join(e.P.Logs, "php-"+v.Version+"-fpm.log"), pools)), services.FPMSecrets(pools)
 		before, _ := os.ReadFile(conf)
 		if err := os.WriteFile(conf, text, 0o600); err != nil {
-			add("PHP %s: %v", v.Version, err)
+			refused("PHP %s: %v", v.Version, err)
 			continue
 		}
 		test := exec.Command(v.FPM, "-t", "-y", conf)
 		started, err := proc.WithPipe(test, pipe)
 		if err != nil {
-			add("PHP %s: %v", v.Version, err)
+			refused("PHP %s: %v", v.Version, err)
 			continue
 		}
 		out, err := test.CombinedOutput()
@@ -900,9 +909,26 @@ func (e *Engine) Apply() []string {
 			if len(before) > 0 { // what PHP runs with: a restart needs it, and the next Apply compares with it
 				_ = os.WriteFile(conf, before, 0o600)
 			}
-			add("PHP %s config error: %s", v.Version, lastLine(string(out)))
+			refused("PHP %s config error: %s", v.Version, lastLine(string(out)))
 			continue
 		}
+		tested[v.Version] = fpmConf{conf, text, pipe, before}
+	}
+	e.closeMasks(masks)
+	for _, v := range runtime.PHPVersions() {
+		name := "php-" + v.Version
+		if _, need := byVer[v.Version]; !need {
+			if e.Sup.Status(name).Running {
+				e.Sup.Stop(name, 5*time.Second)
+				add("Stopped PHP %s", v.Version)
+			}
+			continue
+		}
+		t, ok := tested[v.Version]
+		if !ok {
+			continue
+		}
+		conf, text, pipe, before := t.conf, t.text, t.pipe, t.before
 		fpmArgs := []string{"-F", "-y", conf}
 		if xdebugVer[v.Version] { // load Xdebug only in LocalSites' PHP, switched off except for projects that ask
 			if info := runtime.Info(v); !info.XdebugLoaded && info.XdebugFile != "" {
