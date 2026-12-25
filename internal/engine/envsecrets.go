@@ -472,8 +472,13 @@ func (e *Engine) ProtectEnv(folder string, names []string, clearCache bool) ([]s
 // applyKeys applies a change of keys. It returns the change's own lines (the first says what was done, the others
 // need the person's attention) and says when the site still runs with the keys it had.
 func (e *Engine) applyKeys(folder string, log []string) []string {
-	e.Apply()
+	applied := e.Apply()
 	if s, ok := e.siteByFolder(folder); ok {
+		for _, l := range applied { // only what is about these keys
+			if strings.HasPrefix(l, "Protected keys: ") || strings.HasPrefix(l, s.Name+" runs without its protected keys") || strings.HasPrefix(l, "PHP "+s.PHP+" failed to start") {
+				log = append(log, l)
+			}
+		}
 		if why, refused := e.phpRefused.Load(s.PHP); refused {
 			log = append(log, fmt.Sprintf("The site still runs with the keys it had, because PHP didn’t take its new settings (%s)", why))
 		}

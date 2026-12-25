@@ -196,7 +196,7 @@ func (e *Engine) UpdateSettings(p SettingsPatch) ([]string, error) {
 	if p.FrontDoor != nil {
 		switch *p.FrontDoor {
 		case "auto", "valet", "builtin":
-			if *p.FrontDoor != s.FrontDoor && e.ValetSwitch().To != "" { // ports and lookups must change hands too
+			if (*p.FrontDoor == "builtin") != (e.Front.Name() == "builtin") && e.ValetSwitch().To != "" { // ports and lookups must change hands too
 				bad("front_door", "Use the button in Settings, Domains & ports, to move between Laravel Valet and LocalSites")
 			}
 			s.FrontDoor = *p.FrontDoor

@@ -1474,9 +1474,9 @@ func TestNginxKnowsProjectAtOnce(t *testing.T) {
 					if res, err := ev.client.Get("https://pubapp.test/"); err != nil {
 						lost.Add(1)
 					} else {
-						_, _ = io.Copy(io.Discard, res.Body)
+						body, err := io.ReadAll(res.Body)
 						res.Body.Close()
-						if res.StatusCode != 200 {
+						if err != nil || res.StatusCode != 200 || !strings.Contains(string(body), "public-ok") {
 							lost.Add(1)
 						}
 					}

@@ -5,11 +5,16 @@ import (
 	"os/exec"
 	"strconv"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestHideMemory(t *testing.T) {
 	if os.Getenv("HIDE_MEMORY_CHILD") == "1" {
 		hideMemory()
+		if d, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0); err != nil || d != 0 {
+			t.Error("the service's memory can be read:", d, err)
+		}
 		if _, err := os.Executable(); err != nil {
 			t.Error(err)
 		}

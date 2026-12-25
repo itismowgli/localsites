@@ -182,7 +182,9 @@ echo RESTORED`
 
 const useValetScript = `res="$1/$2"; dir=$3; old=$4; shift 4
 rm -f "$dir/wait"
+n=0; while [ "$(head -c 3 "$dir/answer" 2>/dev/null)" != yes ] && [ $n -lt 240 ]; do n=$((n+1)); sleep 0.5; done
 n=0; while nc -z 127.0.0.1 80 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.5; done
+if nc -z 127.0.0.1 80 2>/dev/null; then echo RESTORED; exit 0; fi # not Valet's: LocalSites or another program still has it
 for j in "$@"; do launchctl enable "system/$j"; launchctl bootstrap system "/Library/LaunchDaemons/$j.plist"; done
 n=0; until nc -z 127.0.0.1 80 2>/dev/null || [ $n -ge 30 ]; do n=$((n+1)); sleep 0.5; done
 if nc -z 127.0.0.1 80 2>/dev/null; then
@@ -364,6 +366,7 @@ func (e *Engine) switchToValet(dir string) ([]string, error) {
 			if b, ok := e.Front.(*frontdoor.Builtin); ok {
 				b.Stop()
 			}
+			_ = os.WriteFile(filepath.Join(dir, "answer"), []byte("yes"), 0o600)
 		})
 	switched := err == nil && strings.Contains(out, "SWITCHED")
 	if switched {

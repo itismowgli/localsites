@@ -86,8 +86,13 @@ func runOwn(t *testing.T, mac, answer string, pid int, trust string) (string, st
 }
 
 func TestSwitchScriptPutsValetBack(t *testing.T) {
-	gone := exec.Command("/usr/bin/true")
-	_ = gone.Run()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the scripts are for macOS")
+	}
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		answer, trust string
 		pid           int
@@ -138,7 +143,9 @@ func TestSwitchBackScript(t *testing.T) {
 		if broken {
 			_ = os.WriteFile(filepath.Join(mac, "broken"), nil, 0o600)
 		}
-		out, err := withRoot(dir, "", useValetScript, []string{res, "test", dir, valetResolver, "sh.brew.nginx"}, func() {})
+		out, err := withRoot(dir, "", useValetScript, []string{res, "test", dir, valetResolver, "sh.brew.nginx"}, func() {
+			_ = os.WriteFile(filepath.Join(dir, "answer"), []byte("yes"), 0o600)
+		})
 		if err != nil {
 			t.Fatal(err, out)
 		}
@@ -275,6 +282,19 @@ func TestSwitchTrustsForThePersonWhenRootMayNot(t *testing.T) {
 	trustForUser = func(context.Context, string, string) error { asked++; return nil }
 	if _, err := e.SwitchFrontDoor("localsites"); err != nil || asked != 1 {
 		t.Fatal(err, asked)
+	}
+}
+
+func TestSwitchBackScriptWithPortTaken(t *testing.T) {
+	mac := fakeMac(t) // its port 80 answers from the start, as when LocalSites didn't stop
+	(&Engine{}).testSwitch(t, mac)
+	dir := t.TempDir()
+	out, err := withRoot(dir, "", useValetScript, []string{filepath.Join(mac, "resolver"), "test", dir, valetResolver, "sh.brew.nginx"}, func() {
+		_ = os.WriteFile(filepath.Join(dir, "answer"), []byte("yes"), 0o600)
+	})
+	calls, _ := os.ReadFile(filepath.Join(mac, "calls"))
+	if err != nil || strings.Contains(out, "SWITCHED") || strings.Contains(string(calls), "launchctl") {
+		t.Fatalf("%v %q\n%s", err, out, calls)
 	}
 }
 
