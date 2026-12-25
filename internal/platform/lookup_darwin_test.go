@@ -25,7 +25,7 @@ func TestLookupOutside(t *testing.T) {
 	if _, err := net.LookupHost("nothing-here.invalid"); !errors.As(err, &none) || !none.IsNotFound {
 		t.Fatalf("a name that doesn't exist: %v", err)
 	}
-	if took := time.Since(start); took > 8*time.Second {
+	if took := time.Since(start); took > 4*time.Second {
 		t.Fatalf("a missing name took %v", took)
 	}
 	addrs, err := askTool(t.Context(), "localhost") // not from the hosts file, which Go reads itself

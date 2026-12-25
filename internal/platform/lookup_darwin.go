@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -46,16 +47,18 @@ func (c *toolConn) Write(q []byte) (int, error) {
 		ctx, cancel = context.WithDeadline(ctx, c.until)
 		defer cancel()
 	}
-	host := strings.TrimSuffix(ask.Name.String(), ".")
-	local := strings.HasSuffix(strings.ToLower(host), ".local")
-	if local { // Go also tries a missing name with ".local" added: without this, four waits of 5 seconds
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
+	host := strings.ToLower(strings.TrimSuffix(ask.Name.String(), "."))
+	addrs, err := []netip.Addr(nil), error(nil)
+	if !searched(host) {
+		addrs, err = askTool(ctx, host)
 	}
-	addrs, err := askTool(ctx, host)
-	if err != nil && !(local && errors.Is(err, os.ErrDeadlineExceeded)) {
+	// nobody on the network says "no" to a .local name: silence until the limit is how macOS finds it missing too
+	if err != nil && !(strings.HasSuffix(host, ".local") && errors.Is(err, os.ErrDeadlineExceeded)) {
 		return 0, err
+	}
+	if len(addrs) == 0 && strings.Contains(host, ".") {
+		missing.Store(host, true)
+		time.AfterFunc(time.Second, func() { missing.Delete(host) })
 	}
 	if len(addrs) == 0 {
 		r.RCode = dnsmessage.RCodeNameError
@@ -93,6 +96,21 @@ func (c *toolConn) RemoteAddr() net.Addr                      { return &net.UDPA
 func (c *toolConn) SetDeadline(t time.Time) error             { c.until = t; return nil }
 func (c *toolConn) SetReadDeadline(time.Time) error           { return nil }
 func (c *toolConn) SetWriteDeadline(time.Time) error          { return nil }
+
+// missing holds names found missing in the last second. Go then tries them again with this Mac's own domain added
+// (often ".local", where each try waits 5 seconds); macOS already did its own search, so those are missing as well.
+var missing sync.Map
+
+func searched(host string) bool {
+	for i, c := range host {
+		if c == '.' {
+			if _, ok := missing.Load(host[:i]); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func askTool(ctx context.Context, host string) ([]netip.Addr, error) {
 	out, err := exec.CommandContext(ctx, "/usr/bin/dscacheutil", "-q", "host", "-a", "name", host).Output()
