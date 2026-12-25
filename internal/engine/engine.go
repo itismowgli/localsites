@@ -74,6 +74,7 @@ type Engine struct {
 	autoLast    map[string]autoBackupDone
 	wtMu        sync.Mutex // one worktree is made or forgotten at a time: its folder and its saved entry belong together
 	applyMu     sync.Mutex
+	phpRefused  sync.Map          // PHP version → why it didn't take its new settings at the last Apply
 	switchMu    sync.Mutex        // one move between Valet and the built-in front door at a time
 	lastRoutes  []frontdoor.Route // front door routes from the last apply
 	mysqlMu     sync.Mutex        // MySQL setup must never run twice at once (it generates the root password)
@@ -876,8 +877,10 @@ func (e *Engine) Apply() []string {
 		if !need {
 			continue
 		}
+		e.phpRefused.Delete(v.Version)
 		refused := func(format string, a ...any) {
 			add(format, a...)
+			e.phpRefused.Store(v.Version, fmt.Sprintf(format, a...))
 			for _, sock := range webSocks[v.Version] {
 				masks[sock] = maskWant{keep: true}
 			}

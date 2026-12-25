@@ -1485,7 +1485,7 @@ async function keysLoad(folder, force) {
 }
 async function keysChange(folder, method, params) {
   const r = await act(() => bridge.call(method, { folder, ...params }), 'Keys');
-  if (r) toast(r.log[0]);
+  if (r) { toast(r.log[0]); for (const l of r.log.slice(1)) toast(l, 'warn'); }
   await act(loadSites); await keysLoad(folder, true); renderDetail();
 }
 async function keyReplace(folder, name) {

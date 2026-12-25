@@ -466,7 +466,19 @@ func (e *Engine) ProtectEnv(folder string, names []string, clearCache bool) ([]s
 			log = append(log, "Laravel’s config cache still holds these keys: "+err.Error())
 		}
 	}
-	return append(log, e.Apply()...), nil
+	return e.applyKeys(folder, log), nil
+}
+
+// applyKeys applies a change of keys. It returns the change's own lines (the first says what was done, the others
+// need the person's attention) and says when the site still runs with the keys it had.
+func (e *Engine) applyKeys(folder string, log []string) []string {
+	e.Apply()
+	if s, ok := e.siteByFolder(folder); ok {
+		if why, refused := e.phpRefused.Load(s.PHP); refused {
+			log = append(log, fmt.Sprintf("The site still runs with the keys it had, because PHP didn’t take its new settings (%s)", why))
+		}
+	}
+	return log
 }
 
 // UnprotectEnv puts the original lines back (all of them when names is empty). A value typed into .env since then stays.
@@ -475,7 +487,7 @@ func (e *Engine) UnprotectEnv(folder string, names []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(log, e.Apply()...), nil
+	return e.applyKeys(folder, log), nil
 }
 
 func (e *Engine) unprotectEnv(folder string, names []string) ([]string, error) {
@@ -579,7 +591,7 @@ func (e *Engine) ReplaceEnvKey(folder, name, value string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(log, e.Apply()...), nil
+	return e.applyKeys(folder, log), nil
 }
 
 // protectedValues are the values to hand to a project's PHP. A value typed into .env wins, and code from a pull

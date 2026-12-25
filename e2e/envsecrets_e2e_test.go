@@ -172,14 +172,16 @@ func TestSiteAnswersWhenPHPRefusesSettings(t *testing.T) {
 	}
 	none, masked := "0[]", fmt.Sprintf("%d[%s]", len(key), strings.Repeat("*", len(key)))
 	refuse(true)
-	_, err = ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false)
-	t.Log("protect:", err)
+	log, err := ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false)
+	if err == nil && !strings.Contains(strings.Join(log, "\n"), "still runs with the keys it had") {
+		t.Errorf("doesn't say that PHP refused: %q", log)
+	}
 	answers("first key protected", none)
 	refuse(false)
 	ev.e.Apply()
 	if err != nil { // it said no, so nothing was protected
-		if _, err := ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false); err != nil {
-			t.Fatal(err)
+		if log, err = ev.e.ProtectEnv("hello", []string{"STRIPE_SECRET"}, false); err != nil || len(log) != 1 {
+			t.Fatal(log, err)
 		}
 	}
 	answers("PHP takes settings again", masked)
