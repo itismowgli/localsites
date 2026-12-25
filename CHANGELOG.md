@@ -19,6 +19,8 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 ### Security
 
 - Linux: other programs of the same user can't read the LocalSites service's memory, where protected keys pass through
+- Mac and Windows: a program that starts LocalSites can no longer choose which certificates it trusts
+- Setting up .test addresses: a program running as you can't swap the files that are installed with your password
 
 ## 1.11.0 (2026-12-25): Keys out of AI agents' reach
 
