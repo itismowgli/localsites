@@ -16,6 +16,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 - When PHP refuses a project's new settings, the site keeps answering with the old ones instead of showing an error
 - Projects on Nginx open at once after a settings change; before, some requests in the first moment got the wrong page
 - Mac: while your saved passwords are still locked, projects start at once; before, they could wait 20 seconds or more
+- Mac with a VPN or network filter installed: helper programs that LocalSites starts could get stuck and keep the processor busy for hours. LocalSites no longer loads the part of macOS where they got stuck
 
 ### Security
 

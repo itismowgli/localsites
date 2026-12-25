@@ -21,6 +21,7 @@ import (
 	"github.com/localsites/localsites/internal/notices"
 	"github.com/localsites/localsites/internal/notify"
 	"github.com/localsites/localsites/internal/paths"
+	"github.com/localsites/localsites/internal/platform"
 	"github.com/localsites/localsites/internal/problems"
 	"github.com/localsites/localsites/internal/proc"
 	"github.com/localsites/localsites/internal/terminal"
@@ -41,6 +42,7 @@ func useSystemCertificates() {
 func Run() error {
 	useSystemCertificates()
 	hideMemory()
+	platform.LookupOutside()
 	if err := paths.Default().Ensure(); err != nil { // before anything is written there
 		return err
 	}

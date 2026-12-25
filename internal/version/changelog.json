@@ -9,6 +9,7 @@
       "When PHP refuses a project's new settings, the site keeps answering with the old ones instead of showing an error",
       "Projects on Nginx open at once after a settings change; before, some requests in the first moment got the wrong page",
       "Mac: while your saved passwords are still locked, projects start at once; before, they could wait 20 seconds or more",
+      "Mac with a VPN or network filter installed: helper programs that LocalSites starts could get stuck and keep the processor busy for hours. LocalSites no longer loads the part of macOS where they got stuck",
       "Linux: other programs of the same user can't read the LocalSites service's memory, where protected keys pass through",
       "Mac and Windows: a program that starts LocalSites can no longer choose which certificates it trusts",
       "Setting up .test addresses: a program running as you can't swap the files that are installed with your password"
@@ -16,6 +17,7 @@
     "kinds": [
       "new",
       "new",
+      "fixed",
       "fixed",
       "fixed",
       "fixed",
