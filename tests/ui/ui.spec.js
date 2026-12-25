@@ -2671,7 +2671,7 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'path:/opt/tool', allowed: false }]);
   await expect(rows.nth(1)).toContainText('Denied');
   await rows.nth(2).locator('[data-cnallow]').click(); // Allow
-  await expect(rows.nth(2)).toContainText('Allowed');
+  await expect(rows.nth(2).locator('[data-cnlook]')).toHaveCount(1);
   await rows.nth(0).locator('[data-cnsecrets]').evaluate(el => el.closest('label').click());
   await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'mac:T1:com.cursor', secrets: false }]);
   await rows.nth(0).locator('[data-cnforget]').click();
