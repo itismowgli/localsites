@@ -128,7 +128,7 @@ func TestSensitiveNeedsSecretsPermission(t *testing.T) {
 		t.Error("secrets handed over after a denial")
 	}
 	yes := true
-	if err := s.conn().update(unknownProg.ID, nil, &yes); err != nil {
+	if err := s.conn().update(unknownProg.ID, nil, &yes, nil); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -163,6 +163,36 @@ func TestConnectorsArePersonOnly(t *testing.T) {
 		if code != 200 || !strings.Contains(out, "path:/opt/tool") {
 			t.Errorf("app can't list: %d %s", code, out)
 		}
+	}
+}
+
+func TestOnlyLookRefusesEveryChange(t *testing.T) {
+	s := gateServer(t)
+	_ = s.conn().decide(unknownProg, true)
+	yes, no := true, false
+	if err := s.conn().update(unknownProg.ID, nil, nil, &yes); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range Methods {
+		if !m.Mutates && m.Name != "open" && m.Name != "db.open_in" {
+			continue
+		}
+		if code, out := gatedCall(s, unknownProg, "mcp", m.Name, `{"look":false}`); code == 200 || !strings.Contains(out, "may only look") {
+			t.Errorf("%s: %d %s", m.Name, code, out)
+		}
+	}
+	if n := len(s.pending.list()); n != 0 {
+		t.Errorf("%d requests wait for an answer", n)
+	}
+	if code, out := gatedCall(s, unknownProg, "mcp", "approvals.grants", `{}`); code != 200 {
+		t.Errorf("may not look: %s", out)
+	}
+	if rec, _ := s.conn().get(unknownProg.ID); !rec.Look {
+		t.Error("the program changed its own right")
+	}
+	_ = s.conn().update(unknownProg.ID, nil, nil, &no)
+	if _, out := gatedCall(s, unknownProg, "mcp", "domains.switch", `{}`); strings.Contains(out, "may only look") {
+		t.Error("still refused after the person allowed changes")
 	}
 }
 

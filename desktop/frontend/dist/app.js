@@ -4553,6 +4553,11 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'tsHue') setLook({ hue: +e.target.value }, false);
   if (e.target.id === 'tsRad') setLook({ radius: +e.target.value }, false);
 });
+document.addEventListener('change', async (e) => {
+  const id = e.target.dataset?.cnlook;
+  if (!id) return;
+  await act(() => bridge.call('connectors.update', { id, look: !!e.target.value }), 'Connections'); await loadConns(); renderView();
+});
 document.addEventListener('change', (e) => { if (e.target.id === 'tsHue' || e.target.id === 'tsRad') renderView(); });
 
 /* --- AI agents: one list of agent apps, searchable, each a row with its config file and one action --- */
@@ -4613,7 +4618,7 @@ async function loadConns() {
   try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; }
   try { S.connsChanged = (await bridge.call('connectors.changed'))?.at || ''; } catch (_) { S.connsChanged = ''; }
 }
-const cnWhat = (c) => c.allowed ? 'Allowed' : 'Denied'; // passwords: the switch beside it says so
+const cnWhat = (c) => !c.allowed ? 'Denied' : `<select class="input sm" data-cnlook="${esc(c.id)}" aria-label="What ${esc(c.name)} may do" title="Risky changes still ask you each time">${[['', 'Can make changes'], ['1', 'Can only look']].map(([v, l]) => `<option value="${v}" ${!!v === !!c.look ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
 function connectionsPage() {
   if (!S.conns) { act(async () => { await loadConns(); if (cur().view === 'settings') renderView(); }); return '<h2>Connections</h2><span class="skeleton" style="width:40%"></span>'; }
   const used = (c) => c.last_used && new Date(c.last_used).getFullYear() > 2000 ? ago(c.last_used) : 'not used yet';

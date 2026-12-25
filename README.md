@@ -189,7 +189,7 @@ resources and ready-made prompts to diagnose a project.
 
 - **No unknown program gets in.** A program LocalSites hasn't seen before waits until you allow it in the app.
   LocalSites names it by the app that started it, checked by its code signature on macOS, not by what it says it is.
-  Passwords go only to programs you allow, and Settings → Connections lists every program with Allow, Deny and Forget
+  Passwords go only to programs you allow, and Settings → Connections lists every program with Allow, Deny, Forget and "Can only look"
 - Read-only tools run freely
 - **Risky tools wait for you**: stopping services, sharing a site, saving data edits, emptying a cache,
   exporting or importing a database, editing a project's `.env`, committing or pushing, starting a project, and setting a start command or environment

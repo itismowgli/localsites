@@ -332,7 +332,7 @@ var Methods = []Method{
 	{Name: "approvals.grants", Description: "Active 10-minute approvals: which caller may repeat which action on which project, and until when"},
 	{Name: "approvals.revoke", Description: "End a 10-minute approval early (the app only)", Params: []Param{{Name: "id", Type: "string", Required: true}}},
 	{Name: "connectors.list", Description: "Programs that have asked to use LocalSites, and whether each is allowed (the app only)"},
-	{Name: "connectors.update", Description: "Allow or deny a program, or let it read secrets without asking each time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allowed", Type: "boolean"}, {Name: "secrets", Type: "boolean"}}},
+	{Name: "connectors.update", Description: "Allow or deny a program, let it read secrets without asking each time, or let it only look (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}, {Name: "allowed", Type: "boolean"}, {Name: "secrets", Type: "boolean"}, {Name: "look", Type: "boolean"}}},
 	{Name: "connectors.remove", Description: "Forget a program, so it asks again next time (the app only)", Mutates: true, Params: []Param{{Name: "id", Type: "string", Required: true}}},
 	{Name: "connectors.changed", Description: "When LocalSites last found this list changed by something else and emptied it (the app only)"},
 	{Name: "connectors.reset", Description: "Forget every program, so each asks again next time (the app only)", Mutates: true},
@@ -476,6 +476,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case gateErr != nil:
 		err = gateErr
+	case gated && rec.Look && (!known || m.Mutates || method == "open" || method == "db.open_in"): // the last two start a program
+		err = fmt.Errorf("%s may only look, so LocalSites didn't do this and didn't ask. The person using LocalSites can change that in Settings → Connections", rec.Name)
 	case method == "connections.allow":
 		err = errors.New("this isn't a request: LocalSites asks it by itself when a new program connects")
 	case method == "connectors.list" || method == "connectors.update" || method == "connectors.remove" || method == "connectors.reset" || method == "connectors.changed":
@@ -487,6 +489,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			ID      string `json:"id"`
 			Allowed *bool  `json:"allowed"`
 			Secrets *bool  `json:"secrets"`
+			Look    *bool  `json:"look"`
 		}
 		_ = json.Unmarshal(body, &d)
 		switch method {
@@ -495,7 +498,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		case "connectors.changed":
 			res = map[string]any{"at": s.conn().changedAt()}
 		case "connectors.update":
-			err = s.conn().update(d.ID, d.Allowed, d.Secrets)
+			err = s.conn().update(d.ID, d.Allowed, d.Secrets, d.Look)
 			res = map[string]any{"ok": err == nil}
 		case "connectors.reset":
 			err = s.conn().reset()

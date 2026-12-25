@@ -56,7 +56,8 @@ macOS a signed program is named by its developer team and app ID, checked agains
 else is named by its path. A program seen for the first time gets one Allow or Deny card in the app, and the
 answer is kept in an owner-only file. Settings → Connections lists every program, whether it was verified, and
 when it last connected, with Allow, Deny, Passwords, Forget and Reset. Methods that reveal passwords need that
-program's Passwords switch, or an approval each time. A caller whose program can't be found is asked every time.
+program's Passwords switch, or an approval each time. A program set to "Can only look" is refused everything
+that changes something, and can't ask for it. A caller whose program can't be found is asked every time.
 
 On Windows there is no app yet, and on Linux the app may not be open (a terminal, an ssh session or a CI runner has
 no app). There the question is asked in the terminal: a program seen for the first time is turned away at once and

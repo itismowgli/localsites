@@ -2650,10 +2650,9 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Cursor');
   await expect(rows.nth(0)).toContainText('verified');
-  await expect(rows.nth(0)).toContainText('Allowed');
+  await expect(rows.nth(0).locator('[data-cnlook]')).toHaveValue('');
   await expect(rows.nth(0)).not.toContainText('with passwords');
   await expect(rows.nth(1)).toContainText('not verified');
-  await expect(rows.nth(1)).toContainText('Allowed');
   await expect(rows.nth(1)).not.toContainText('with passwords');
   await expect(rows.nth(2)).toContainText('Denied');
   await expect(rows.nth(2).locator('[data-cnsecrets]')).toHaveCount(0); // passwords only for allowed ones
@@ -2666,6 +2665,8 @@ test('Settings → Connections: rows, Allow/Deny, Passwords, Forget, Reset; the 
     expect(Math.abs(b.x + b.width - (page_.x + page_.width - 32)), `row ${i} ends at the page's right edge`).toBeLessThanOrEqual(2);
   }
   await snap(page, 'settings-connections', pg);
+  await rows.nth(1).locator('[data-cnlook]').selectOption({ label: 'Can only look' });
+  await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'path:/opt/tool', look: true }]);
   await rows.nth(1).locator('[data-cnallow]').click(); // Deny
   await expect.poll(() => calls.at(-1)).toEqual(['update', { id: 'path:/opt/tool', allowed: false }]);
   await expect(rows.nth(1)).toContainText('Denied');

@@ -9,6 +9,7 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 ### New
 
 - Mac with Valet: LocalSites can take over the .test addresses with its own web server and certificate, and give them back, with one button in Settings under Domains & ports. If a running project doesn't open afterwards, Valet is put back by itself
+- Let an AI app only look: in Settings, Connections, choose "Can only look" and LocalSites refuses everything that changes something, without asking you
 
 ### Fixed
 

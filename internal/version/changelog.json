@@ -5,11 +5,13 @@
     "title": "Your own addresses, without Valet",
     "items": [
       "Mac with Valet: LocalSites can take over the .test addresses with its own web server and certificate, and give them back, with one button in Settings under Domains & ports. If a running project doesn't open afterwards, Valet is put back by itself",
+      "Let an AI app only look: in Settings, Connections, choose \"Can only look\" and LocalSites refuses everything that changes something, without asking you",
       "When PHP refuses a project's new settings, the site keeps answering with the old ones instead of showing an error",
       "Projects on Nginx open at once after a settings change; before, some requests in the first moment got the wrong page",
       "Linux: other programs of the same user can't read the LocalSites service's memory, where protected keys pass through"
     ],
     "kinds": [
+      "new",
       "new",
       "fixed",
       "fixed",

@@ -25,6 +25,7 @@ type Connector struct {
 	Verified bool      `json:"verified"`
 	Allowed  bool      `json:"allowed"` // false: denied
 	Secrets  bool      `json:"secrets"` // may read passwords and other secrets without asking each time
+	Look     bool      `json:"look"`    // may only look: requests that change something are refused, not asked
 	Added    time.Time `json:"added"`
 	LastUsed time.Time `json:"last_used"`
 }
@@ -264,7 +265,7 @@ func (c *connectors) decide(who Caller, allowed bool) error {
 	return c.save()
 }
 
-func (c *connectors) update(id string, allowed, secrets *bool) error {
+func (c *connectors) update(id string, allowed, secrets, look *bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.load(); err != nil {
@@ -279,6 +280,9 @@ func (c *connectors) update(id string, allowed, secrets *bool) error {
 	}
 	if secrets != nil {
 		it.Secrets = *secrets
+	}
+	if look != nil {
+		it.Look = *look
 	}
 	return c.save()
 }
