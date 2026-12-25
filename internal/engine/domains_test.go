@@ -119,7 +119,7 @@ func TestDomainsOnLinux(t *testing.T) {
 	if !ok || !it.steps[0].domains.ports || it.steps[0].domains.trust || !strings.Contains(it.Why, "ports 80 and 443") {
 		t.Fatalf("ports only: %+v %v", it.SetupItem, ok)
 	}
-	script, args := domainsCommand(*it.steps[0].domains, "/tmp/x")
+	script, args := domainsCommand(*it.steps[0].domains, "/tmp/x", ca)
 	if script != linuxDomainsScript || strings.Join(args, " ") != "/tmp/x "+ca+" 0 0 1 80" {
 		t.Fatalf("linux args = %q", args)
 	}
@@ -127,7 +127,7 @@ func TestDomainsOnLinux(t *testing.T) {
 	if _, ok := domainsItem(d); ok {
 		t.Fatal("all set: no item")
 	}
-	_, args = domainsCommand(domainsStep{goos: "darwin", resolver: true, trust: true, tld: "test", caFile: "/ca.crt"}, "/tmp/y")
+	_, args = domainsCommand(domainsStep{goos: "darwin", resolver: true, trust: true, tld: "test", caFile: "/ca.crt"}, "/tmp/y", "/ca.crt")
 	if strings.Join(args, " ") != "/tmp/y test /ca.crt 1 1" {
 		t.Fatalf("mac args = %q", args)
 	}

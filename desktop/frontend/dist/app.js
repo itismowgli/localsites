@@ -4592,14 +4592,14 @@ async function switchValet(to) {
   const tld = esc(S.settings.tld), them = v.served === 1 ? 'it' : 'each one';
   const items = to === 'localsites' ? [
     'macOS asks for your password. Some Macs ask a second time, to trust the certificate.',
-    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for a few seconds.` : '',
+    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for up to a minute.` : '',
     v.served ? `${plural(v.served, 'project')} that Valet serves ${v.served === 1 ? 'stays' : 'stay'} off until you switch ${them} on.${v.valet_down ? ' They don’t open now either, because Valet’s PHP isn’t running.' : ''}` : '',
     v.valet_only.length ? `These addresses belong to no project here and stop opening: ${v.valet_only.map(esc).join(', ')}.` : '',
     'If a running project doesn’t open afterwards, Valet takes over again by itself.',
     'Valet’s own files don’t change, and you can go back here.',
   ] : [
     'macOS asks for your password.',
-    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for a few seconds.` : '',
+    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for up to a minute.` : '',
     'If Valet’s web server doesn’t start, LocalSites keeps serving them.',
   ];
   const ok = await dialog(`<h3>${to === 'valet' ? 'Go back to Laravel Valet?' : 'Use LocalSites instead of Valet?'}</h3>

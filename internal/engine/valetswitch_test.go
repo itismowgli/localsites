@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -42,10 +43,11 @@ bootout) rm -f "`+dir+`/nginx";; bootstrap) [ ! -f "`+dir+`/disabled" ] && [ ! -
 
 func (e *Engine) testSwitch(t *testing.T, mac string) {
 	t.Helper()
-	oldAdmin, oldJobs, oldAsk, oldTrust, oldUser, oldRes, oldCheck := runAdmin, loadedNginxJobs, askAddress, caTrusted, trustForUser, resolverDir, switchCheck
+	oldAdmin, oldJobs, oldAsk, oldTrust, oldUser, oldRes, oldCheck, oldPortsWait := runAdmin, loadedNginxJobs, askAddress, caTrusted, trustForUser, resolverDir, switchCheck, switchPorts
 	t.Cleanup(func() {
-		runAdmin, loadedNginxJobs, askAddress, caTrusted, trustForUser, resolverDir, switchCheck = oldAdmin, oldJobs, oldAsk, oldTrust, oldUser, oldRes, oldCheck
+		runAdmin, loadedNginxJobs, askAddress, caTrusted, trustForUser, resolverDir, switchCheck, switchPorts = oldAdmin, oldJobs, oldAsk, oldTrust, oldUser, oldRes, oldCheck, oldPortsWait
 	})
+	switchPorts = 2 * time.Second
 	resolverDir, switchCheck = filepath.Join(mac, "resolver"), 300*time.Millisecond
 	loadedNginxJobs = func() []string { return []string{"sh.brew.nginx"} }
 	caTrusted = func(string) bool { return false }
@@ -68,9 +70,7 @@ func runOwn(t *testing.T, mac, answer string, pid int, trust string) (string, st
 	res, dir := filepath.Join(mac, "resolver"), t.TempDir()
 	_ = os.MkdirAll(res, 0o755)
 	_ = os.WriteFile(filepath.Join(res, "test"), []byte(valetResolver), 0o644)
-	newRes := filepath.Join(dir, "new")
-	_ = os.WriteFile(newRes, []byte(resolverContent(5354)), 0o600)
-	out, err := withRoot(t.Context(), dir, "", useLocalSitesScript, []string{res, "test", dir, strconv.Itoa(pid), newRes, "/ca.crt", trust, "sh.brew.nginx"}, func() {
+	out, err := withRoot(dir, "", useLocalSitesScript, []string{res, "test", dir, strconv.Itoa(pid), resolverContent(5354), "CERT", trust, "sh.brew.nginx"}, func() {
 		if pid == os.Getpid() && (has(filepath.Join(mac, "nginx")) || !has(filepath.Join(mac, "disabled")) || !resolverOK("darwin", "test", 5354)) {
 			t.Error("LocalSites' turn, but Valet still has the addresses")
 		}
@@ -118,7 +118,7 @@ func TestSwitchScriptStopsWithoutTrust(t *testing.T) {
 	(&Engine{}).testSwitch(t, mac)
 	_ = os.WriteFile(filepath.Join(mac, "no-trust"), nil, 0o600)
 	dir := t.TempDir()
-	out, err := withRoot(t.Context(), dir, "", useLocalSitesScript, []string{filepath.Join(mac, "resolver"), "test", dir, "1", "/new", "/ca.crt", "1", "sh.brew.nginx"},
+	out, err := withRoot(dir, "", useLocalSitesScript, []string{filepath.Join(mac, "resolver"), "test", dir, "1", "/new", "/ca.crt", "1", "sh.brew.nginx"},
 		func() { t.Error("went on without a trusted certificate") })
 	calls, _ := os.ReadFile(filepath.Join(mac, "calls"))
 	if err != nil || !strings.Contains(out, "TRUST-FAILED") || strings.Contains(string(calls), "launchctl") {
@@ -133,14 +133,12 @@ func TestSwitchBackScript(t *testing.T) {
 		res, dir := filepath.Join(mac, "resolver"), t.TempDir()
 		_ = os.MkdirAll(res, 0o755)
 		_ = os.WriteFile(filepath.Join(res, "test"), []byte(resolverContent(5354)), 0o644)
-		old := filepath.Join(dir, "old")
-		_ = os.WriteFile(old, []byte(valetResolver), 0o600)
 		_ = os.Remove(filepath.Join(mac, "nginx"))
 		_ = os.WriteFile(filepath.Join(mac, "disabled"), nil, 0o600)
 		if broken {
 			_ = os.WriteFile(filepath.Join(mac, "broken"), nil, 0o600)
 		}
-		out, err := withRoot(t.Context(), dir, "", useValetScript, []string{res, "test", dir, old, "sh.brew.nginx"}, func() {})
+		out, err := withRoot(dir, "", useValetScript, []string{res, "test", dir, valetResolver, "sh.brew.nginx"}, func() {})
 		if err != nil {
 			t.Fatal(err, out)
 		}
@@ -153,7 +151,12 @@ func TestSwitchBackScript(t *testing.T) {
 // valetEngine is an engine on a Mac with Valet, whose own front door gets free high ports.
 func valetEngine(t *testing.T, mac string) *Engine {
 	t.Helper()
-	t.Setenv("LOCALSITES_HOME", t.TempDir())
+	home, err := os.MkdirTemp("/tmp", "lsv") // short: socket paths have a limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("LOCALSITES_HOME", home)
 	t.Setenv("LOCALSITES_SECRETS", "file")
 	oldFind, oldPorts := findValet, webPorts
 	t.Cleanup(func() { findValet, webPorts = oldFind, oldPorts })
@@ -242,6 +245,28 @@ func TestSwitchFailureLeavesValetInCharge(t *testing.T) {
 	}
 }
 
+func TestSwitchWaitsForThePorts(t *testing.T) {
+	mac := fakeMac(t)
+	e := valetEngine(t, mac)
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", webPorts[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(1500*time.Millisecond, func() { l.Close() }) // macOS holds the ports for a while after nginx stops
+	if _, err := e.SwitchFrontDoor("localsites"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSwitchOffersTheWayBackAfterAPowerCut(t *testing.T) {
+	e := valetEngine(t, fakeMac(t))
+	_ = os.WriteFile(e.valetBeforeFile(), []byte(`{"front_door":"auto","jobs":["sh.brew.nginx"]}`), 0o600)
+	loadedNginxJobs = func() []string { return nil }
+	if to := e.ValetSwitch().To; to != "valet" {
+		t.Fatalf("offers %q", to)
+	}
+}
+
 func TestSwitchTrustsForThePersonWhenRootMayNot(t *testing.T) {
 	mac := fakeMac(t)
 	e := valetEngine(t, mac)
@@ -265,7 +290,7 @@ func TestWithRootCancelled(t *testing.T) {
 	old := runAdmin
 	defer func() { runAdmin = old }()
 	runAdmin = func(context.Context, string, string, ...string) (string, error) { return "", errPasswordCancelled }
-	if _, err := withRoot(t.Context(), t.TempDir(), "", "", nil, func() { t.Error("ran") }); !errors.Is(err, errPasswordCancelled) {
+	if _, err := withRoot(t.TempDir(), "", "", nil, func() { t.Error("ran") }); !errors.Is(err, errPasswordCancelled) {
 		t.Fatal(err)
 	}
 }

@@ -65,6 +65,7 @@ var askAddress = func(url string) (answer, bool) {
 
 // Time limits (tests shorten them).
 var (
+	switchPorts  = 40 * time.Second // for macOS to free the ports: it holds them while connections to nginx, which is root's, end
 	switchCheck  = 20 * time.Second // for every project to open after a switch
 	switchPrompt = 9 * time.Minute  // for the person to answer the password prompt
 	webPorts     = [2]int{80, 443}
@@ -106,10 +107,10 @@ func (e *Engine) ValetSwitch() ValetSwitch {
 	_, installed := findValet()
 	_, before := e.loadValetBefore()
 	switch {
+	case installed && before && (e.Front.Name() == "builtin" || len(loadedNginxJobs()) == 0): // the second: the Mac stopped halfway
+		v.To = "valet"
 	case e.Front.Name() == "valet" && len(loadedNginxJobs()) > 0:
 		v.To = "localsites"
-	case e.Front.Name() == "builtin" && before && installed:
-		v.To = "valet"
 	default:
 		return v
 	}
@@ -145,11 +146,14 @@ func (e *Engine) ValetSwitch() ValetSwitch {
 	return v
 }
 
-// Both scripts remove $wait when they are ready for LocalSites to act.
-// Arguments: resolver folder, name ending, folder for the two sides, LocalSites' process, ...
+// Both scripts get contents, not paths (see macDomainsScript), and remove $dir/wait when they are ready for LocalSites to act.
+// Arguments: resolver folder, name ending, folder for the two sides, then what each one names.
 const useLocalSitesScript = `res="$1/$2"; dir=$3; pid=$4; new=$5; ca=$6; trust=$7; shift 7
 if [ "$trust" = 1 ]; then
-  security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$ca" || { echo TRUST-FAILED; exit 0; }
+  crt=$(mktemp) && printf %s "$ca" > "$crt" || exit 1
+  security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$crt"; ok=$?
+  rm -f "$crt"
+  [ $ok = 0 ] || { echo TRUST-FAILED; exit 0; }
 fi
 old=$(mktemp) || exit 1
 had=0; [ -f "$res" ] && cp -p "$res" "$old" && had=1
@@ -163,13 +167,13 @@ back() {
   rm -f "$old"
 }
 mkdir -p "$(dirname "$res")"
-if ! install -m 0644 "$new" "$res"; then back; echo "couldn't write $res" >&2; exit 1; fi
+if ! { printf %s "$new" > "$res" && chmod 0644 "$res"; }; then back; echo "couldn't write $res" >&2; exit 1; fi
 killall -HUP mDNSResponder 2>/dev/null
 for j in "$@"; do launchctl disable "system/$j"; launchctl bootout "system/$j"; done
 n=0; while nc -z 127.0.0.1 80 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.5; done
 rm -f "$dir/wait"
 n=0; said=
-while [ $n -lt 120 ] && [ -z "$said" ] && kill -0 "$pid" 2>/dev/null; do
+while [ $n -lt 240 ] && [ -z "$said" ] && kill -0 "$pid" 2>/dev/null; do
   sleep 0.5; n=$((n+1)); said=$(head -c 3 "$dir/answer" 2>/dev/null)
 done
 if [ "$said" = yes ]; then rm -f "$old"; echo SWITCHED; exit 0; fi
@@ -182,7 +186,7 @@ n=0; while nc -z 127.0.0.1 80 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep
 for j in "$@"; do launchctl enable "system/$j"; launchctl bootstrap system "/Library/LaunchDaemons/$j.plist"; done
 n=0; until nc -z 127.0.0.1 80 2>/dev/null || [ $n -ge 30 ]; do n=$((n+1)); sleep 0.5; done
 if nc -z 127.0.0.1 80 2>/dev/null; then
-  if [ -s "$old" ]; then install -m 0644 "$old" "$res"; else rm -f "$res"; fi
+  if [ -n "$old" ]; then printf %s "$old" > "$res"; chmod 0644 "$res"; else rm -f "$res"; fi
   killall -HUP mDNSResponder 2>/dev/null
   echo SWITCHED; exit 0
 fi
@@ -201,20 +205,18 @@ func (e *Engine) SwitchFrontDoor(to string) ([]string, error) {
 	if e.ValetSwitch().To != to {
 		return nil, errors.New("there is nothing to switch: Laravel Valet isn't in charge of the addresses in a way LocalSites can take over or give back")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), switchPrompt)
-	defer cancel()
 	dir, err := os.MkdirTemp("", "localsites-switch-*") // only this person can read or write it
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
 	if to == "valet" {
-		return e.switchToValet(ctx, dir)
+		return e.switchToValet(dir)
 	}
-	return e.switchToOwn(ctx, dir)
+	return e.switchToOwn(dir)
 }
 
-func (e *Engine) switchToOwn(ctx context.Context, dir string) ([]string, error) {
+func (e *Engine) switchToOwn(dir string) ([]string, error) {
 	s := e.Store.Get().Settings
 	if [2]int{s.HTTPPort, s.HTTPSPort} != webPorts {
 		return nil, errors.New("set the HTTP port to 80 and the HTTPS port to 443 first, so that addresses work without a port number")
@@ -235,16 +237,28 @@ func (e *Engine) switchToOwn(ctx context.Context, dir string) ([]string, error) 
 			}
 		}
 	}
-	newResolver := filepath.Join(dir, "resolver")
-	if err := os.WriteFile(newResolver, []byte(resolverContent(s.DNSPort)), 0o600); err != nil {
+	cert, err := os.ReadFile(e.CA.RootPath())
+	if err != nil {
 		return nil, err
 	}
+	raw, _ := json.MarshalIndent(before, "", "  ")
+	if err := os.WriteFile(e.valetBeforeFile(), raw, 0o600); err != nil { // first: if the Mac stops halfway, the app can still go back
+		return nil, err
+	}
+	locked := false // no Apply while the addresses change hands: it could start Valet's nginx, or LocalSites, again
+	defer func() {
+		if locked {
+			e.applyMu.Unlock()
+		}
+	}()
 	run := func(trust string) (string, error, error) {
 		var checked error
-		out, err := withRoot(ctx, dir, "LocalSites needs your password to take over the ."+s.TLD+" addresses from Laravel Valet.",
-			useLocalSitesScript, append([]string{resolverDir, s.TLD, dir, strconv.Itoa(os.Getpid()), newResolver, e.CA.RootPath(), trust}, before.Jobs...),
+		out, err := withRoot(dir, "LocalSites needs your password to take over the ."+s.TLD+" addresses from Laravel Valet.",
+			useLocalSitesScript, append([]string{resolverDir, s.TLD, dir, strconv.Itoa(os.Getpid()), resolverContent(s.DNSPort), string(cert), trust}, before.Jobs...),
 			func() {
-				if checked = e.takeAddresses(opened, before); checked != nil {
+				e.applyMu.Lock()
+				locked = true
+				if checked = e.takeAddresses(opened); checked != nil {
 					e.returnToValet(before) // frees the ports first: launchd starts Valet's nginx only once
 					_ = os.WriteFile(filepath.Join(dir, "answer"), []byte("no"), 0o600)
 				} else {
@@ -260,12 +274,15 @@ func (e *Engine) switchToOwn(ctx context.Context, dir string) ([]string, error) 
 	out, checked, err := run(trust)
 	if err == nil && strings.Contains(out, "TRUST-FAILED") {
 		// This macOS only lets the person confirm it in macOS's own window. Nothing has changed yet.
-		if err := trustForUser(ctx, e.P.Home, e.CA.RootPath()); err != nil {
+		if err := trustForUser(context.Background(), e.P.Home, e.CA.RootPath()); err != nil {
+			_ = os.Remove(e.valetBeforeFile())
 			return nil, fmt.Errorf("nothing was changed: the LocalSites certificate isn't trusted: %w", err)
 		}
 		out, checked, err = run("0")
 	}
 	if err == nil && checked == nil && strings.Contains(out, "SWITCHED") {
+		locked = false
+		e.applyMu.Unlock()
 		log := append([]string{"LocalSites now serves the ." + s.TLD + " addresses with its own certificate. Laravel Valet's web server is off"}, e.Apply()...)
 		return log, nil
 	}
@@ -282,15 +299,21 @@ func (e *Engine) switchToOwn(ctx context.Context, dir string) ([]string, error) 
 }
 
 // takeAddresses starts the built-in front door and makes sure that what opened before opens now.
-func (e *Engine) takeAddresses(opened map[string]int, before valetBefore) error {
+func (e *Engine) takeAddresses(opened map[string]int) error {
 	s := e.Store.Get().Settings
 	s.FrontDoor = "builtin"
 	b, isBuiltin := e.pickFrontDoor(s).(*frontdoor.Builtin)
 	if !isBuiltin {
 		return errors.New("LocalSites' own web server isn't available")
 	}
-	if err := b.Start(); err != nil {
-		return err
+	for deadline := time.Now().Add(switchPorts); ; time.Sleep(250 * time.Millisecond) {
+		err := b.Start()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
 	}
 	e.Front = b
 	if _, err := b.Sync(e.lastRoutes); err != nil {
@@ -310,10 +333,6 @@ func (e *Engine) takeAddresses(opened map[string]int, before valetBefore) error 
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
-	raw, _ := json.MarshalIndent(before, "", "  ")
-	if err := os.WriteFile(e.valetBeforeFile(), raw, 0o600); err != nil {
-		return err
-	}
 	return e.Store.Update(func(c *config.Config) error { c.Settings.FrontDoor = "builtin"; return nil })
 }
 
@@ -327,28 +346,33 @@ func (e *Engine) returnToValet(before valetBefore) {
 	e.Front = e.pickFrontDoor(e.Store.Get().Settings)
 }
 
-func (e *Engine) switchToValet(ctx context.Context, dir string) ([]string, error) {
+func (e *Engine) switchToValet(dir string) ([]string, error) {
 	before, ok := e.loadValetBefore()
 	s := e.Store.Get().Settings
 	if !ok || !validTLD.MatchString(s.TLD) {
 		return nil, errors.New("LocalSites doesn't know what to go back to")
 	}
-	old := filepath.Join(dir, "resolver")
-	text := ""
+	old := ""
 	if before.Resolver != nil {
-		text = *before.Resolver
+		old = *before.Resolver
 	}
-	if err := os.WriteFile(old, []byte(text), 0o600); err != nil {
-		return nil, err
-	}
-	out, err := withRoot(ctx, dir, "LocalSites needs your password to give the ."+s.TLD+" addresses back to Laravel Valet.",
+	locked := false // as in switchToOwn
+	out, err := withRoot(dir, "LocalSites needs your password to give the ."+s.TLD+" addresses back to Laravel Valet.",
 		useValetScript, append([]string{resolverDir, s.TLD, dir, old}, before.Jobs...), func() {
+			e.applyMu.Lock()
+			locked = true
 			if b, ok := e.Front.(*frontdoor.Builtin); ok {
 				b.Stop()
 			}
 		})
-	if err == nil && strings.Contains(out, "SWITCHED") {
+	switched := err == nil && strings.Contains(out, "SWITCHED")
+	if switched {
 		e.returnToValet(before)
+	}
+	if locked {
+		e.applyMu.Unlock()
+	}
+	if switched {
 		return append([]string{"Laravel Valet serves the ." + s.TLD + " addresses again"}, e.Apply()...), nil
 	}
 	e.Apply() // starts the built-in front door again if it was stopped
@@ -361,8 +385,13 @@ func (e *Engine) switchToValet(ctx context.Context, dir string) ([]string, error
 	return nil, errors.New("LocalSites still serves the addresses, because Laravel Valet's web server didn't start")
 }
 
-// withRoot runs a script as root and calls ready once, when the script says it is LocalSites' turn.
-func withRoot(ctx context.Context, dir, prompt, script string, args []string, ready func()) (string, error) {
+// withRoot runs a script as root and calls ready once, when the script says it is LocalSites' turn. The time limit
+// is for the password prompt only: stopping osascript later wouldn't stop the script.
+func withRoot(dir, prompt, script string, args []string, ready func()) (string, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	prompted := time.AfterFunc(switchPrompt, cancel)
+	defer prompted.Stop()
 	wait := filepath.Join(dir, "wait")
 	if err := os.WriteFile(wait, nil, 0o600); err != nil {
 		return "", err
@@ -384,7 +413,9 @@ func withRoot(ctx context.Context, dir, prompt, script string, args []string, re
 			return r.out, r.err
 		case <-tick.C:
 			if !exists(wait) {
-				ready()
+				if prompted.Stop() { // else it is too late: with no answer the script puts everything back
+					ready()
+				}
 				r := <-done
 				return r.out, r.err
 			}

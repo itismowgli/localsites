@@ -188,28 +188,37 @@ func domainsItem(d domainsState) (planItem, bool) {
 	return it, true
 }
 
+// The scripts get the contents of the files, not their paths: root must not read a file that another program of
+// this person could swap while the password prompt is open.
 const macDomainsScript = `set -e
 if [ "$4" = 1 ]; then
   mkdir -p /etc/resolver
-  install -m 0644 "$1" "/etc/resolver/$2"
+  printf %s "$1" > "/etc/resolver/$2"
+  chmod 0644 "/etc/resolver/$2"
   killall -HUP mDNSResponder 2>/dev/null || true
 fi
 if [ "$5" = 1 ]; then
-  if security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$3"; then echo TRUSTED; else echo TRUST-FAILED; fi
+  crt=$(mktemp)
+  printf %s "$3" > "$crt"
+  if security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$crt"; then echo TRUSTED; else echo TRUST-FAILED; fi
+  rm -f "$crt"
 fi`
 
 const linuxDomainsScript = `set -e
 if [ "$3" = 1 ]; then
   mkdir -p /etc/systemd/resolved.conf.d
-  install -m 0644 "$1" /etc/systemd/resolved.conf.d/localsites.conf
+  printf %s "$1" > /etc/systemd/resolved.conf.d/localsites.conf
+  chmod 0644 /etc/systemd/resolved.conf.d/localsites.conf
   systemctl restart systemd-resolved 2>/dev/null || echo RESOLVED-FAILED
 fi
 if [ "$4" = 1 ]; then
   if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
-    install -m 0644 "$2" /usr/local/share/ca-certificates/localsites-ca.crt
+    printf %s "$2" > /usr/local/share/ca-certificates/localsites-ca.crt
+    chmod 0644 /usr/local/share/ca-certificates/localsites-ca.crt
     update-ca-certificates >/dev/null
   elif [ -d /etc/pki/ca-trust/source/anchors ]; then
-    install -m 0644 "$2" /etc/pki/ca-trust/source/anchors/localsites-ca.crt
+    printf %s "$2" > /etc/pki/ca-trust/source/anchors/localsites-ca.crt
+    chmod 0644 /etc/pki/ca-trust/source/anchors/localsites-ca.crt
     update-ca-trust
   fi
   command -v certutil >/dev/null 2>&1 || (command -v apt-get >/dev/null 2>&1 && apt-get install -y -q libnss3-tools >/dev/null) || (command -v dnf >/dev/null 2>&1 && dnf install -y -q nss-tools >/dev/null) || true
@@ -221,7 +230,7 @@ if [ "$5" = 1 ]; then
 fi`
 
 // domainsCommand is the script and its arguments for one system (tested without running it).
-func domainsCommand(st domainsStep, tmpFile string) (script string, args []string) {
+func domainsCommand(st domainsStep, lookups, cert string) (script string, args []string) {
 	flag := func(b bool) string {
 		if b {
 			return "1"
@@ -229,9 +238,9 @@ func domainsCommand(st domainsStep, tmpFile string) (script string, args []strin
 		return "0"
 	}
 	if st.goos == "linux" {
-		return linuxDomainsScript, []string{tmpFile, st.caFile, flag(st.resolver), flag(st.trust), flag(st.ports), strconv.Itoa(st.lowPort)}
+		return linuxDomainsScript, []string{lookups, cert, flag(st.resolver), flag(st.trust), flag(st.ports), strconv.Itoa(st.lowPort)}
 	}
-	return macDomainsScript, []string{tmpFile, st.tld, st.caFile, flag(st.resolver), flag(st.trust)}
+	return macDomainsScript, []string{lookups, st.tld, cert, flag(st.resolver), flag(st.trust)}
 }
 
 // setupDomains makes the system changes with one password prompt (replaced in tests).
@@ -242,22 +251,15 @@ var setupDomains = func(ctx context.Context, st domainsStep) error {
 	if !validTLD.MatchString(st.tld) || st.dnsPort < 1024 || st.dnsPort > 65535 || st.lowPort < 1 || st.lowPort > 65535 {
 		return errors.New("invalid domain settings")
 	}
-	tmp, err := os.CreateTemp("", "localsites-dns-*")
+	cert, err := os.ReadFile(st.caFile)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
 	content := resolverContent(st.dnsPort)
 	if st.goos == "linux" {
 		content = resolvedContent(st.tld, st.dnsPort)
 	}
-	if _, err := tmp.WriteString(content); err != nil {
-		tmp.Close()
-		return err
-	}
-	tmp.Close()
-	_ = os.Chmod(tmp.Name(), 0o644)
-	script, args := domainsCommand(st, tmp.Name())
+	script, args := domainsCommand(st, content, string(cert))
 	out, err := runAdmin(ctx, "LocalSites needs your password once to set up ."+st.tld+" addresses and HTTPS for your projects.", script, args...)
 	if err != nil {
 		return fmt.Errorf("couldn't set up domains: %v", err)
