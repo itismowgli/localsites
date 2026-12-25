@@ -58,38 +58,35 @@ var webPortUser = func() (port int, program string) {
 			hosts = append(hosts, n.IP.String())
 		}
 	}
-	if port = answeringPort(hosts, webPorts); port == 0 {
+	port, server := answeringPort(hosts, webPorts)
+	if port == 0 {
 		return 0, ""
 	}
-	if out, _ := exec.Command("/bin/launchctl", "print", "system/org.apache.httpd").Output(); port == webPorts[0] && strings.Contains(string(out), "state = running") {
+	if out, _ := exec.Command("/bin/launchctl", "print", "system/org.apache.httpd").Output(); port == webPorts[0] && strings.HasPrefix(server, "Apache") && strings.Contains(string(out), "state = running") {
 		return port, "macOS’s own web server (Apache)"
 	}
 	return port, "Another program"
 }
 
-// answeringPort is the first port on which something other than nginx answers, 0 for none.
-func answeringPort(hosts []string, ports [2]int) int {
+// answeringPort is the first port on which a web server other than nginx answers, and that server's name. Without a
+// proper answer (it could be a slow Valet) the switch goes ahead: it puts Valet back if the port isn't free.
+func answeringPort(hosts []string, ports [2]int) (port int, server string) {
 	c := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // only asks who is there
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for i, port := range ports {
 		for _, h := range hosts {
 			addr := net.JoinHostPort(h, strconv.Itoa(port))
-			conn, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+			res, err := c.Head([2]string{"http://", "https://"}[i] + addr + "/")
 			if err != nil {
 				continue
 			}
-			conn.Close()
-			res, err := c.Head([2]string{"http://", "https://"}[i] + addr + "/")
-			if err == nil {
-				res.Body.Close()
-				if strings.HasPrefix(res.Header.Get("Server"), "nginx") { // an old Valet asks for the whole port itself
-					continue
-				}
+			res.Body.Close()
+			if server = res.Header.Get("Server"); !strings.HasPrefix(server, "nginx") { // an old Valet asks for the whole port itself
+				return port, server
 			}
-			return port
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 // answer is what an address gives through the system's own name lookup and certificate check.
@@ -171,7 +168,7 @@ func (e *Engine) ValetSwitch() ValetSwitch {
 		if port, program := webPortUser(); port != 0 {
 			v.Blocked = fmt.Sprintf("%s is using port %d", program, port)
 			if strings.HasPrefix(program, "macOS") {
-				v.Fix = "sudo apachectl stop"
+				v.Fix = "sudo /usr/sbin/apachectl stop" // the full path: Homebrew has an apachectl too
 			}
 		}
 	}

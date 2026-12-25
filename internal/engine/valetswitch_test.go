@@ -318,17 +318,22 @@ func TestWithRootCancelled(t *testing.T) {
 }
 
 func TestSwitchNamesTheProgramOnAWebPort(t *testing.T) {
-	server := func(name string) int {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Server", name) }))
+	server := func(name string, wait time.Duration) int {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(wait)
+			w.Header().Set("Server", name)
+		}))
 		t.Cleanup(srv.Close)
 		return srv.Listener.Addr().(*net.TCPAddr).Port
 	}
-	apache, nginx := server("Apache/2.4.67 (Unix)"), server("nginx/1.29")
-	if got := answeringPort([]string{"127.0.0.1"}, [2]int{nginx, apache}); got != apache { // plain http on the second: any answer counts
-		t.Fatalf("got %d, want %d", got, apache)
+	here, apache := []string{"127.0.0.1"}, server("Apache/2.4.67 (Unix)", 0)
+	if port, name := answeringPort(here, [2]int{apache, 1}); port != apache || name != "Apache/2.4.67 (Unix)" {
+		t.Fatalf("got %d %q", port, name)
 	}
-	if got := answeringPort([]string{"127.0.0.1"}, [2]int{nginx, 1}); got != 0 {
-		t.Fatalf("Valet's own nginx counted as another program (%d)", got)
+	for _, valet := range []int{server("nginx/1.29", 0), server("nginx/1.29", 1200*time.Millisecond)} { // a slow one too
+		if port, _ := answeringPort(here, [2]int{valet, 1}); port != 0 {
+			t.Fatal("Valet's own nginx counted as another program")
+		}
 	}
 
 	mac := fakeMac(t)
@@ -336,7 +341,7 @@ func TestSwitchNamesTheProgramOnAWebPort(t *testing.T) {
 	old := webPortUser
 	webPortUser = func() (int, string) { return 80, "macOS’s own web server (Apache)" }
 	defer func() { webPortUser = old }()
-	if v := e.ValetSwitch(); v.Fix != "sudo apachectl stop" {
+	if v := e.ValetSwitch(); v.Fix != "sudo /usr/sbin/apachectl stop" {
 		t.Fatalf("%+v", v)
 	}
 	if _, err := e.SwitchFrontDoor("localsites"); err == nil || !strings.Contains(err.Error(), "port 80") {

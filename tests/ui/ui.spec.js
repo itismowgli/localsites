@@ -1493,7 +1493,7 @@ test('AI agents: settings list agent apps with connect buttons', async ({ page }
 
 test('settings: the addresses move from Valet to LocalSites and back', async ({ page }) => {
   let to = 'localsites', sent = [], refuse = true, blocked = 'macOS’s own web server (Apache) is using port 80', answer;
-  await fulfil(page, 'domains.valet', () => ({ to, running: ['shop.test', 'blog.test'], served: 30, valet_down: true, valet_only: ['adminer.test'], blocked, fix: blocked && 'sudo apachectl stop' }));
+  await fulfil(page, 'domains.valet', () => ({ to, running: ['shop.test', 'blog.test'], served: 30, valet_down: true, valet_only: ['adminer.test'], blocked, fix: blocked && 'sudo /usr/sbin/apachectl stop' }));
   await page.route('**/__call/domains.switch', async r => {
     sent.push(r.request().postDataJSON());
     if (refuse) { refuse = false; return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'switched back to Laravel Valet, because shop.test didn\'t open with LocalSites\' certificate' }) }); }
@@ -1509,7 +1509,7 @@ test('settings: the addresses move from Valet to LocalSites and back', async ({ 
   await snap(page, 'valet-settings');
   await btn.click(); // refused before anything changes, with the way out
   await expect(dlg).toContainText('macOS’s own web server (Apache) is using port 80');
-  await expect(dlg).toContainText('sudo apachectl stop');
+  await expect(dlg).toContainText('sudo /usr/sbin/apachectl stop');
   await expect(dlg.locator('[data-dlg="yes"]')).toHaveCount(0);
   await snap(page, 'valet-blocked');
   await dlg.locator('[data-dlg="ok"]').click();
@@ -1528,6 +1528,7 @@ test('settings: the addresses move from Valet to LocalSites and back', async ({ 
   await btn.click(); await dlg.locator('[data-dlg="yes"]').click();
   await expect(page.locator('.setting', { has: btn })).toContainText('up to a minute for the change');
   await snap(page, 'valet-switching');
+  await expect.poll(() => !!answer).toBe(true);
   answer();
   await expect(btn).toHaveText('Go back to Valet…');
   await snap(page, 'valet-after');
