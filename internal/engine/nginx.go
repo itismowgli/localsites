@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,27 @@ func (e *Engine) nginxPort() int {
 		return p
 	}
 	return 8746
+}
+
+// waitNginx waits until only nginx's new settings answer. After a reload its old process takes requests for
+// about 0.1 s more, next to the new one, so one new answer isn't enough: they must keep coming.
+func waitNginx(port int, mark string, timeout time.Duration) bool {
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	var since time.Time
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		res, err := client.Head(fmt.Sprintf("http://127.0.0.1:%d/", port))
+		if err == nil {
+			res.Body.Close()
+		}
+		if err != nil || res.Header.Get("X-LocalSites-Config") != mark {
+			since = time.Time{}
+		} else if since.IsZero() {
+			since = time.Now()
+		} else if time.Since(since) > 250*time.Millisecond {
+			return true
+		}
+	}
+	return false
 }
 
 // applyNginx writes the nginx config for projects that chose nginx and starts, reloads or stops it.
@@ -57,6 +80,9 @@ func (e *Engine) applyNginx(sites []SiteView, add func(string, ...any)) int {
 	}
 	if e.Sup.Status(procNginx).Running {
 		_ = e.Sup.Signal(procNginx, proc.SigReloadNginx)
+		if !waitNginx(port, c.Mark(), 10*time.Second) {
+			add("Not ready yet: Nginx has not loaded its new settings")
+		}
 		add("Reloaded Nginx")
 		return port
 	}

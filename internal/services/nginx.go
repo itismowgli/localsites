@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,12 @@ type NginxConfig struct {
 	MimeTypes string // nginx's mime.types
 	FastCGI   string // nginx's fastcgi_params
 	Sites     []NginxSite
+}
+
+// Mark names these sites' settings. Nginx sends it (X-LocalSites-Config) for an address it doesn't know, which
+// tells whether its new settings are the ones answering.
+func (c NginxConfig) Mark() string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%q", c.Sites)))[:16]
 }
 
 func (c NginxConfig) Render() string {
@@ -52,10 +59,11 @@ http {
 
     server {
         listen 127.0.0.1:%d default_server;
+        add_header X-LocalSites-Config %s always;
         return 404;
     }
 `, filepath.Join(c.RunDir, "nginx.pid"), filepath.Join(c.LogDir, "nginx-error.log"), c.MimeTypes,
-		filepath.Join(tmp, "client"), filepath.Join(tmp, "proxy"), filepath.Join(tmp, "fastcgi"), filepath.Join(tmp, "uwsgi"), filepath.Join(tmp, "scgi"), c.Port)
+		filepath.Join(tmp, "client"), filepath.Join(tmp, "proxy"), filepath.Join(tmp, "fastcgi"), filepath.Join(tmp, "uwsgi"), filepath.Join(tmp, "scgi"), c.Port, c.Mark())
 	for _, s := range c.Sites {
 		fmt.Fprintf(&b, `
     server {

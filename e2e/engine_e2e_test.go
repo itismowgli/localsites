@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1449,6 +1450,44 @@ func TestRootPassword(t *testing.T) {
 		if dbs, err := ev.e.Databases(); err != nil || !slices.ContainsFunc(dbs, func(d services.DBInfo) bool { return d.Name == "pwtest2" }) {
 			t.Fatalf("after reset: %v %v", err, dbs)
 		}
+	}
+}
+
+// A project moved to a running nginx answers from the first request on: nginx's old process, which doesn't know
+// the project, still takes requests for a moment.
+func TestNginxKnowsProjectAtOnce(t *testing.T) {
+	if _, _, _, ok := lsruntime.Nginx(); !ok {
+		t.Skip("nginx not installed")
+	}
+	ev := setup(t)
+	nginx, apache := "nginx", "apache"
+	ev.set("hello", engine.SitePatch{Enabled: on(), Server: &nginx}) // keeps nginx running
+	ev.set("pubapp", engine.SitePatch{Enabled: on()})
+	var lost, sent atomic.Int32
+	for range 8 {
+		ev.set("pubapp", engine.SitePatch{Server: &nginx})
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				for range 10 {
+					sent.Add(1)
+					if res, err := ev.client.Get("https://pubapp.test/"); err != nil {
+						lost.Add(1)
+					} else {
+						_, _ = io.Copy(io.Discard, res.Body)
+						res.Body.Close()
+						if res.StatusCode != 200 {
+							lost.Add(1)
+						}
+					}
+				}
+			})
+		}
+		wg.Wait()
+		ev.set("pubapp", engine.SitePatch{Server: &apache})
+	}
+	if lost.Load() > 0 {
+		t.Fatalf("%d of %d requests lost right after the change", lost.Load(), sent.Load())
 	}
 }
 
