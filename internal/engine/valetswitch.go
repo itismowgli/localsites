@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -39,6 +41,55 @@ var loadedNginxJobs = func() (jobs []string) {
 		}
 	}
 	return jobs
+}
+
+// webPortUser finds another program that has a whole web port. Valet's nginx can share the port with it, because it
+// asks for 127.0.0.1 only; LocalSites isn't root and has to ask for the whole port (see listenLocal in frontdoor).
+// So: does anything answer on this Mac's other addresses? shortcut: a program that has only the IPv4 side goes
+// unseen while the Mac is offline; the switch then fails and Valet is put back. Replaced in tests.
+var webPortUser = func() (port int, program string) {
+	if goruntime.GOOS != "darwin" || os.Getenv("LOCALSITES_HOME") != "" {
+		return 0, ""
+	}
+	hosts := []string{"::1"}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			hosts = append(hosts, n.IP.String())
+		}
+	}
+	if port = answeringPort(hosts, webPorts); port == 0 {
+		return 0, ""
+	}
+	if out, _ := exec.Command("/bin/launchctl", "print", "system/org.apache.httpd").Output(); port == webPorts[0] && strings.Contains(string(out), "state = running") {
+		return port, "macOS’s own web server (Apache)"
+	}
+	return port, "Another program"
+}
+
+// answeringPort is the first port on which something other than nginx answers, 0 for none.
+func answeringPort(hosts []string, ports [2]int) int {
+	c := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // only asks who is there
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for i, port := range ports {
+		for _, h := range hosts {
+			addr := net.JoinHostPort(h, strconv.Itoa(port))
+			conn, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+			if err != nil {
+				continue
+			}
+			conn.Close()
+			res, err := c.Head([2]string{"http://", "https://"}[i] + addr + "/")
+			if err == nil {
+				res.Body.Close()
+				if strings.HasPrefix(res.Header.Get("Server"), "nginx") { // an old Valet asks for the whole port itself
+					continue
+				}
+			}
+			return port
+		}
+	}
+	return 0
 }
 
 // answer is what an address gives through the system's own name lookup and certificate check.
@@ -100,6 +151,8 @@ type ValetSwitch struct {
 	Served    int      `json:"served"`     // projects in the projects folders that Valet serves
 	ValetDown bool     `json:"valet_down"` // Valet's PHP isn't running, so those don't open now
 	ValetOnly []string `json:"valet_only"` // addresses Valet has that belong to no project here
+	Blocked   string   `json:"blocked"`    // another program has a web port, so the switch can't work now
+	Fix       string   `json:"fix"`        // the Terminal command that stops it, when LocalSites knows it
 }
 
 func (e *Engine) ValetSwitch() ValetSwitch {
@@ -113,6 +166,14 @@ func (e *Engine) ValetSwitch() ValetSwitch {
 		v.To = "localsites"
 	default:
 		return v
+	}
+	if v.To == "localsites" {
+		if port, program := webPortUser(); port != 0 {
+			v.Blocked = fmt.Sprintf("%s is using port %d", program, port)
+			if strings.HasPrefix(program, "macOS") {
+				v.Fix = "sudo apachectl stop"
+			}
+		}
 	}
 	known := map[string]bool{}
 	for _, s := range e.Sites() {
@@ -204,8 +265,12 @@ func (e *Engine) SwitchFrontDoor(to string) ([]string, error) {
 	if to != "localsites" && to != "valet" {
 		return nil, errors.New("choose localsites or valet")
 	}
-	if e.ValetSwitch().To != to {
+	v := e.ValetSwitch()
+	if v.To != to {
 		return nil, errors.New("there is nothing to switch: Laravel Valet isn't in charge of the addresses in a way LocalSites can take over or give back")
+	}
+	if v.Blocked != "" { // before the password, and before any project stops
+		return nil, errors.New(v.Blocked + ". Stop it, then switch again")
 	}
 	dir, err := os.MkdirTemp("", "localsites-switch-*") // only this person can read or write it
 	if err != nil {

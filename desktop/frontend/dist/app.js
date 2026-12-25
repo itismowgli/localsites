@@ -4589,6 +4589,10 @@ async function switchValet(to) {
   await act(loadValetSwitch, 'Domains'); // projects may have been switched on or off since
   const v = S.valetSwitch;
   if (v?.to !== to) return renderView();
+  if (v.blocked) return dialog(`<h3>Another program is in the way</h3>
+    <p class="note">${esc(v.blocked)}. LocalSites needs ports 80 and 443 for itself. Nothing was changed.</p>
+    ${v.fix ? `<p class="note" style="margin:12px 0 6px">If you don’t use it, stop it in Terminal, then switch again. It stays off after a restart.</p>${UI.code(v.fix)}` : '<p class="note">Quit it, then switch again.</p>'}
+    <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn primary" data-dlg="ok">Done</button></div>`);
   const tld = esc(S.settings.tld), them = v.served === 1 ? 'it' : 'each one';
   const items = to === 'localsites' ? [
     'macOS asks for your password. Some Macs ask a second time, to trust the certificate.',
@@ -4733,7 +4737,7 @@ function viewSettings() {
     if (!vs) act(async () => { await loadValetSwitch(); if (cur().view === 'settings') renderView(); }, 'Domains');
     page = `<h2>Domains & ports</h2><p class="lead">Projects open at <code>https://name.${esc(st.tld)}</code>. Everything listens on 127.0.0.1 only.</p>
       ${vs?.to ? settingRow(vs.to === 'valet' ? 'Served by LocalSites' : 'Served by Laravel Valet',
-        vs.to === 'valet' ? 'With its own certificate. Valet’s web server is off. If you stay, you can stop trusting Valet’s certificate too: delete “Laravel Valet CA Self Signed CN” in Keychain Access, under System.' : 'With Valet’s web server and certificate.',
+        S.valetSwitching ? 'Waiting for your password, then up to a minute for the change. Projects may not open meanwhile.' : vs.to === 'valet' ? 'With its own certificate. Valet’s web server is off. If you stay, you can stop trusting Valet’s certificate too: delete “Laravel Valet CA Self Signed CN” in Keychain Access, under System.' : 'With Valet’s web server and certificate.',
         `<button class="btn" data-valetswitch="${esc(vs.to)}" ${S.valetSwitching ? 'disabled' : ''}>${S.valetSwitching ? 'Switching…' : vs.to === 'valet' ? 'Go back to Valet…' : 'Use LocalSites instead…'}</button>`)
       : settingRow('Serve addresses with', st.valet_found ? 'Automatic uses Laravel Valet when it is installed, so your Valet projects keep working.' : 'Built-in uses LocalSites’ own HTTPS proxy and DNS.',
         `<select class="input" data-setting="front_door">${[['auto', 'Automatic'], ['valet', 'Laravel Valet'], ['builtin', 'Built-in']].map(([v, l]) => `<option value="${v}" ${fd === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`, 'front_door')}

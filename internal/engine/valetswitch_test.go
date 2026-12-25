@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -312,5 +314,35 @@ func TestWithRootCancelled(t *testing.T) {
 	runAdmin = func(context.Context, string, string, ...string) (string, error) { return "", errPasswordCancelled }
 	if _, err := withRoot(t.TempDir(), "", "", nil, func() { t.Error("ran") }); !errors.Is(err, errPasswordCancelled) {
 		t.Fatal(err)
+	}
+}
+
+func TestSwitchNamesTheProgramOnAWebPort(t *testing.T) {
+	server := func(name string) int {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Server", name) }))
+		t.Cleanup(srv.Close)
+		return srv.Listener.Addr().(*net.TCPAddr).Port
+	}
+	apache, nginx := server("Apache/2.4.67 (Unix)"), server("nginx/1.29")
+	if got := answeringPort([]string{"127.0.0.1"}, [2]int{nginx, apache}); got != apache { // plain http on the second: any answer counts
+		t.Fatalf("got %d, want %d", got, apache)
+	}
+	if got := answeringPort([]string{"127.0.0.1"}, [2]int{nginx, 1}); got != 0 {
+		t.Fatalf("Valet's own nginx counted as another program (%d)", got)
+	}
+
+	mac := fakeMac(t)
+	e := valetEngine(t, mac)
+	old := webPortUser
+	webPortUser = func() (int, string) { return 80, "macOS’s own web server (Apache)" }
+	defer func() { webPortUser = old }()
+	if v := e.ValetSwitch(); v.Fix != "sudo apachectl stop" {
+		t.Fatalf("%+v", v)
+	}
+	if _, err := e.SwitchFrontDoor("localsites"); err == nil || !strings.Contains(err.Error(), "port 80") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mac, "calls")); err == nil {
+		t.Fatal("something changed on the Mac before the refusal")
 	}
 }
