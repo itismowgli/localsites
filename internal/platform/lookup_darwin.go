@@ -48,12 +48,14 @@ func (c *toolConn) Write(q []byte) (int, error) {
 		defer cancel()
 	}
 	host := strings.ToLower(strings.TrimSuffix(ask.Name.String(), "."))
-	addrs, err := []netip.Addr(nil), error(nil)
-	if !searched(host) {
+	before, local := strings.CutSuffix(host, ".local")
+	var addrs []netip.Addr
+	var err error
+	if _, known := missing.Load(before); !local || !known {
 		addrs, err = askTool(ctx, host)
 	}
 	// nobody on the network says "no" to a .local name: silence until the limit is how macOS finds it missing too
-	if err != nil && !(strings.HasSuffix(host, ".local") && errors.Is(err, os.ErrDeadlineExceeded)) {
+	if err != nil && !(local && errors.Is(err, os.ErrDeadlineExceeded)) {
 		return 0, err
 	}
 	if len(addrs) == 0 && strings.Contains(host, ".") {
@@ -97,20 +99,9 @@ func (c *toolConn) SetDeadline(t time.Time) error             { c.until = t; ret
 func (c *toolConn) SetReadDeadline(time.Time) error           { return nil }
 func (c *toolConn) SetWriteDeadline(time.Time) error          { return nil }
 
-// missing holds names found missing in the last second. Go then tries them again with this Mac's own domain added
-// (often ".local", where each try waits 5 seconds); macOS already did its own search, so those are missing as well.
+// missing holds names found missing in the last second. Go then tries them with ".local" added (from this Mac's own
+// name), where each try waits 5 seconds; macOS already did its own search, so the answer is known.
 var missing sync.Map
-
-func searched(host string) bool {
-	for i, c := range host {
-		if c == '.' {
-			if _, ok := missing.Load(host[:i]); ok {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 func askTool(ctx context.Context, host string) ([]netip.Addr, error) {
 	out, err := exec.CommandContext(ctx, "/usr/bin/dscacheutil", "-q", "host", "-a", "name", host).Output()
