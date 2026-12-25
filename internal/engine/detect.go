@@ -406,7 +406,7 @@ type valetInfo struct {
 
 func (e *Engine) valetSites() map[string]valetInfo {
 	out := map[string]valetInfo{}
-	if _, ok := runtime.Valet(); !ok || e.P.Home == "" {
+	if _, ok := findValet(); !ok || e.P.Home == "" {
 		return out
 	}
 	base := filepath.Join(e.P.Home, ".config", "valet")

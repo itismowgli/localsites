@@ -4576,6 +4576,39 @@ function agentRow(c) {
     <div class="ag-a">${action}</div></div>`;
 }
 /* --- Connections: the programs that asked to use LocalSites, and what each may do --- */
+async function loadValetSwitch() {
+  S.valetSwitch = { to: '' }; // when asking fails: the plain setting, and no second try on every refresh
+  S.valetSwitch = await bridge.call('domains.valet');
+}
+async function switchValet(to) {
+  await act(loadValetSwitch, 'Domains'); // projects may have been switched on or off since
+  const v = S.valetSwitch;
+  if (v?.to !== to) return renderView();
+  const tld = esc(S.settings.tld), them = v.served === 1 ? 'it' : 'each one';
+  const items = to === 'localsites' ? [
+    'macOS asks for your password. Some Macs ask a second time, to trust the certificate.',
+    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for a few seconds.` : '',
+    v.served ? `${plural(v.served, 'project')} that Valet serves ${v.served === 1 ? 'stays' : 'stay'} off until you switch ${them} on.${v.valet_down ? ' They don’t open now either, because Valet’s PHP isn’t running.' : ''}` : '',
+    v.valet_only.length ? `These addresses belong to no project here and stop opening: ${v.valet_only.map(esc).join(', ')}.` : '',
+    'If a running project doesn’t open afterwards, Valet takes over again by itself.',
+    'Valet’s own files don’t change, and you can go back here.',
+  ] : [
+    'macOS asks for your password.',
+    v.running.length ? `${plural(v.running.length, 'running project')} ${v.running.length === 1 ? 'keeps its address' : 'keep their addresses'}, and may not open for a few seconds.` : '',
+    'If Valet’s web server doesn’t start, LocalSites keeps serving them.',
+  ];
+  const ok = await dialog(`<h3>${to === 'valet' ? 'Go back to Laravel Valet?' : 'Use LocalSites instead of Valet?'}</h3>
+    <p class="note">${to === 'valet' ? `Valet’s web server and certificate serve your .${tld} addresses again.` : `LocalSites serves your .${tld} addresses itself. Its certificate only works for .${tld} and localhost, and only your account can read its key.`}</p>
+    <ul class="upd-notes">${items.filter(Boolean).map(i => `<li>${i}</li>`).join('')}</ul>
+    <div class="form-row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="yes">${to === 'valet' ? 'Go back to Valet' : 'Use LocalSites'}</button></div>`);
+  if (ok !== 'yes') return;
+  S.valetSwitching = true; renderView();
+  const r = await act(() => bridge.call('domains.switch', { to }), 'Domains');
+  S.valetSwitching = false;
+  if (r) toast(to === 'valet' ? 'Laravel Valet serves your addresses again' : 'LocalSites serves your addresses now');
+  await act(async () => { await loadSettings(); await loadValetSwitch(); }, 'Domains');
+  renderView();
+}
 async function loadConns() {
   try { S.conns = await bridge.call('connectors.list') || []; } catch (_) { S.conns = []; }
   try { S.connsChanged = (await bridge.call('connectors.changed'))?.at || ''; } catch (_) { S.connsChanged = ''; }
@@ -4691,16 +4724,20 @@ function viewSettings() {
       <p class="note" style="margin-top:16px"><b>Layouts.</b> “Detect groups” treats subfolders that only contain projects as groups (for example one folder per git account). The first folder is your main folder. Folders already served by Laravel Valet are shown as “Served by Valet”.</p>
       ${saveBar()}`;
   } else if (sec === 'domains') {
-    const fd = setVal('front_door');
+    const fd = setVal('front_door'), vs = S.valetSwitch;
+    if (!vs) act(async () => { await loadValetSwitch(); if (cur().view === 'settings') renderView(); }, 'Domains');
     page = `<h2>Domains & ports</h2><p class="lead">Projects open at <code>https://name.${esc(st.tld)}</code>. Everything listens on 127.0.0.1 only.</p>
-      ${settingRow('Serve addresses with', st.valet_found ? 'Automatic uses Laravel Valet when it is installed, so your Valet projects keep working.' : 'Built-in uses LocalSites’ own HTTPS proxy and DNS.',
+      ${vs?.to ? settingRow(vs.to === 'valet' ? 'Served by LocalSites' : 'Served by Laravel Valet',
+        vs.to === 'valet' ? 'With its own certificate. Valet’s web server is off. If you stay, you can stop trusting Valet’s certificate too: delete “Laravel Valet CA Self Signed CN” in Keychain Access, under System.' : 'With Valet’s web server and certificate.',
+        `<button class="btn" data-valetswitch="${esc(vs.to)}" ${S.valetSwitching ? 'disabled' : ''}>${S.valetSwitching ? 'Switching…' : vs.to === 'valet' ? 'Go back to Valet…' : 'Use LocalSites instead…'}</button>`)
+      : settingRow('Serve addresses with', st.valet_found ? 'Automatic uses Laravel Valet when it is installed, so your Valet projects keep working.' : 'Built-in uses LocalSites’ own HTTPS proxy and DNS.',
         `<select class="input" data-setting="front_door">${[['auto', 'Automatic'], ['valet', 'Laravel Valet'], ['builtin', 'Built-in']].map(([v, l]) => `<option value="${v}" ${fd === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`, 'front_door')}
       ${settingRow('Apache port', 'Internal; the front door forwards to it.', textInput('apache_port', setVal('apache_port'), 'inputmode="numeric"'), 'apache_port')}
       ${settingRow('Nginx port', 'Internal, for projects that use Nginx.', textInput('nginx_port', setVal('nginx_port') || 8746, 'inputmode="numeric"'), 'nginx_port')}
       ${st.front_door_used === 'builtin' || fd === 'builtin' ? settingRow('HTTPS port', 'Built-in front door.', textInput('https_port', setVal('https_port'), 'inputmode="numeric"'), 'https_port') +
         settingRow('HTTP port', 'Redirects to HTTPS.', textInput('http_port', setVal('http_port'), 'inputmode="numeric"'), 'http_port') +
         settingRow('DNS port', 'Answers for *.test only.', textInput('dns_port', setVal('dns_port'), 'inputmode="numeric"'), 'dns_port') : ''}
-      <p class="note">In use now: ${esc(st.front_door_used === 'valet' ? 'Laravel Valet' : 'Built-in')}.</p>${saveBar()}`;
+      ${vs?.to ? '' : `<p class="note">In use now: ${esc(st.front_door_used === 'valet' ? 'Laravel Valet' : 'Built-in')}.</p>`}${saveBar()}`;
   } else if (sec === 'php') {
     const vers = S.status?.php || [];
     page = `<h2>PHP</h2><p class="lead">Defaults for every project. Leave a field empty to use LocalSites’ default${mampFound() ? ', which matches MAMP PRO' : ''}.</p>
@@ -4816,7 +4853,7 @@ document.addEventListener('change', (e) => {
 // The mouse's back button goes back inside the pane first, like Esc
 document.addEventListener('mouseup', (e) => { if (e.button === 3 && backNav()) e.preventDefault(); });
 
-const CLICKABLE = ['keypick', 'keyprotect', 'keyback', 'keynew', 'reqopen', 'vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
+const CLICKABLE = ['valetswitch', 'keypick', 'keyprotect', 'keyback', 'keynew', 'reqopen', 'vaultunlock', 'openuse', 'dbmamp', 'rbadd', 'rbaddg', 'rbcomb', 'rbmenu', 'rbm', 'rbopt', 'rbundo', 'rbtab', 'rbcopy', 'rbtosql', 'rbtoggle', 'rlopen', 'rlfilter', 'rlreceipt', 'lslevel', 'lsclear', 'lspause', 'lsjump', 'lsgroup', 'goarea', 'dbbackups', 'dbputback', 'notice', 'revoke', 'ntab', 'undo', 'splitopen', 'splitmenu', 'tshue', 'tsview', 'tsrad', 'themepal', 'themereset', 'themecopy', 'launchhide', 'retry', 'suggest', 'nrdrop', 'noticeall', 'quiet', 'noticeoff', 'addroot', 'openwith', 'mkdefault', 'projrename', 'projhide', 'projtrash', 'unhide', 'twist', 'scope', 'dbopen', 'dataconn', 'fopen', 'fclear', 'fprop', 'fback', 'dprop', 'dpane', 'gitop', 'gitreload', 'gitall', 'gbranch', 'gswitch', 'openweb',
   'projgit', 'storageclean', 'agenton', 'agentoff', 'agentoffmanual', 'approve', 'openmore', 'dbopenin', 'adminer', 'sharestart', 'sharestop', 'shareinstall', 'mysqlconnect', 'hidecards', 'addoninstall', 'addonflush', 'addonconnect', 'addonopts', 'addonlog', 'cell', 'rowdel', 'insdel', 'export', 'sqlh', 'sqlhclear', 'ac', 'agentex', 'phpswitch', 'takeover', 'envedit', 'iniedit',
   'rootdel', 'rootpick', 'npreopen', 'npshowbg', 'npretrybg', 'setupfix', 'ptabgo', 'ptab', 'openurl', 'install', 'dtable', 'dtab', 'sortcol', 'setsec', 'theme-set', 'connectdb', 'restoreenv', 'tab', 'closetab', 'view', 'proj',
   'projlog', 'projcheck', 'sect', 'fav', 'toggle', 'app', 'row', 'cmd', 'dbbackup', 'dbcopy', 'impdb', 'copy', 'check', 'agentrun', 'menu', 'updchan', 'repmode', 'probreview', 'probdismiss', 'cnallow', 'cnsecrets', 'cnforget', 'cnreset', 'cnsettings', 'probgone', 'probrestore', 'dbmore', 'dbact', 'dbrenew', 'pgopen', 'wtx', 'wtnew', 'wtgo', 'wtoverride', 'wtreset', 'wtprune', 'wtremove', 'svc', 'push', 'pback', 'ring', 'edit', 'gmenu', 'gm', 'gsmart', 'gcommit', 'gdiscard', 'pmore', 'wtfield', 'backorigin', 'npviewlog', 'instlog'];
@@ -5126,7 +5163,7 @@ document.addEventListener('click', async (e) => {
   if (d.copy !== undefined) { $('#menu').classList.remove('open'); await act(() => bridge.copy(d.copy)); return toast('Copied'); }
   if (d.check) return runCheck(d.check);
   if (d.agentrun !== undefined) return agentRun(+d.agentrun);
-  if (d.setsec) { S.setSec = d.setsec; S.setErrors = {}; return renderView(); }
+  if (d.setsec) { S.setSec = d.setsec; S.valetSwitch = null; S.setErrors = {}; return renderView(); }
   if (d.repmode) { if (d.repmode !== (setVal('report_mode') || 'off')) { await setUpdSetting('report_mode', d.repmode); await act(loadProblems); renderView(); } return; }
   if (d.probreview) return reviewProblem(d.probreview);
   if (d.probdismiss !== undefined) { await act(() => bridge.call('problems.dismiss', { id: d.probdismiss })); await act(loadProblems); S.probGone = null; return renderView(); }
@@ -5137,6 +5174,7 @@ document.addEventListener('click', async (e) => {
     if (!await confirmBox('Forget every program?', 'Each one asks again the next time it connects.', 'Forget all')) return;
     await act(() => bridge.call('connectors.reset'), 'Connections'); await loadConns(); return renderView();
   }
+  if (d.valetswitch) return switchValet(d.valetswitch);
   if (d.cnsettings) { S.setSec = 'connections'; S.conns = null; return navigate('settings'); }
   if (d.probgone) { S.probShowGone = !S.probShowGone; S.probGone = null; return renderView(); }
   if (d.probrestore) { await act(() => bridge.call('problems.restore', { id: d.probrestore })); await act(loadProblems); S.probGone = null; return renderView(); }

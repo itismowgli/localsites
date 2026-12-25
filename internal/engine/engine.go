@@ -74,6 +74,7 @@ type Engine struct {
 	autoLast    map[string]autoBackupDone
 	wtMu        sync.Mutex // one worktree is made or forgotten at a time: its folder and its saved entry belong together
 	applyMu     sync.Mutex
+	switchMu    sync.Mutex        // one move between Valet and the built-in front door at a time
 	lastRoutes  []frontdoor.Route // front door routes from the last apply
 	mysqlMu     sync.Mutex        // MySQL setup must never run twice at once (it generates the root password)
 	mysqlUsed   atomic.Int64      // last time something used LocalSites MySQL (unix nanoseconds)
@@ -113,8 +114,10 @@ func New() (*Engine, error) {
 	return e, nil
 }
 
+var findValet = runtime.Valet // replaced in tests
+
 func (e *Engine) pickFrontDoor(s config.Settings) frontdoor.Driver {
-	if bin, ok := runtime.Valet(); ok && s.FrontDoor != "builtin" {
+	if bin, ok := findValet(); ok && s.FrontDoor != "builtin" {
 		return &frontdoor.Valet{Bin: bin, Home: e.P.Home, StateFile: filepath.Join(e.P.Config, "valet-proxies.json"), TLD: s.TLD}
 	}
 	return &frontdoor.Builtin{HTTPAddr: fmt.Sprintf("127.0.0.1:%d", s.HTTPPort), HTTPSAddr: fmt.Sprintf("127.0.0.1:%d", s.HTTPSPort),

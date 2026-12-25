@@ -277,10 +277,18 @@ var setupDomains = func(ctx context.Context, st domainsStep) error {
 		// Some macOS versions only allow trust changes that the person confirms in their own dialog:
 		// trust it for this user instead (macOS asks for the password itself).
 		home, _ := os.UserHomeDir()
-		kc := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
-		if o, err := exec.CommandContext(ctx, "/usr/bin/security", "add-trusted-cert", "-r", "trustRoot", "-k", kc, st.caFile).CombinedOutput(); err != nil {
-			return fmt.Errorf("the .%s addresses work, but the certificate isn't trusted yet: %s", st.tld, strings.TrimSpace(string(o)))
+		if err := trustForUser(ctx, home, st.caFile); err != nil {
+			return fmt.Errorf("the .%s addresses work, but the certificate isn't trusted yet: %w", st.tld, err)
 		}
+	}
+	return nil
+}
+
+// trustForUser trusts the CA for this person only; macOS asks in its own window (replaced in tests).
+var trustForUser = func(ctx context.Context, home, caFile string) error {
+	kc := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
+	if o, err := exec.CommandContext(ctx, "/usr/bin/security", "add-trusted-cert", "-r", "trustRoot", "-k", kc, caFile).CombinedOutput(); err != nil {
+		return errors.New(strings.TrimSpace(string(o)))
 	}
 	return nil
 }

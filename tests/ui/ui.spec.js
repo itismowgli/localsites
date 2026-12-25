@@ -1491,6 +1491,43 @@ test('AI agents: settings list agent apps with connect buttons', async ({ page }
   expect(agents.map(a => a.id)).toContain('claude-desktop');
 });
 
+test('settings: the addresses move from Valet to LocalSites and back', async ({ page }) => {
+  let to = 'localsites', sent = [], refuse = true;
+  await fulfil(page, 'domains.valet', () => ({ to, running: ['shop.test', 'blog.test'], served: 30, valet_down: true, valet_only: ['adminer.test'] }));
+  await page.route('**/__call/domains.switch', async r => {
+    sent.push(r.request().postDataJSON());
+    if (refuse) { refuse = false; return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'switched back to Laravel Valet, because shop.test didn\'t open with LocalSites\' certificate' }) }); }
+    to = to === 'valet' ? 'localsites' : 'valet';
+    return r.fulfill({ contentType: 'application/json', body: '{"log":[]}' });
+  });
+  await page.goto('/#settings');
+  await page.locator('[data-setsec="domains"]').click();
+  const btn = page.locator('[data-valetswitch]'), dlg = page.locator('#keysDialog');
+  await expect(page.locator('[data-setting="front_door"]')).toHaveCount(0); // the plain setting can't free Valet's ports
+  await expect(btn).toHaveText('Use LocalSites instead…');
+  await snap(page, 'valet-settings');
+  await btn.click();
+  await expect(dlg).toContainText('2 running projects keep their addresses');
+  await expect(dlg).toContainText('30 projects that Valet serves stay off');
+  await expect(dlg).toContainText('adminer.test');
+  await snap(page, 'valet-dialog');
+  await dlg.locator('[data-dlg="cancel"]').click();
+  expect(sent).toEqual([]);
+  await btn.click(); await dlg.locator('[data-dlg="yes"]').click();
+  await expect(page.locator('.toast').filter({ hasText: 'switched back to Laravel Valet' })).toBeVisible();
+  page.errors.length = 0; // that refusal was meant to happen
+  await expect(btn).toHaveText('Use LocalSites instead…');
+  await btn.click(); await dlg.locator('[data-dlg="yes"]').click();
+  await expect(btn).toHaveText('Go back to Valet…');
+  await snap(page, 'valet-after');
+  await btn.click();
+  await snap(page, 'valet-back');
+  await dlg.locator('[data-dlg="yes"]').click();
+  await expect(btn).toHaveText('Use LocalSites instead…');
+  expect(sent.map(x => x.to)).toEqual(['localsites', 'localsites', 'valet']);
+  for (const m of ['domains.valet', 'domains.switch']) await page.unroute('**/__call/' + m);
+});
+
 test('PHP project panel offers web server and Xdebug; settings list extensions', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/#projects/hello');

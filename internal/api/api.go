@@ -117,6 +117,8 @@ var Methods = []Method{
 	{Name: "version", Description: "LocalSites version and the What's new feed"},
 	{Name: "settings.get", Description: "All settings: projects folder, domains and ports, PHP defaults, MySQL, start at login"},
 	{Name: "terminal.status", Description: "Whether php, composer and localsites are set up for the terminal, and whether their folder is on the login shell's PATH"},
+	{Name: "domains.valet", Description: "Whether the .test addresses can move from Laravel Valet to LocalSites (to: localsites) or back (to: valet), and what that changes"},
+	{Name: "domains.switch", Description: "Move the .test addresses from Laravel Valet to LocalSites' own web server and certificate, or back. Asks for the Mac password. The app only", Mutates: true, Params: []Param{{Name: "to", Type: "string", Required: true, Description: "localsites or valet"}}},
 	{Name: "terminal.setup", Description: "Write php and composer shims that follow each project's PHP version, and a localsites link, into LocalSites' bin folder. Returns the export PATH line to add to a shell startup file (never edited)", Mutates: true},
 	{Name: "settings.update", Description: "Change settings and apply them. Only the given fields change; errors name the field.", Mutates: true, Params: []Param{
 		{Name: "sites_root", Type: "string", Description: "Folder that holds your projects"},
@@ -528,6 +530,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		res = map[string]any{"ok": err == nil}
 	case !trusted && (method == "env.unprotect" || method == "env.replace"): // also for a command in a terminal: a key must not pass through one
 		err = errors.New("only the person using LocalSites can do this with protected keys, in the app")
+	case !trusted && method == "domains.switch":
+		err = errors.New("only the person using LocalSites can do this, in the app")
 	case !trusted && !plainFields(body):
 		err = errors.New("field names must be written as documented, in lower case")
 	case !trusted && withoutBackup(body):
@@ -640,6 +644,7 @@ type args struct {
 	Dir            string   `json:"dir"` // sites.which_php
 	Folder         string   `json:"folder"`
 	TimeoutMS      int      `json:"timeout_ms"`
+	To             string   `json:"to"`
 	Name           string   `json:"name"`
 	Kind           string   `json:"kind"`
 	Lines          int      `json:"lines"`
@@ -930,6 +935,11 @@ func (s *Server) call(method, who string, body []byte) (any, error) {
 			return nil, err
 		}
 		return map[string]any{"log": log, "settings": e.Settings()}, nil
+	case "domains.valet":
+		return e.ValetSwitch(), nil
+	case "domains.switch":
+		log, err := e.SwitchFrontDoor(a.To)
+		return map[string]any{"log": log, "settings": e.Settings()}, err
 	case "sites.connect_db":
 		log, err := e.ConnectDatabase(a.Folder, a.Name)
 		return map[string]any{"log": log, "sites": e.Sites()}, err

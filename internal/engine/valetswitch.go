@@ -1,0 +1,393 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/localsites/localsites/internal/config"
+	"github.com/localsites/localsites/internal/frontdoor"
+)
+
+// Moving a Mac from Laravel Valet to LocalSites' own front door and back, with one password prompt. The root
+// script makes the change, then waits for LocalSites to say that the projects still open; without that "yes"
+// it puts everything back itself, so a failure never needs a second password. None of Valet's files change:
+// its web server is only disabled in launchd.
+
+// valetNginxJobs are the names Homebrew gives nginx in launchd.
+var valetNginxJobs = []string{"homebrew.mxcl.nginx", "sh.brew.nginx"}
+
+// loadedNginxJobs are the ones launchd runs for the whole system, as Valet does (replaced in tests).
+var loadedNginxJobs = func() (jobs []string) {
+	if goruntime.GOOS != "darwin" || os.Getenv("LOCALSITES_HOME") != "" { // a sandbox must not touch the Mac's Valet
+		return nil
+	}
+	for _, j := range valetNginxJobs {
+		if exec.Command("/bin/launchctl", "print", "system/"+j).Run() == nil {
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs
+}
+
+// answer is what an address gives through the system's own name lookup and certificate check.
+type answer struct {
+	status int
+	ours   bool // the certificate is LocalSites'
+}
+
+// askAddress is replaced in tests.
+var askAddress = func(url string) (answer, bool) {
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	req, err := http.NewRequest(http.MethodHead, url, nil)
+	if err != nil {
+		return answer{}, false
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return answer{}, false
+	}
+	res.Body.Close()
+	return answer{res.StatusCode, res.TLS != nil && len(res.TLS.PeerCertificates) > 0 && res.TLS.PeerCertificates[0].Issuer.CommonName == caName}, true
+}
+
+// Time limits (tests shorten them).
+var (
+	switchCheck  = 20 * time.Second // for every project to open after a switch
+	switchPrompt = 9 * time.Minute  // for the person to answer the password prompt
+	webPorts     = [2]int{80, 443}
+)
+
+// valetBefore is what going back needs.
+type valetBefore struct {
+	FrontDoor string   `json:"front_door"` // the setting before the switch
+	Resolver  *string  `json:"resolver"`   // the .test lookup file before it, nil when there was none
+	Jobs      []string `json:"jobs"`       // launchd jobs that were stopped
+}
+
+func (e *Engine) valetBeforeFile() string { return filepath.Join(e.P.Config, "valet-before.json") }
+
+func (e *Engine) loadValetBefore() (b valetBefore, ok bool) {
+	raw, err := os.ReadFile(e.valetBeforeFile())
+	if err != nil || json.Unmarshal(raw, &b) != nil {
+		return b, false
+	}
+	for _, j := range b.Jobs { // these names go to a root script
+		if !slices.Contains(valetNginxJobs, j) {
+			return valetBefore{}, false
+		}
+	}
+	return b, len(b.Jobs) > 0
+}
+
+// ValetSwitch says which switch is possible now, and what it would change.
+type ValetSwitch struct {
+	To        string   `json:"to"`         // "localsites", "valet", or "" when there is nothing to switch
+	Running   []string `json:"running"`    // addresses of the projects LocalSites runs
+	Served    int      `json:"served"`     // projects in the projects folders that Valet serves
+	ValetDown bool     `json:"valet_down"` // Valet's PHP isn't running, so those don't open now
+	ValetOnly []string `json:"valet_only"` // addresses Valet has that belong to no project here
+}
+
+func (e *Engine) ValetSwitch() ValetSwitch {
+	v := ValetSwitch{Running: []string{}, ValetOnly: []string{}}
+	_, installed := findValet()
+	_, before := e.loadValetBefore()
+	switch {
+	case e.Front.Name() == "valet" && len(loadedNginxJobs()) > 0:
+		v.To = "localsites"
+	case e.Front.Name() == "builtin" && before && installed:
+		v.To = "valet"
+	default:
+		return v
+	}
+	known := map[string]bool{}
+	for _, s := range e.Sites() {
+		known[s.Domain] = true
+		switch {
+		case s.ServedBy == "valet":
+			v.Served++
+			v.ValetDown = v.ValetDown || s.ValetDown
+		case s.Enabled:
+			v.Running = append(v.Running, s.Domain)
+		}
+	}
+	if v.To == "localsites" {
+		only := map[string]bool{}
+		files, _ := readDir(filepath.Join(e.P.Home, ".config", "valet", "Nginx"))
+		for _, f := range files {
+			if !strings.HasPrefix(f.Name(), ".") {
+				only[f.Name()] = true
+			}
+		}
+		for _, vi := range e.valetSites() {
+			only[vi.Domain] = true
+		}
+		for d := range only {
+			if !known[d] {
+				v.ValetOnly = append(v.ValetOnly, d)
+			}
+		}
+		sort.Strings(v.ValetOnly)
+	}
+	return v
+}
+
+// Both scripts remove $wait when they are ready for LocalSites to act.
+// Arguments: resolver folder, name ending, folder for the two sides, LocalSites' process, ...
+const useLocalSitesScript = `res="$1/$2"; dir=$3; pid=$4; new=$5; ca=$6; trust=$7; shift 7
+if [ "$trust" = 1 ]; then
+  security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$ca" || { echo TRUST-FAILED; exit 0; }
+fi
+old=$(mktemp) || exit 1
+had=0; [ -f "$res" ] && cp -p "$res" "$old" && had=1
+back() {
+  if [ "$had" = 1 ]; then cp -p "$old" "$res"; else rm -f "$res"; fi
+  killall -HUP mDNSResponder 2>/dev/null
+  for j in "$@"; do
+    launchctl enable "system/$j"
+    n=0; until launchctl bootstrap system "/Library/LaunchDaemons/$j.plist" 2>/dev/null || [ $n -ge 20 ]; do n=$((n+1)); sleep 0.5; done
+  done
+  rm -f "$old"
+}
+mkdir -p "$(dirname "$res")"
+if ! install -m 0644 "$new" "$res"; then back; echo "couldn't write $res" >&2; exit 1; fi
+killall -HUP mDNSResponder 2>/dev/null
+for j in "$@"; do launchctl disable "system/$j"; launchctl bootout "system/$j"; done
+n=0; while nc -z 127.0.0.1 80 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.5; done
+rm -f "$dir/wait"
+n=0; said=
+while [ $n -lt 120 ] && [ -z "$said" ] && kill -0 "$pid" 2>/dev/null; do
+  sleep 0.5; n=$((n+1)); said=$(head -c 3 "$dir/answer" 2>/dev/null)
+done
+if [ "$said" = yes ]; then rm -f "$old"; echo SWITCHED; exit 0; fi
+back "$@"
+echo RESTORED`
+
+const useValetScript = `res="$1/$2"; dir=$3; old=$4; shift 4
+rm -f "$dir/wait"
+n=0; while nc -z 127.0.0.1 80 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.5; done
+for j in "$@"; do launchctl enable "system/$j"; launchctl bootstrap system "/Library/LaunchDaemons/$j.plist"; done
+n=0; until nc -z 127.0.0.1 80 2>/dev/null || [ $n -ge 30 ]; do n=$((n+1)); sleep 0.5; done
+if nc -z 127.0.0.1 80 2>/dev/null; then
+  if [ -s "$old" ]; then install -m 0644 "$old" "$res"; else rm -f "$res"; fi
+  killall -HUP mDNSResponder 2>/dev/null
+  echo SWITCHED; exit 0
+fi
+for j in "$@"; do launchctl disable "system/$j"; launchctl bootout "system/$j"; done
+echo RESTORED`
+
+// SwitchFrontDoor moves the .test addresses to LocalSites' own front door ("localsites") or back ("valet").
+func (e *Engine) SwitchFrontDoor(to string) ([]string, error) {
+	if !e.switchMu.TryLock() {
+		return nil, errors.New("a switch is already running")
+	}
+	defer e.switchMu.Unlock()
+	if to != "localsites" && to != "valet" {
+		return nil, errors.New("choose localsites or valet")
+	}
+	if e.ValetSwitch().To != to {
+		return nil, errors.New("there is nothing to switch: Laravel Valet isn't in charge of the addresses in a way LocalSites can take over or give back")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), switchPrompt)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "localsites-switch-*") // only this person can read or write it
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if to == "valet" {
+		return e.switchToValet(ctx, dir)
+	}
+	return e.switchToOwn(ctx, dir)
+}
+
+func (e *Engine) switchToOwn(ctx context.Context, dir string) ([]string, error) {
+	s := e.Store.Get().Settings
+	if [2]int{s.HTTPPort, s.HTTPSPort} != webPorts {
+		return nil, errors.New("set the HTTP port to 80 and the HTTPS port to 443 first, so that addresses work without a port number")
+	}
+	if !validTLD.MatchString(s.TLD) || s.DNSPort < 1024 || s.DNSPort > 65535 {
+		return nil, errors.New("invalid domain settings")
+	}
+	before := valetBefore{FrontDoor: s.FrontDoor, Jobs: loadedNginxJobs()}
+	if b, err := os.ReadFile(filepath.Join(resolverDir, s.TLD)); err == nil {
+		text := string(b)
+		before.Resolver = &text
+	}
+	opened := map[string]int{}
+	for _, site := range e.Sites() {
+		if site.Enabled && site.ServedBy == "" {
+			if a, ok := askAddress(site.URL); ok {
+				opened[site.URL] = a.status
+			}
+		}
+	}
+	newResolver := filepath.Join(dir, "resolver")
+	if err := os.WriteFile(newResolver, []byte(resolverContent(s.DNSPort)), 0o600); err != nil {
+		return nil, err
+	}
+	run := func(trust string) (string, error, error) {
+		var checked error
+		out, err := withRoot(ctx, dir, "LocalSites needs your password to take over the ."+s.TLD+" addresses from Laravel Valet.",
+			useLocalSitesScript, append([]string{resolverDir, s.TLD, dir, strconv.Itoa(os.Getpid()), newResolver, e.CA.RootPath(), trust}, before.Jobs...),
+			func() {
+				if checked = e.takeAddresses(opened, before); checked != nil {
+					e.returnToValet(before) // frees the ports first: launchd starts Valet's nginx only once
+					_ = os.WriteFile(filepath.Join(dir, "answer"), []byte("no"), 0o600)
+				} else {
+					checked = os.WriteFile(filepath.Join(dir, "answer"), []byte("yes"), 0o600)
+				}
+			})
+		return out, checked, err
+	}
+	trust := "1"
+	if caTrusted(caName) {
+		trust = "0"
+	}
+	out, checked, err := run(trust)
+	if err == nil && strings.Contains(out, "TRUST-FAILED") {
+		// This macOS only lets the person confirm it in macOS's own window. Nothing has changed yet.
+		if err := trustForUser(ctx, e.P.Home, e.CA.RootPath()); err != nil {
+			return nil, fmt.Errorf("nothing was changed: the LocalSites certificate isn't trusted: %w", err)
+		}
+		out, checked, err = run("0")
+	}
+	if err == nil && checked == nil && strings.Contains(out, "SWITCHED") {
+		log := append([]string{"LocalSites now serves the ." + s.TLD + " addresses with its own certificate. Laravel Valet's web server is off"}, e.Apply()...)
+		return log, nil
+	}
+	e.returnToValet(before)
+	switch {
+	case errors.Is(err, errPasswordCancelled):
+		return nil, errPasswordCancelled
+	case checked != nil:
+		return nil, fmt.Errorf("switched back to Laravel Valet, because %w", checked)
+	case err != nil:
+		return nil, fmt.Errorf("couldn't switch: %w", err)
+	}
+	return nil, errors.New("switched back to Laravel Valet, because the switch took too long")
+}
+
+// takeAddresses starts the built-in front door and makes sure that what opened before opens now.
+func (e *Engine) takeAddresses(opened map[string]int, before valetBefore) error {
+	s := e.Store.Get().Settings
+	s.FrontDoor = "builtin"
+	b, isBuiltin := e.pickFrontDoor(s).(*frontdoor.Builtin)
+	if !isBuiltin {
+		return errors.New("LocalSites' own web server isn't available")
+	}
+	if err := b.Start(); err != nil {
+		return err
+	}
+	e.Front = b
+	if _, err := b.Sync(e.lastRoutes); err != nil {
+		return err
+	}
+	opened["https://localsites-check."+s.TLD] = http.StatusNotFound // also with no project on: name, port and certificate work
+	deadline := time.Now().Add(switchCheck)
+	for url, was := range opened {
+		for {
+			a, ok := askAddress(url)
+			if ok && a.ours && (a.status != http.StatusBadGateway || was == http.StatusBadGateway) {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("%s didn't open with LocalSites' certificate", strings.TrimPrefix(url, "https://"))
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	raw, _ := json.MarshalIndent(before, "", "  ")
+	if err := os.WriteFile(e.valetBeforeFile(), raw, 0o600); err != nil {
+		return err
+	}
+	return e.Store.Update(func(c *config.Config) error { c.Settings.FrontDoor = "builtin"; return nil })
+}
+
+// returnToValet makes LocalSites use Valet again, as before a switch.
+func (e *Engine) returnToValet(before valetBefore) {
+	if b, ok := e.Front.(*frontdoor.Builtin); ok {
+		b.Stop()
+	}
+	_ = e.Store.Update(func(c *config.Config) error { c.Settings.FrontDoor = before.FrontDoor; return nil })
+	_ = os.Remove(e.valetBeforeFile())
+	e.Front = e.pickFrontDoor(e.Store.Get().Settings)
+}
+
+func (e *Engine) switchToValet(ctx context.Context, dir string) ([]string, error) {
+	before, ok := e.loadValetBefore()
+	s := e.Store.Get().Settings
+	if !ok || !validTLD.MatchString(s.TLD) {
+		return nil, errors.New("LocalSites doesn't know what to go back to")
+	}
+	old := filepath.Join(dir, "resolver")
+	text := ""
+	if before.Resolver != nil {
+		text = *before.Resolver
+	}
+	if err := os.WriteFile(old, []byte(text), 0o600); err != nil {
+		return nil, err
+	}
+	out, err := withRoot(ctx, dir, "LocalSites needs your password to give the ."+s.TLD+" addresses back to Laravel Valet.",
+		useValetScript, append([]string{resolverDir, s.TLD, dir, old}, before.Jobs...), func() {
+			if b, ok := e.Front.(*frontdoor.Builtin); ok {
+				b.Stop()
+			}
+		})
+	if err == nil && strings.Contains(out, "SWITCHED") {
+		e.returnToValet(before)
+		return append([]string{"Laravel Valet serves the ." + s.TLD + " addresses again"}, e.Apply()...), nil
+	}
+	e.Apply() // starts the built-in front door again if it was stopped
+	if errors.Is(err, errPasswordCancelled) {
+		return nil, errPasswordCancelled
+	}
+	if err != nil {
+		return nil, fmt.Errorf("couldn't switch: %w", err)
+	}
+	return nil, errors.New("LocalSites still serves the addresses, because Laravel Valet's web server didn't start")
+}
+
+// withRoot runs a script as root and calls ready once, when the script says it is LocalSites' turn.
+func withRoot(ctx context.Context, dir, prompt, script string, args []string, ready func()) (string, error) {
+	wait := filepath.Join(dir, "wait")
+	if err := os.WriteFile(wait, nil, 0o600); err != nil {
+		return "", err
+	}
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := runAdmin(ctx, prompt, script, args...)
+		done <- result{out, err}
+	}()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case r := <-done:
+			return r.out, r.err
+		case <-tick.C:
+			if !exists(wait) {
+				ready()
+				r := <-done
+				return r.out, r.err
+			}
+		}
+	}
+}

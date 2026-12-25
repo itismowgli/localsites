@@ -166,6 +166,16 @@ func TestConnectorsArePersonOnly(t *testing.T) {
 	}
 }
 
+func TestDomainsSwitchIsPersonOnly(t *testing.T) {
+	s := gateServer(t)
+	_ = s.conn().decide(unknownProg, true)
+	for _, client := range []string{"mcp", "cli-script"} {
+		if code, out := gatedCall(s, unknownProg, client, "domains.switch", `{"to":"localsites"}`); code == 200 || !strings.Contains(out, "only the person") {
+			t.Errorf("%s: %d %s", client, code, out)
+		}
+	}
+}
+
 func TestConnectorStore(t *testing.T) {
 	dir := t.TempDir()
 	c := &connectors{file: filepath.Join(dir, "connectors.json")}

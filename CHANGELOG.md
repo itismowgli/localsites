@@ -4,6 +4,21 @@ Every LocalSites release, newest first. Written from `internal/version/changelog
 `go run ./tools/release changelog`; the app shows the same list under What's new. Versions follow
 [semantic versioning](https://semver.org): a new feature raises the middle number, a fix the last one.
 
+## 1.12.0 (2026-12-25): Your own addresses, without Valet
+
+### New
+
+- Mac with Valet: LocalSites can take over the .test addresses with its own web server and certificate, and give them back, with one button in Settings under Domains & ports. If a running project doesn't open afterwards, Valet is put back by itself
+
+### Fixed
+
+- When PHP refuses a project's new settings, the site keeps answering with the old ones instead of showing an error
+- Projects on Nginx open at once after a settings change; before, some requests in the first moment got the wrong page
+
+### Security
+
+- Linux: other programs of the same user can't read the LocalSites service's memory, where protected keys pass through
+
 ## 1.11.0 (2026-12-25): Keys out of AI agents' reach
 
 ### New

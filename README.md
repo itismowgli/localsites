@@ -315,7 +315,7 @@ xattr -dr com.apple.quarantine /Applications/LocalSites.app
 Open **LocalSites.app**. It starts its background service and lists every folder in `~/Sites/localhost`
 (change it in Settings). Switch a project on and open `https://<folder>.test`.
 
-If you use Laravel Valet, LocalSites uses Valet's domains and certificates. Otherwise it runs its own, and the
+If you use Laravel Valet, LocalSites uses Valet's domains and certificates, until you choose **Use LocalSites instead** in Settings → Domains & ports (you can go back there too). Otherwise it runs its own, and the
 Overview page shows one more step, **Set up .test domains**: it sends `.test` addresses to LocalSites and trusts
 its certificate, which can only sign `.test` names, so browsers show the padlock. macOS asks for your password
 once. Ports 80 and 443 need nothing.

@@ -61,7 +61,7 @@ func (e *Engine) Settings() SettingsView {
 	v := SettingsView{Settings: cfg.Settings, Version: version.Version, PHPDefaults: services.PHPDefaults,
 		PHPEffective: e.phpIni(), StartAtLogin: e.startAtLogin(), LoginSupport: loginSupported(),
 		DataDir: e.P.Data, LogsDir: e.P.Logs, BackupsDir: e.P.Backups, MySQLSocket: e.P.Socket("mysql"), FrontDoorUsed: e.Front.Name(), GitAutoFetch: !cfg.Settings.GitNoAutoFetch}
-	_, v.ValetFound = runtime.Valet()
+	_, v.ValetFound = findValet()
 	for k := range PHPIniKeys {
 		v.PHPIniKeys = append(v.PHPIniKeys, k)
 	}
@@ -196,12 +196,15 @@ func (e *Engine) UpdateSettings(p SettingsPatch) ([]string, error) {
 	if p.FrontDoor != nil {
 		switch *p.FrontDoor {
 		case "auto", "valet", "builtin":
+			if *p.FrontDoor != s.FrontDoor && e.ValetSwitch().To != "" { // ports and lookups must change hands too
+				bad("front_door", "Use the button in Settings, Domains & ports, to move between Laravel Valet and LocalSites")
+			}
 			s.FrontDoor = *p.FrontDoor
 		default:
 			bad("front_door", "Choose Automatic, Laravel Valet or Built-in")
 		}
 		if *p.FrontDoor == "valet" {
-			if _, ok := runtime.Valet(); !ok {
+			if _, ok := findValet(); !ok {
 				bad("front_door", "Laravel Valet is not installed")
 			}
 		}
